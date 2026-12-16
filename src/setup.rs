@@ -77,18 +77,82 @@ pub fn which(program: &str) -> Option<PathBuf> {
     std::env::split_paths(&path).find_map(|dir| named(dir.join(program)))
 }
 
+/// Finds a program as `which` does, then in the folders where command line
+/// tools are put and which only a terminal has in its search path.
+pub fn find_program(program: &str) -> Option<PathBuf> {
+    if let Some(found) = which(program) {
+        return Some(found);
+    }
+    if program.contains(['/', '\\']) {
+        return None;
+    }
+    tool_folders()
+        .into_iter()
+        .find_map(|dir| which(&dir.join(program).to_string_lossy()))
+}
+
+fn tool_folders() -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    if let Some(data) = std::env::var_os("APPDATA").map(PathBuf::from) {
+        folders.push(data.join("npm"));
+    }
+    if let Some(data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        folders.push(data.join("agy").join("bin"));
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+    {
+        folders.extend(
+            [
+                ".local/bin",
+                ".opencode/bin",
+                ".bun/bin",
+                ".npm-global/bin",
+                ".volta/bin",
+                ".local/share/pnpm",
+                ".cargo/bin",
+                "bin",
+            ]
+            .map(|dir| home.join(dir)),
+        );
+        // Node version managers keep one folder for each version.
+        for (versions, bin) in [
+            (".nvm/versions/node", "bin"),
+            (".local/share/fnm/node-versions", "installation/bin"),
+        ] {
+            let mut found: Vec<PathBuf> = std::fs::read_dir(home.join(versions))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path().join(bin))
+                .collect();
+            found.sort();
+            folders.extend(found.into_iter().rev());
+        }
+    }
+    folders.extend(["/usr/local/bin", "/opt/homebrew/bin", "/snap/bin"].map(PathBuf::from));
+    folders
+}
+
 fn env_set(name: &str) -> bool {
     config::env_var(name).is_some()
 }
 
 /// The provider a new config starts with: whatever already works here.
-pub fn pick_provider(has_api_key: bool, has_ant: bool, has_claude_code: bool) -> &'static str {
+/// `agent` is another agent found on this computer.
+pub fn pick_provider(
+    has_api_key: bool,
+    has_ant: bool,
+    has_claude_code: bool,
+    agent: Option<&'static str>,
+) -> &'static str {
     if has_api_key || has_ant {
         "claude"
     } else if has_claude_code {
         "claude-code"
     } else {
-        "claude"
+        agent.unwrap_or("claude")
     }
 }
 
@@ -464,7 +528,11 @@ pub fn ensure_config() -> Result<Option<&'static str>> {
     let provider = pick_provider(
         env_set("ANTHROPIC_API_KEY"),
         which("ant").is_some(),
-        which("claude").is_some(),
+        find_program("claude").is_some(),
+        crate::providers::harness::KNOWN
+            .iter()
+            .find(|known| find_program(known.bin).is_some())
+            .map(|known| known.id),
     );
     if let Some(dir) = path.parent() {
         crate::private::folder(dir)?;
@@ -694,13 +762,37 @@ pub fn provider_check(config: &Config) -> Check {
             "",
         ),
         ProviderConfig::ClaudeCode { bin, .. } => check(
-            which(bin).is_some(),
+            find_program(bin).is_some(),
             true,
             &format!("provider \"{name}\": {bin} is installed"),
             "install Claude Code and sign in",
         ),
+        ProviderConfig::Harness {
+            cli, bin, command, ..
+        } => {
+            let known = crate::providers::harness::known(cli);
+            let program = command
+                .first()
+                .or(bin.as_ref())
+                .map(String::as_str)
+                .or(known.map(|known| known.bin))
+                .unwrap_or(cli);
+            let hint = match known {
+                Some(known) => format!(
+                    "install {} ({}) and sign in with `{}`",
+                    known.name, known.get, known.sign_in
+                ),
+                None => format!("install it or fix providers.{name}.command"),
+            };
+            check(
+                find_program(program).is_some(),
+                true,
+                &format!("provider \"{name}\": {program} is installed"),
+                &hint,
+            )
+        }
         ProviderConfig::Command { command } => check(
-            which(&command[0]).is_some(),
+            find_program(&command[0]).is_some(),
             true,
             &format!("provider \"{name}\": {} is installed", command[0]),
             "install it or fix providers.<name>.command",
@@ -936,15 +1028,17 @@ mod tests {
 
     #[test]
     fn setup_prefers_what_already_works() {
-        assert_eq!(pick_provider(true, false, true), "claude");
-        assert_eq!(pick_provider(false, true, true), "claude");
-        assert_eq!(pick_provider(false, false, true), "claude-code");
-        assert_eq!(pick_provider(false, false, false), "claude");
+        let agent = Some("codex");
+        assert_eq!(pick_provider(true, false, true, agent), "claude");
+        assert_eq!(pick_provider(false, true, true, agent), "claude");
+        assert_eq!(pick_provider(false, false, true, agent), "claude-code");
+        assert_eq!(pick_provider(false, false, false, agent), "codex");
+        assert_eq!(pick_provider(false, false, false, None), "claude");
     }
 
     #[test]
     fn every_starting_config_is_valid() {
-        for provider in ["claude", "claude-code"] {
+        for provider in ["claude", "claude-code", "codex", "opencode", "agy"] {
             let config = Config::parse(&starting_config(provider)).unwrap();
             assert_eq!(config.provider, provider);
         }

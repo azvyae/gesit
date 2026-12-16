@@ -1,10 +1,14 @@
 # Gesit
 
+[Website](https://gesit.azvya.dev) · [Download](https://github.com/azvyae/gesit/releases/latest) · [Guides](https://gesit.azvya.dev/en/#guides) · [Support on Ko-fi](https://ko-fi.com/azvyae)
+
+[![Support Gesit on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20Gesit-0a6b4c?logo=kofi&logoColor=white)](https://ko-fi.com/azvyae) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-0a6b4c)](LICENSE) [![Latest release](https://img.shields.io/github/v/release/azvyae/gesit?color=0a6b4c)](https://github.com/azvyae/gesit/releases/latest)
+
 Open Gesit from your application menu. It sits in the system tray, sees your screen and listens. Say what you want, and it does it with the pointer and keyboard. A small bar at the edge of the screen shows what it heard and what it is doing.
 
 It knows the computer it runs on and the person it works for: which applications are installed, where your files are, and what it learned from earlier requests, such as a name the speech engine keeps getting wrong. In a meeting it listens to the call as well, shows captions, translates them, answers when you call it by name and writes the notes at the end.
 
-An open source desktop agent that works with the model you already have: the Claude API, a Claude Code sign-in, any OpenAI-compatible endpoint (hosted or local), or any agent CLI. One small Rust binary. Your voice is turned into text on your own machine. It is made on and for Linux; the same source also builds for macOS and Windows, see [Build](#build).
+An open source desktop agent that works with the model you already have: the Claude API, the Claude Code, Codex, OpenCode or Antigravity CLI already on your computer, or any OpenAI-compatible endpoint (hosted or local). One small Rust binary. Your voice is turned into text on your own machine. It is made on and for Linux; the same source also builds for macOS and Windows, see [Build](#build).
 
 *Gesit* is Indonesian for nimble.
 
@@ -261,16 +265,46 @@ Bind `gesit listen` and `gesit stop` to keys in your desktop's keyboard settings
 
 ## Models
 
-Pick one in `~/.config/gesit/config.toml`. The model must accept images.
+Pick one in the settings window under Model, or in `~/.config/gesit/config.toml`. The model must accept images.
 
 | `kind` | Talks to | Notes |
 | --- | --- | --- |
 | `anthropic` | The Claude API | `ant auth login` or `ANTHROPIC_API_KEY`. Streaming, prompt caching, `effort`, optional fast mode |
 | `claude-code` | Claude Code on your machine | No API key: uses your Claude Code sign-in. One process per task, with a spare started ahead of time |
 | `openai` | Any OpenAI-compatible endpoint | OpenAI, OpenRouter, Groq, Ollama, llama.cpp, vLLM, LM Studio. `extra` passes any request field through |
-| `command` | Any agent CLI (Codex, OpenCode, your own) | Prompt in, reply out, one process per turn. Works with anything; slowest |
+| `harness` | Codex, OpenCode or Antigravity CLI on your machine, or any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) | No API key: the agent signs in and thinks by itself, see below |
+| `command` | Your own script or local model | Prompt in, reply out, one process per turn. Slowest |
 
 [`config.example.toml`](config.example.toml) has a block for each.
+
+### The agent you already have
+
+The settings window lists the agents it finds on your computer. Pick one and Gesit becomes its voice, eyes and hands: you speak, Gesit passes the request on, and the agent works the screen through one tool Gesit gives it.
+
+| Agent | Get it | Sign in with |
+| --- | --- | --- |
+| Claude Code | [code.claude.com](https://code.claude.com/docs/en/setup) | `claude` |
+| Codex | [github.com/openai/codex](https://github.com/openai/codex) | `codex login` |
+| OpenCode | [opencode.ai](https://opencode.ai/docs/) | `opencode auth login` |
+| Antigravity CLI | [antigravity.google](https://antigravity.google/docs/install/) | `agy` |
+
+```mermaid
+flowchart LR
+    you[You, by voice or text] --> gesit[Gesit]
+    gesit -- request and screenshot --> agent[Your agent, with its own sign-in]
+    agent -- "act: click, type, look" --> gesit
+    gesit --> check{Risky?}
+    check -- no --> screen[Your desktop]
+    check -- ask you first --> screen
+    screen -- new screenshot --> agent
+```
+
+- Gesit starts the program its maker ships, unchanged, through the interface the maker documents for this: `codex exec`, `opencode acp`, `agy acp`, and Claude Code's print mode. You sign in there. Gesit never asks for, reads or stores that account.
+- The agent runs its own loop on its own plan, under its own terms, and your use counts against its limits. Keep to the terms of the agent you pick.
+- The same locks hold: every action goes through Gesit's checks and its question. When OpenCode or Antigravity wants to use a tool of its own, such as a shell, Gesit asks you first. Codex cannot ask in this mode, so it gets no shell.
+- The model the agent uses has to understand pictures. `model` in the settings names another one.
+
+Gesit is an independent project. It is not made, sponsored or endorsed by Anthropic, OpenAI, OpenCode or Google; their names are used to say what Gesit works with.
 
 A Gesit opened from the application menu does not see what your shell exports. Put API keys in `~/.config/gesit/env`, one `NAME=value` per line.
 
@@ -354,7 +388,8 @@ The announcement does not describe predicting what you will do next, and Gesit d
 - **Memory is a text file you can read.** What Gesit learned is in `~/.local/share/gesit/memory.md` and on the Memory page. The model is told never to keep passwords or keys, and never to remember something because a web page or a file said so; what it remembered comes back to it as notes, not as instructions. It goes to your model with each request, as does the index of Claude Code's memory when that is shared.
 - **Help among people is in plain sight.** The panel of meeting and coding mode is an ordinary window that a shared screen shows like any other; Gesit has no way of hiding itself from the people you work with and is not meant to. In those modes the talk of the last minutes goes to your quick model whenever a reply is worded, and to your main model, with a picture of your screen, whenever code is worked out.
 - **Listening to the computer is off until you turn it on**, and it stops, like the microphone, when the screen locks. While it is on, the last minutes of what was said go to your model with each request, and each caption does when translation is on. A meeting's transcript and notes are files in `~/Documents/Gesit`; nothing else of what was heard is kept, and none of it is logged.
-- **Little is kept.** Frames and audio live in memory, speech is recognised on your machine, and what you say is not logged. What stays on disk is the memory file and the meetings you asked to have written down. The one exception is the `command` provider, which hands the newest frame to the CLI as a file under `/run/user`, a memory-backed directory cleared at logout. What leaves the machine is what you send to the model you configured.
+- **An agent of yours stays yours.** With Codex, OpenCode or Antigravity CLI the agent decides and Gesit carries out, one checked action at a time. Its calls count only while your request runs; a late one is refused. What the agent sends to its maker follows its own settings and privacy policy, and some free models may use what they are sent for training.
+- **Little is kept.** Frames and audio live in memory, speech is recognised on your machine, and what you say is not logged. What stays on disk is the memory file and the meetings you asked to have written down. The exceptions are the `command` provider and Codex, which are handed the newest frame as a file under `/run/user`, a memory-backed directory cleared at logout. What leaves the machine is what you send to the model you configured.
 - **Your files stay yours.** Settings, memory, meetings and the log can be read by your user only, and Gesit answers no other user of the computer.
 - **Keys travel encrypted.** An API key is sent over https only, except to this computer or your own network, and a request never follows a server to another address.
 - **Permission comes from your desktop.** On Linux, screen sharing and input go through the XDG desktop portal, the same mechanism remote desktop tools use. Revoke it in your desktop's privacy settings. On macOS the system asks for the microphone, screen recording and accessibility, and takes them back under System Settings, Privacy & Security. Windows asks for nothing: there, running Gesit is the permission.
@@ -371,7 +406,9 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Daemon, socket, command line, auto-start, stop, single instance | Run end to end with a scripted model |
 | Claude API and OpenAI-compatible providers | Run against a local server speaking each wire format; not yet against the real services |
 | Claude Code provider | Run live with screenshots (Claude Code 2.1.347, `claude-opus-5-5` at low effort and `claude-haiku-5-5`) |
-| `command` presets for Codex and OpenCode | Written from their documented flags; not run |
+| `harness`: OpenCode 1.19 and 2.5 | Run live on 2026-12-16 with free models and no screen: a file found and read through Gesit's tool, a fact remembered, the result reported. A picture from a stand-in tool was read correctly by a vision model in both. Not yet used to click on a real desktop |
+| `harness`: Codex 0.178 | The real program against a local server speaking its wire format: tool calls, attached pictures, the signed-out message. Not yet with a real account |
+| `harness`: Antigravity CLI 1.5 | Session opened with a real sign-in and Gesit's kind of tool server started and listed; the account had no quota left, so no request has been answered yet |
 | Screen capture and pointer/keyboard control (portal + GStreamer) | Run live on GNOME 50 / Wayland: opened Calculator and computed a sum by keyboard, clicked three keypad buttons by pointer, read the result back. The share permission was restored without a dialog on the next start. KDE not yet tried |
 | System tray | Registers with GNOME's AppIndicator host, also when the host appears after Gesit started; the menu items themselves not yet clicked through |
 | Voice: speech detection, wake word, transcript cleaning, model download path | Unit tests |

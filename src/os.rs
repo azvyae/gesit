@@ -50,19 +50,24 @@ pub fn stay_on_top(command: &mut std::process::Command) {
     let _ = command;
 }
 
-/// A command for a program the settings name, such as `claude`. Windows
-/// only finds `.exe` files by itself, and many command line tools there
-/// are `.cmd` files, so the name is looked up first.
+/// A command for a program the settings name, such as `claude`. It is looked
+/// up first: Windows only finds `.exe` files by itself, where many command
+/// line tools are `.cmd` files, and a Gesit started from a menu does not
+/// know the folders a terminal does.
 pub fn program(name: &str) -> tokio::process::Command {
-    let found = if cfg!(windows) {
-        crate::setup::which(name)
-    } else {
-        None
-    };
-    let mut command = match found {
+    let found = crate::setup::find_program(name);
+    let mut command = match &found {
         Some(path) => tokio::process::Command::new(path),
         None => tokio::process::Command::new(name),
     };
+    // Many of these are scripts for a Node that stands beside them.
+    if let Some(beside) = found.as_deref().and_then(std::path::Path::parent) {
+        let known = std::env::var_os("PATH").unwrap_or_default();
+        let all = std::env::split_paths(&known).chain([beside.to_path_buf()]);
+        if let Ok(path) = std::env::join_paths(all) {
+            command.env("PATH", path);
+        }
+    }
     command.quiet();
     command
 }

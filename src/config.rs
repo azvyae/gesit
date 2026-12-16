@@ -94,6 +94,23 @@ pub enum ProviderConfig {
         /// the prompt is written to the command's standard input.
         command: Vec<String>,
     },
+    /// An agent on this computer that does the thinking by itself, with its
+    /// own sign-in, and reaches the desktop through Gesit's tool.
+    Harness {
+        /// `codex`, `opencode` or `agy`; any name together with `command`.
+        cli: String,
+        /// Where the program is, when it is not found by its name.
+        #[serde(default)]
+        bin: Option<String>,
+        /// Starts another agent that speaks the Agent Client Protocol.
+        #[serde(default)]
+        command: Vec<String>,
+        /// Empty for the agent's own choice.
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -685,6 +702,16 @@ impl Config {
             && command.is_empty()
         {
             bail!("providers.{}.command is empty", self.provider);
+        }
+        for (name, provider) in &self.providers {
+            if let ProviderConfig::Harness { cli, command, .. } = provider
+                && command.is_empty()
+                && crate::providers::harness::known(cli).is_none()
+            {
+                bail!(
+                    "providers.{name}.cli is \"{cli}\": write codex, opencode or agy, or give the command that starts it"
+                );
+            }
         }
         if let Some(quick) = &self.quick_provider
             && !self.providers.contains_key(quick)

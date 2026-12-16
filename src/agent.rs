@@ -22,7 +22,9 @@ use crate::config::Config;
 use crate::context::World;
 use crate::desktop::Desktop;
 use crate::frames::{Frame, FrameHub, encode_jpeg};
-use crate::prompt::SYSTEM;
+use crate::hands::{Desk, Seen};
+use crate::prompt::{HANDS, SYSTEM};
+use crate::providers::harness::{Harness, Told};
 use crate::providers::{Part, Provider, Turn, prune_frames};
 use crate::wishes::{Control, Effect};
 
@@ -117,6 +119,8 @@ pub struct Ctx {
     pub in_meeting: AtomicBool,
     /// Gesit's own look at what is typed and pressed, over all requests.
     pub watch: std::sync::Mutex<crate::risk::Watch>,
+    /// Where an agent of its own hands in what it wants done.
+    pub desk: Desk,
 }
 
 /// What carries actions out: the real desktop, or a recorder in tests.
@@ -269,7 +273,12 @@ pub async fn run(
     } else {
         None
     };
-    let result = run_inner(&ctx, task, input, hands.as_ref(), gate, &events).await;
+    let result = match &ctx.provider {
+        Provider::Harness(harness) => {
+            run_harness(&ctx, harness, input, hands.as_ref(), gate, &events).await
+        }
+        _ => run_inner(&ctx, task, input, hands.as_ref(), gate, &events).await,
+    };
     ctx.provider.end_task().await;
     match result {
         Ok(Some(summary)) => {
@@ -290,17 +299,15 @@ pub async fn run(
     ctx.provider.prewarm(SYSTEM).await;
 }
 
-async fn run_inner(
+/// What a request is put to the model with: what is known about the user and
+/// the computer, the request, what was attached and the screen. Returns the
+/// number of the frame that was shown as well.
+async fn opening(
     ctx: &Arc<Ctx>,
-    task: u64,
     input: TaskInput,
     hands: Option<&Hands>,
-    mut gate: watch::Receiver<Gate>,
-    events: &mpsc::UnboundedSender<Event>,
-) -> Result<Option<String>> {
-    let agent = &ctx.config.agent;
+) -> Result<(Vec<Part>, u64)> {
     let quality = ctx.config.screen.jpeg_quality;
-
     // Two things that each take a moment and need nothing of each other:
     // what is known about the user and the computer, and the picture.
     let picture = async {
@@ -324,8 +331,6 @@ async fn run_inner(
         request_text(&input)
     ))];
     crate::debug!("request: {}", request_text(&input));
-    // Whether anything was done or said, over the whole task.
-    let mut engaged = 0;
     first.extend(input.attachments);
     let mut last_frame_seq = 0;
     match hands {
@@ -346,6 +351,209 @@ async fn run_inner(
             "No screen for this request: answer with a single \"done\".".into(),
         )),
     }
+    Ok((first, last_frame_seq))
+}
+
+/// Tells the model what its actions led to and shows it the screen again,
+/// once that has settled.
+async fn aftermath(
+    ctx: &Arc<Ctx>,
+    outcome: &TurnOutcome,
+    started: Instant,
+    hands: Option<&Hands>,
+    last_frame_seq: &mut u64,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Vec<Part>> {
+    let agent = &ctx.config.agent;
+    let mut note = String::new();
+    if outcome.denied {
+        note.push_str("The user did not approve the risky action, so it and everything after it was skipped. Do not retry it; finish or ask what to do instead.\n");
+    }
+    for problem in &outcome.problems {
+        note.push_str(&format!("Problem: {problem}\n"));
+    }
+    for found in &outcome.notes {
+        note.push_str(found);
+        note.push('\n');
+    }
+    if hands.is_none() {
+        note.push_str("Continue, or finish with \"done\".");
+        return Ok(vec![Part::Text(note)]);
+    }
+    let settle_started = Instant::now();
+    let frame = ctx
+        .hub
+        .wait_settled(
+            outcome.last_action_at.unwrap_or(started),
+            Duration::from_millis(agent.settle_quiet_ms),
+            Duration::from_millis(agent.settle_max_ms),
+        )
+        .await;
+    let _ = events.send(Event::Status(format!(
+        "screen settled after {} ms",
+        settle_started.elapsed().as_millis()
+    )));
+    let Some(frame) = frame else {
+        note.push_str("The screen is not visible right now.");
+        return Ok(vec![Part::Text(note)]);
+    };
+    if frame.seq == *last_frame_seq && outcome.acted > 0 {
+        note.push_str("The screen did not change after your actions.\n");
+    }
+    *last_frame_seq = frame.seq;
+    note.push_str(&screen_note(&frame));
+    Ok(vec![
+        Part::Text(note),
+        frame_part(frame, ctx.config.screen.jpeg_quality).await?,
+    ])
+}
+
+/// What to report for a finished task. An empty result means "that was not
+/// a request" only when nothing was done or said; otherwise it is just a
+/// terse model.
+fn closing(summary: String, engaged: u32) -> String {
+    if summary.is_empty() && engaged > 0 {
+        "Done.".to_string()
+    } else {
+        summary
+    }
+}
+
+/// Returns once a request that was only guessed at turns out to be wrong.
+async fn called_off(mut gate: watch::Receiver<Gate>) {
+    loop {
+        let now = *gate.borrow_and_update();
+        match now {
+            Gate::Abort => return,
+            Gate::Go => std::future::pending().await,
+            Gate::Pending => {}
+        }
+        if gate.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Runs a request with an agent that does its own thinking. Gesit passes the
+/// request on, carries out what the agent asks for through the tool, with
+/// the same checks as ever, and shows what it says.
+async fn run_harness(
+    ctx: &Arc<Ctx>,
+    harness: &Arc<Harness>,
+    input: TaskInput,
+    hands: Option<&Hands>,
+    mut gate: watch::Receiver<Gate>,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Option<String>> {
+    let off = called_off(gate.clone());
+    tokio::pin!(off);
+    let ready = async { tokio::join!(opening(ctx, input, hands), harness.session(true)) };
+    let (first, session) = tokio::select! {
+        ready = ready => ready,
+        _ = &mut off => return Ok(None),
+    };
+    let ((mut parts, mut last_frame_seq), session) = (first?, session?);
+    parts.insert(0, Part::Text(HANDS.into()));
+
+    let (_open, mut calls) = ctx.desk.open(&session.token);
+    let mut run = harness.ask(session, parts).await?;
+    let max = ctx.config.agent.max_steps;
+    let (mut made, mut engaged) = (0, 0);
+    let mut said = String::new();
+    loop {
+        let told = tokio::select! {
+            _ = &mut off => return Ok(None),
+            Some(call) = calls.recv() => {
+                made += 1;
+                if made > max {
+                    anyhow::bail!("stopped after {max} turns without finishing");
+                }
+                let mut turn = TurnState {
+                    outcome: TurnOutcome::default(),
+                    skipping: false,
+                    started: Instant::now(),
+                };
+                for step in &call.steps {
+                    crate::debug!("{} wants: {step}", harness.name());
+                    handle_line(ctx, hands, &mut gate, events, &mut turn, &step.to_string()).await;
+                }
+                let outcome = turn.outcome;
+                if outcome.aborted {
+                    return Ok(None);
+                }
+                engaged += outcome.acted + outcome.said + outcome.quiet;
+                let _ = events.send(Event::Status(format!(
+                    "turn {made}: {} actions after {} ms",
+                    outcome.acted,
+                    turn.started.elapsed().as_millis(),
+                )));
+                if let Some(summary) = outcome.done {
+                    let _ = call.reply.send(Ok(Seen { text: "Finished.".into(), image: None }));
+                    return Ok(Some(closing(summary, engaged)));
+                }
+                let after =
+                    aftermath(ctx, &outcome, turn.started, hands, &mut last_frame_seq, events)
+                        .await?;
+                let mut seen = Seen { text: String::new(), image: None };
+                for part in after {
+                    match part {
+                        Part::Text(text) => seen.text.push_str(&text),
+                        other => seen.image = other.image().map(|(_, data)| {
+                            use base64::Engine;
+                            base64::engine::general_purpose::STANDARD.encode(data.as_slice())
+                        }),
+                    }
+                }
+                let _ = call.reply.send(Ok(seen));
+                continue;
+            }
+            told = run.told.recv() => told,
+        };
+        match told {
+            Some(Told::Text(text)) => said.push_str(&text),
+            Some(Told::Tool(what)) => {
+                // What it said before was on the way, not the result.
+                said.clear();
+                let _ = events.send(Event::Status(format!("{} uses {what}", harness.name())));
+            }
+            Some(Told::Permission { what, answer }) => {
+                if !wait_for_go(&mut gate).await {
+                    return Ok(None);
+                }
+                let free = ctx.config.agent.autonomy == crate::config::Autonomy::Auto
+                    || ctx.auto_approve.load(Ordering::Relaxed);
+                let yes = free || ctx.confirm(events, what).await;
+                engaged += u32::from(yes);
+                let _ = answer.send(yes);
+            }
+            Some(Told::End(end)) => {
+                end?;
+                if !wait_for_go(&mut gate).await {
+                    return Ok(None);
+                }
+                let words = shorten(&crate::actions::prose(said.trim()), 2000);
+                if words.is_empty() && engaged == 0 {
+                    anyhow::bail!("{} returned nothing", harness.name());
+                }
+                return Ok(Some(closing(words, engaged)));
+            }
+            None => anyhow::bail!("{} stopped", harness.name()),
+        }
+    }
+}
+
+async fn run_inner(
+    ctx: &Arc<Ctx>,
+    task: u64,
+    input: TaskInput,
+    hands: Option<&Hands>,
+    mut gate: watch::Receiver<Gate>,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Option<String>> {
+    let agent = &ctx.config.agent;
+    let (first, mut last_frame_seq) = opening(ctx, input, hands).await?;
+    // Whether anything was done or said, over the whole task.
+    let mut engaged = 0;
     let mut turns = vec![Turn::user(first)];
 
     for step in 1..=agent.max_steps {
@@ -366,13 +574,7 @@ async fn run_inner(
         )));
 
         if let Some(summary) = outcome.done {
-            // An empty result means "that was not a request" only when
-            // nothing was done or said; otherwise it is just a terse model.
-            return Ok(Some(if summary.is_empty() && engaged > 0 {
-                "Done.".to_string()
-            } else {
-                summary
-            }));
+            return Ok(Some(closing(summary, engaged)));
         }
         // A turn that only waits or looks is the model watching the
         // screen: it goes on like any other.
@@ -397,53 +599,7 @@ async fn run_inner(
         }
         turns.push(Turn::assistant(outcome.raw.clone()));
 
-        // Tell the model what happened and show it the screen again.
-        let mut note = String::new();
-        if outcome.denied {
-            note.push_str("The user did not approve the risky action, so it and everything after it was skipped. Do not retry it; finish or ask what to do instead.\n");
-        }
-        for problem in &outcome.problems {
-            note.push_str(&format!("Problem: {problem}\n"));
-        }
-        for found in &outcome.notes {
-            note.push_str(found);
-            note.push('\n');
-        }
-        let mut parts = Vec::new();
-        if hands.is_some() {
-            let since = outcome.last_action_at.unwrap_or(started);
-            let settle_started = Instant::now();
-            let frame = ctx
-                .hub
-                .wait_settled(
-                    since,
-                    Duration::from_millis(agent.settle_quiet_ms),
-                    Duration::from_millis(agent.settle_max_ms),
-                )
-                .await;
-            let _ = events.send(Event::Status(format!(
-                "screen settled after {} ms",
-                settle_started.elapsed().as_millis()
-            )));
-            match frame {
-                Some(frame) => {
-                    if frame.seq == last_frame_seq && outcome.acted > 0 {
-                        note.push_str("The screen did not change after your actions.\n");
-                    }
-                    last_frame_seq = frame.seq;
-                    note.push_str(&screen_note(&frame));
-                    parts.push(Part::Text(note));
-                    parts.push(frame_part(frame, quality).await?);
-                }
-                None => {
-                    note.push_str("The screen is not visible right now.");
-                    parts.push(Part::Text(note));
-                }
-            }
-        } else {
-            note.push_str("Continue, or finish with \"done\".");
-            parts.push(Part::Text(note));
-        }
+        let parts = aftermath(ctx, &outcome, started, hands, &mut last_frame_seq, events).await?;
         turns.push(Turn::user(parts));
         prune_frames(&mut turns, agent.history_frames);
     }
@@ -888,6 +1044,7 @@ mod tests {
             heard: Default::default(),
             in_meeting: AtomicBool::new(false),
             watch: Default::default(),
+            desk: Default::default(),
         });
         std::fs::create_dir_all(dir.join("home")).unwrap();
         // A screen to look at.
@@ -1031,6 +1188,165 @@ mod tests {
         let (tx, mut rx) = watch::channel(Gate::Pending);
         drop(tx);
         assert!(!wait_for_go(&mut rx).await);
+    }
+
+    /// An agent that speaks the protocol, written in shell: it answers the
+    /// greeting, notes down what it is told and then does `work`.
+    fn agent_rig(name: &str, work: &str, autonomy: Autonomy) -> Rig {
+        let mut rig = rig(name, "true", autonomy);
+        let dir = rig.dir.to_string_lossy().replace('\\', "/");
+        let script = format!(
+            r#"read hello; echo '{{"id":0,"result":{{"agentCapabilities":{{"promptCapabilities":{{"image":true}}}}}}}}'
+            read opened; printf '%s' "$opened" > '{dir}/opened.json'; echo '{{"id":1,"result":{{"sessionId":"s"}}}}'
+            read prompt; printf '%s' "$prompt" > '{dir}/prompt.json'
+            {work}"#
+        );
+        let harness = Harness::new(
+            "shell",
+            None,
+            vec!["sh".into(), "-c".into(), script],
+            None,
+            None,
+            rig.dir.join("agent"),
+        )
+        .unwrap();
+        Arc::get_mut(&mut rig.ctx).unwrap().provider = Provider::Harness(Arc::new(harness));
+        rig
+    }
+
+    impl Rig {
+        fn start_agent(
+            &self,
+            gate: Gate,
+        ) -> (
+            tokio::task::JoinHandle<Result<Option<String>>>,
+            watch::Sender<Gate>,
+            mpsc::UnboundedReceiver<Event>,
+        ) {
+            let (gate_tx, gate_rx) = watch::channel(gate);
+            let (events_tx, events_rx) = mpsc::unbounded_channel();
+            let (ctx, hands) = (self.ctx.clone(), self.hands.clone());
+            let input = TaskInput {
+                text: "do it".into(),
+                attachments: vec![],
+                use_screen: true,
+                spoken: false,
+            };
+            let handle = tokio::spawn(async move {
+                let Provider::Harness(harness) = &ctx.provider else {
+                    unreachable!()
+                };
+                run_harness(&ctx, harness, input, Some(&hands), gate_rx, &events_tx).await
+            });
+            (handle, gate_tx, events_rx)
+        }
+
+        /// The word the agent was given for its calls, once it has the request.
+        async fn token(&self) -> String {
+            let prompt = self.dir.join("prompt.json");
+            while !std::fs::read_to_string(&prompt).is_ok_and(|text| !text.is_empty()) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let opened = std::fs::read_to_string(self.dir.join("opened.json")).unwrap();
+            let opened: serde_json::Value = serde_json::from_str(&opened).unwrap();
+            let args = &opened["params"]["mcpServers"][0]["args"];
+            assert_eq!(args[0], "hands");
+            args[1].as_str().unwrap().to_string()
+        }
+    }
+
+    const ENDS: &str = r#"echo '{"id":2,"result":{"stopReason":"end_turn"}}'"#;
+
+    #[tokio::test]
+    async fn an_agent_works_the_desktop_through_the_tool() {
+        use serde_json::json;
+        let rig = agent_rig("agent-tool", "sleep 20", Autonomy::Ask);
+        let (handle, _gate, _events) = rig.start_agent(Gate::Go);
+        let token = rig.token().await;
+        let seen = rig
+            .ctx
+            .desk
+            .call(&token, vec![json!({"do": "click", "x": 3, "y": 4})])
+            .await
+            .unwrap();
+        assert!(seen.text.contains("Screenshot, 16x8"), "{}", seen.text);
+        assert!(seen.image.is_some());
+        assert_eq!(rig.performed().len(), 1);
+        let _ = rig
+            .ctx
+            .desk
+            .call(&token, vec![json!({"do": "done", "text": "finished"})])
+            .await;
+        assert_eq!(handle.await.unwrap().unwrap().as_deref(), Some("finished"));
+        // Over is over: a late call does nothing.
+        let late = rig
+            .ctx
+            .desk
+            .call(&token, vec![json!({"do": "click", "x": 1, "y": 1})])
+            .await;
+        assert!(late.is_err());
+        assert_eq!(rig.performed().len(), 1);
+        let prompt = std::fs::read_to_string(rig.dir.join("prompt.json")).unwrap();
+        assert!(prompt.contains("do it") && prompt.contains("image/jpeg"));
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_held_to_the_same_questions() {
+        use serde_json::json;
+        let rig = agent_rig("agent-risky", "sleep 20", Autonomy::Ask);
+        let (handle, _gate, mut events) = rig.start_agent(Gate::Go);
+        let token = rig.token().await;
+        let steps = vec![
+            json!({"do": "type", "text": "rm -rf x"}),
+            json!({"do": "key", "keys": "enter"}),
+        ];
+        let answer = async {
+            while !matches!(events.recv().await, Some(Event::Confirm(_))) {}
+            while !rig.ctx.answer_confirm(false) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let (seen, ()) = tokio::join!(rig.ctx.desk.call(&token, steps), answer);
+        assert!(seen.unwrap().text.contains("did not approve"));
+        assert_eq!(rig.performed().len(), 1, "typed, not run");
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn an_agents_own_tools_are_asked_about_and_its_words_are_the_result() {
+        let work = format!(
+            r#"echo '{{"id":0,"method":"session/request_permission","params":{{"toolCall":{{"toolCallId":"1","title":"echo hi","kind":"execute"}},"options":[{{"optionId":"y","kind":"allow_once"}},{{"optionId":"n","kind":"reject_once"}}]}}}}'
+            read answer; printf '%s' "$answer" > answer.json
+            echo '{{"method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"It says hi."}}}}}}}}'
+            {ENDS}"#
+        );
+        let rig = agent_rig("agent-own", &work, Autonomy::Ask);
+        let (handle, _gate, mut events) = rig.start_agent(Gate::Go);
+        let asked = loop {
+            if let Event::Confirm(text) = events.recv().await.unwrap() {
+                break text;
+            }
+        };
+        assert_eq!(asked, "shell wants to run the command: echo hi");
+        while !rig.ctx.answer_confirm(true) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            handle.await.unwrap().unwrap().as_deref(),
+            Some("It says hi.")
+        );
+        let answer = std::fs::read_to_string(rig.dir.join("agent/answer.json")).unwrap();
+        assert!(answer.contains(r#""optionId":"y""#), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_wrong_guess_stops_the_agent_before_it_acts() {
+        let rig = agent_rig("agent-guess", "sleep 20", Autonomy::Ask);
+        let (handle, gate, _events) = rig.start_agent(Gate::Pending);
+        rig.token().await;
+        gate.send(Gate::Abort).unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), None);
+        assert!(rig.performed().is_empty());
     }
 
     #[tokio::test]
