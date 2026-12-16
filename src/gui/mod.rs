@@ -22,7 +22,8 @@ use eframe::egui::{
 };
 
 use crate::config::{
-    self, Autonomy, Config, Edge, Engine, ProviderConfig, QwenSize, Replies, Theme as BarTheme,
+    self, Autonomy, Config, Edge, Engine, Pace, ProviderConfig, QwenSize, Replies,
+    Theme as BarTheme,
 };
 use crate::edit::{self, Change};
 use crate::ipc::{ListenMode, Reply, Request, State};
@@ -1565,6 +1566,17 @@ impl Window {
                         if names != config.voice.vocabulary {
                             self.set(&["voice", "vocabulary"], Change::Text(names));
                         }
+                    }
+                },
+            );
+            g.row(
+                "Listen faster",
+                "Acts after a shorter silence. A long pause in the middle of a sentence then splits it. You can also just say \u{201c}listen faster\u{201d}.",
+                |ui| {
+                    let mut on = config.voice.pace == Pace::Fast;
+                    if widgets::toggle(ui, &theme, &mut on, "Listen faster").changed() {
+                        let pace = if on { Pace::Fast } else { Pace::Normal };
+                        self.set(&["voice", "pace"], Change::Text(pace.key().into()));
                     }
                 },
             );

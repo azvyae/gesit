@@ -10,7 +10,7 @@
 
 use anyhow::{Result, bail};
 
-use crate::config::{Replies, Theme, languages};
+use crate::config::{Pace, Replies, Theme, languages};
 use crate::edit::Change;
 use crate::voice::Source;
 
@@ -82,6 +82,8 @@ pub enum Control {
     Transcript(bool),
     /// The language the meeting is held in.
     MeetingLanguage(String),
+    /// How long Gesit waits before what was said counts as said.
+    Pace(Pace),
 }
 
 /// How a wish takes effect.
@@ -101,7 +103,7 @@ pub struct Wish {
 }
 
 /// The settings that can be asked for, as the model is told them.
-pub const KEYS: &str = "name, wake_word, language, theme, bar, microphone, hear_computer, captions, translate, meeting, mode, replies, transcript, meeting_language";
+pub const KEYS: &str = "name, wake_word, language, theme, bar, microphone, hear_computer, captions, translate, meeting, mode, replies, transcript, meeting_language, listening";
 
 fn switch(to: &str) -> Result<bool> {
     match crate::agent::normalize(to).as_str() {
@@ -278,6 +280,17 @@ pub fn wish(what: &str, to: &str, microphones: &[Source]) -> Result<Wish> {
                 effect: Effect::Now(Control::MeetingLanguage(to.to_string())),
             }
         }
+        "listening" | "pace" | "listening_speed" => {
+            let pace = match crate::agent::normalize(to).as_str() {
+                "fast" | "faster" | "quick" | "quicker" | "cepat" => Pace::Fast,
+                "normal" | "default" | "slow" | "slower" | "biasa" => Pace::Normal,
+                _ => bail!("listening is fast or normal"),
+            };
+            Wish {
+                changes: vec![(&["voice", "pace"], Change::Text(pace.key().to_string()))],
+                effect: Effect::Now(Control::Pace(pace)),
+            }
+        }
         other => bail!("\"{other}\" cannot be set by asking; what can: {KEYS}"),
     })
 }
@@ -403,6 +416,21 @@ mod tests {
         let meeting = set("meeting", "start").unwrap();
         assert!(meeting.changes.is_empty());
         assert_eq!(meeting.effect, Effect::Now(Control::Meeting(true)));
+    }
+
+    #[test]
+    fn listening_gets_quicker_at_once_and_stays_so() {
+        let wish = set("listening", "Faster").unwrap();
+        assert_eq!(wish.effect, Effect::Now(Control::Pace(Pace::Fast)));
+        assert_eq!(
+            wish.changes,
+            vec![(&["voice", "pace"][..], Change::Text("fast".into()))]
+        );
+        assert_eq!(
+            set("listening", "normal").unwrap().effect,
+            Effect::Now(Control::Pace(Pace::Normal))
+        );
+        assert!(set("listening", "sideways").is_err());
     }
 
     #[test]

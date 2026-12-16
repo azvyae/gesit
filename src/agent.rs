@@ -23,6 +23,7 @@ use crate::context::World;
 use crate::desktop::Desktop;
 use crate::frames::{Frame, FrameHub, encode_jpeg};
 use crate::hands::{Desk, Seen};
+use crate::live::{FORGET_AFTER, Live};
 use crate::prompt::{HANDS, SYSTEM};
 use crate::providers::harness::{Harness, Told};
 use crate::providers::{Part, Provider, Turn, prune_frames};
@@ -117,6 +118,8 @@ pub struct Ctx {
     pub heard: std::sync::Mutex<crate::hearing::Transcript>,
     /// Meeting mode is on.
     pub in_meeting: AtomicBool,
+    /// The live commands agreed on, and when they were last of use.
+    pub live: std::sync::Mutex<Option<(Arc<Live>, Instant)>>,
     /// Gesit's own look at what is typed and pressed, over all requests.
     pub watch: std::sync::Mutex<crate::risk::Watch>,
     /// Where an agent of its own hands in what it wants done.
@@ -153,6 +156,29 @@ impl Ctx {
         let answer = matches!(tokio::time::timeout(wait, rx).await, Ok(Ok(true)));
         self.pending_confirm.lock().unwrap().take();
         answer
+    }
+
+    /// The live commands to listen for right now. None while a question
+    /// waits for its yes or no, or among people, where a word is just a
+    /// word.
+    pub fn live(&self) -> Option<Arc<Live>> {
+        if self.in_meeting.load(Ordering::Relaxed) {
+            return None;
+        }
+        let live = {
+            let mut held = self.live.lock().unwrap();
+            if matches!(&*held, Some((_, used)) if used.elapsed() > FORGET_AFTER) {
+                *held = None;
+            }
+            held.as_ref()?.0.clone()
+        };
+        let asking = self.pending_confirm.lock().unwrap().is_some();
+        (!asking).then_some(live)
+    }
+
+    /// Agrees on live commands, or on none.
+    pub fn set_live(&self, live: Option<Live>) {
+        *self.live.lock().unwrap() = live.map(|live| (Arc::new(live), Instant::now()));
     }
 
     /// Resolves a pending approval. False when nothing was waiting.
@@ -200,6 +226,12 @@ impl Ctx {
                 crate::hearing::NOTE_ROOM
             };
             text.push_str(&ctx.heard.lock().unwrap().note(room));
+            if let Some((live, _)) = &*ctx.live.lock().unwrap() {
+                text.push_str(&format!(
+                    "Live commands are on ({}). Gesit carries those words out itself the moment it hears them. What reached you here is something else: a request, a change to them, or talk around the game.\n\n",
+                    live.describe()
+                ));
+            }
             text
         })
         .await
@@ -841,6 +873,25 @@ async fn execute(
     outcome.last_action_at = Some(Instant::now());
 }
 
+/// Carries out a live command. False when the user has to be asked first,
+/// which takes the long way round, through the model.
+pub async fn act_live(ctx: &Ctx, action: &Action) -> Result<bool> {
+    let asks = ctx.config.agent.autonomy == crate::config::Autonomy::Ask
+        && !ctx.auto_approve.load(Ordering::Relaxed);
+    if asks && own_reason(ctx, action).is_some() {
+        return Ok(false);
+    }
+    let Some(desktop) = ctx.desktop.read().await.clone() else {
+        anyhow::bail!("the screen is not shared, so nothing can be pressed");
+    };
+    desktop.perform(action).await?;
+    ctx.watch.lock().unwrap().did(action);
+    if let Some((_, used)) = &mut *ctx.live.lock().unwrap() {
+        *used = Instant::now();
+    }
+    Ok(true)
+}
+
 /// Why Gesit itself wants the user asked before this action.
 fn own_reason(ctx: &Ctx, action: &Action) -> Option<String> {
     if let Action::Open {
@@ -949,6 +1000,18 @@ async fn beyond_the_screen(
             let _ = events.send(Event::Noted(format!("Forgot: {}", dropped.join("; "))));
             Ok(None)
         }
+        Action::Live { words } => {
+            let live = if words.is_empty() {
+                None
+            } else {
+                if ctx.in_meeting.load(Ordering::Relaxed) {
+                    anyhow::bail!("live commands work in assistant mode only");
+                }
+                Some(Live::new(words)?)
+            };
+            ctx.set_live(live);
+            Ok(None)
+        }
         Action::Set { what, to } => {
             let wish = crate::wishes::wish(what, to, &world.microphones())?;
             if !wish.changes.is_empty() {
@@ -1043,6 +1106,7 @@ mod tests {
             controls: mpsc::unbounded_channel().0,
             heard: Default::default(),
             in_meeting: AtomicBool::new(false),
+            live: Default::default(),
             watch: Default::default(),
             desk: Default::default(),
         });
@@ -1105,6 +1169,33 @@ mod tests {
     /// every turn after it.
     fn two_turns(first: &str, later: &str) -> String {
         format!("if [ -e second ]; then {later}; else : > second; {first}; fi")
+    }
+
+    #[tokio::test]
+    async fn live_commands_are_agreed_on_and_ended_by_the_model() {
+        let script = two_turns(
+            r#"echo '{"do":"live","words":{"up, atas":"up"}}'; echo '{"do":"done","text":"Ready."}'"#,
+            r#"echo '{"do":"live","words":{}}'; echo '{"do":"done","text":"Off."}'"#,
+        );
+        let rig = rig("live", &script, Autonomy::Ask);
+        let (result, _) = rig.run().await;
+        assert_eq!(result.unwrap().as_deref(), Some("Ready."));
+        let live = rig.ctx.live().expect("live commands are on");
+        assert!(live.hint().contains("atas"));
+        assert!(rig.ctx.knowledge().await.contains("up: press up"));
+        // A question waits for its yes or no, and people are talking.
+        let (tx, _rx) = oneshot::channel();
+        *rig.ctx.pending_confirm.lock().unwrap() = Some(tx);
+        assert!(rig.ctx.live().is_none());
+        rig.ctx.pending_confirm.lock().unwrap().take();
+        assert!(rig.ctx.live().is_some());
+        rig.ctx.in_meeting.store(true, Ordering::Relaxed);
+        assert!(rig.ctx.live().is_none());
+        rig.ctx.in_meeting.store(false, Ordering::Relaxed);
+
+        let (result, _) = rig.run().await;
+        assert_eq!(result.unwrap().as_deref(), Some("Off."));
+        assert!(rig.ctx.live().is_none());
     }
 
     #[test]

@@ -90,6 +90,12 @@ pub enum Action {
         what: String,
         to: String,
     },
+    /// Words the user will say for a while, each with what it does at once.
+    /// None ends it.
+    Live {
+        #[serde(default)]
+        words: std::collections::BTreeMap<String, crate::live::Does>,
+    },
 }
 
 impl Action {
@@ -146,6 +152,11 @@ impl Action {
             }
             Action::Forget { text } => format!("forget \"{}\"", shorten(text, 60)),
             Action::Set { what, to } => format!("set {what} to \"{}\"", shorten(to, 40)),
+            Action::Live { words } if words.is_empty() => "end live commands".into(),
+            Action::Live { words } => match crate::live::Live::new(words) {
+                Ok(live) => format!("act on these words at once: {}", live.describe()),
+                Err(_) => "act on words at once".into(),
+            },
         }
     }
 }
@@ -374,7 +385,7 @@ impl Call {
         } else {
             serde_json::from_str::<serde_json::Value>(value.trim())
                 .ok()
-                .filter(|v| v.is_number() || v.is_boolean())
+                .filter(|v| v.is_number() || v.is_boolean() || (v.is_object() && name == "words"))
         };
         // A value on lines of its own loses those line breaks, nothing else.
         let value = value.strip_prefix('\n').unwrap_or(&value);
@@ -623,6 +634,15 @@ mod tests {
                     text: "if a < b:\n  <b>x</b>".into()
                 }
             ]
+        );
+        // The words of live commands are an object.
+        assert_eq!(
+            steps(
+                "<invoke name=\"live\"><parameter name=\"words\">{\"up\":\"up\"}</parameter></invoke>"
+            ),
+            vec![Action::Live {
+                words: [("up".to_string(), crate::live::Does::Keys("up".into()))].into()
+            }]
         );
         let risky = unwrapped(
             "<invoke><parameter name=\"do\">key</parameter><parameter name=\"keys\">enter</parameter><parameter name=\"risky\">true</parameter><parameter name=\"why\">sends it</parameter></invoke>",

@@ -11,19 +11,30 @@
 use anyhow::{Context, Result, bail};
 
 use crate::config::Voice;
+use crate::live::Clip;
 
 pub const SAMPLE_RATE: u32 = 16_000;
 /// Samples per detector frame: 20 ms.
 pub const FRAME: usize = 320;
-const FRAME_MS: u64 = 20;
+pub const FRAME_MS: u64 = 20;
 /// Audio kept from before speech was detected, so the first sound is not
 /// cut: half a second, because a word's soft beginning can sit under the
 /// room's noise well before the detector hears the word.
 const PRE_ROLL_FRAMES: usize = 25;
 /// Voiced frames needed to call it speech.
 const START_FRAMES: u32 = 3;
-/// Speech shorter than this is a click or a cough.
-const MIN_SPEECH_MS: u64 = 300;
+/// Speech shorter than this is a click or a cough. "Yes", "stop" and "up"
+/// are not: of 60 recordings of one short word by as many people, 300 ms
+/// here lost half.
+const MIN_SPEECH_MS: u64 = 160;
+/// The same while live commands are on, where a short word is expected.
+pub const MIN_WORD_MS: u64 = 80;
+/// The silence after which a live command is looked for. The stop inside a
+/// word is shorter, and where it is not the word is looked at again whole.
+const WORD_PAUSE_MS: u64 = 100;
+/// The silences of quick listening.
+const FAST_SPECULATE_MS: u64 = 120;
+const FAST_SILENCE_MS: u64 = 400;
 const MAX_UTTERANCE_MS: u64 = 30_000;
 /// Captions: a shorter silence ends a piece, a piece that has run this long
 /// ends at the next breath, and none runs longer than the last number.
@@ -93,6 +104,22 @@ pub enum VadEvent {
         audio: Vec<i16>,
         changed_since_pause: bool,
     },
+    /// It was over before it was long enough to be speech.
+    Dropped,
+}
+
+/// How long to wait before what was said counts as said.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Manner {
+    /// As the settings say.
+    #[default]
+    Settings,
+    /// Shorter silences: quicker, and a long pause for thought splits a
+    /// request in two.
+    Fast,
+    /// Live commands: the shortest pause is enough to look for one, and the
+    /// silence that ends everything else stays what it was.
+    Words,
 }
 
 #[derive(PartialEq)]
@@ -165,6 +192,11 @@ pub struct Vad {
     threshold: f32,
     speculate_frames: u64,
     silence_frames: u64,
+    /// What the settings say of the two, and of guessing at all.
+    settings: (u64, u64),
+    manner: Manner,
+    /// Samples heard since the microphone opened.
+    clock: u64,
     /// The longest one utterance may get before it is cut.
     max_ms: u64,
     /// For captions: once an utterance is this long (ms), a gap of this
@@ -176,7 +208,8 @@ pub struct Vad {
     pre_roll: Vec<i16>,
     audio: Vec<i16>,
     voiced_run: u32,
-    voiced_total: u64,
+    /// Where the voice was heard in this utterance: the end of each frame.
+    voiced: Vec<u64>,
     silent_run: u64,
     paused_once: bool,
     voiced_since_pause: bool,
@@ -192,14 +225,19 @@ pub fn rms(frame: &[i16]) -> f32 {
 
 impl Vad {
     pub fn new(config: &Voice) -> Self {
+        let speculate_frames = if config.speculate {
+            config.speculate_ms / FRAME_MS
+        } else {
+            u64::MAX
+        };
+        let silence_frames = (config.silence_ms / FRAME_MS).max(1);
         Self {
             threshold: config.threshold,
-            speculate_frames: if config.speculate {
-                config.speculate_ms / FRAME_MS
-            } else {
-                u64::MAX
-            },
-            silence_frames: (config.silence_ms / FRAME_MS).max(1),
+            speculate_frames,
+            silence_frames,
+            settings: (speculate_frames, silence_frames),
+            manner: Manner::Settings,
+            clock: 0,
             max_ms: MAX_UTTERANCE_MS,
             breath: None,
             phase: Phase::Idle,
@@ -207,7 +245,7 @@ impl Vad {
             pre_roll: Vec::new(),
             audio: Vec::new(),
             voiced_run: 0,
-            voiced_total: 0,
+            voiced: Vec::new(),
             silent_run: 0,
             paused_once: false,
             voiced_since_pause: false,
@@ -232,11 +270,72 @@ impl Vad {
         self.phase != Phase::Idle
     }
 
+    /// Changes how long silences are waited for. Between utterances only:
+    /// one that has begun ends as it began.
+    pub fn set_manner(&mut self, manner: Manner) {
+        if self.manner == manner || self.in_speech() {
+            return;
+        }
+        self.manner = manner;
+        let (speculate, silence) = self.settings;
+        (self.speculate_frames, self.silence_frames) = match manner {
+            Manner::Settings => (speculate, silence),
+            Manner::Fast if speculate == u64::MAX => {
+                (speculate, silence.min(FAST_SILENCE_MS / FRAME_MS))
+            }
+            Manner::Fast => (
+                speculate.min(FAST_SPECULATE_MS / FRAME_MS),
+                silence.min(FAST_SILENCE_MS / FRAME_MS),
+            ),
+            Manner::Words => (WORD_PAUSE_MS / FRAME_MS, silence),
+        };
+    }
+
+    pub fn manner(&self) -> Manner {
+        self.manner
+    }
+
+    /// `audio`, which was just handed over, with its place in time.
+    pub fn clip(&self, audio: Vec<i16>) -> Clip {
+        Clip {
+            audio,
+            end: self.clock,
+            voiced: self.voiced.clone(),
+        }
+    }
+
+    /// How long the voice was heard in the utterance so far.
+    pub fn voiced_ms(&self) -> u64 {
+        self.voiced.len() as u64 * FRAME_MS
+    }
+
+    /// Everything up to this place was a live command and has been acted
+    /// on: what follows is a new utterance.
+    pub fn consume(&mut self, upto: u64) {
+        let keep = self.clock.saturating_sub(upto) as usize;
+        let held = if self.in_speech() {
+            &mut self.audio
+        } else {
+            &mut self.pre_roll
+        };
+        let cut = held.len().saturating_sub(keep);
+        held.drain(..cut);
+        if !self.in_speech() {
+            return;
+        }
+        self.voiced.retain(|&at| at > upto);
+        if self.voiced.is_empty() {
+            self.pre_roll = std::mem::take(&mut self.audio);
+            self.reset();
+        }
+    }
+
+    /// Where the voice was heard stays until the next utterance, for
+    /// [`Vad::clip`] to tell.
     fn reset(&mut self) {
         self.phase = Phase::Idle;
         self.audio.clear();
         self.voiced_run = 0;
-        self.voiced_total = 0;
         self.silent_run = 0;
         self.paused_once = false;
         self.voiced_since_pause = false;
@@ -256,6 +355,7 @@ impl Vad {
             .noise
             .feed(level)
             .is_some_and(|floor| level > self.threshold.max(floor * above));
+        self.clock += frame.len() as u64;
 
         match self.phase {
             Phase::Idle => {
@@ -269,7 +369,10 @@ impl Vad {
                 if self.voiced_run >= START_FRAMES {
                     self.phase = Phase::Speaking;
                     self.audio = std::mem::take(&mut self.pre_roll);
-                    self.voiced_total = self.voiced_run as u64;
+                    self.voiced = (0..self.voiced_run as u64)
+                        .rev()
+                        .map(|back| self.clock - back * FRAME as u64)
+                        .collect();
                     self.silent_run = 0;
                     return Some(VadEvent::Started);
                 }
@@ -278,7 +381,7 @@ impl Vad {
             Phase::Speaking | Phase::Paused => {
                 self.audio.extend_from_slice(frame);
                 if voiced {
-                    self.voiced_total += 1;
+                    self.voiced.push(self.clock);
                     self.silent_run = 0;
                     self.voiced_since_pause = true;
                     if self.phase == Phase::Paused {
@@ -289,16 +392,20 @@ impl Vad {
                     self.silent_run += 1;
                 }
 
+                let least = if self.manner == Manner::Words {
+                    MIN_WORD_MS
+                } else {
+                    MIN_SPEECH_MS
+                };
                 let length = self.audio.len() as u64 * 1000 / SAMPLE_RATE as u64;
                 let too_long = length >= self.max_ms;
                 let breath = self
                     .breath
                     .is_some_and(|(after, gap)| length >= after && self.silent_run >= gap);
                 if self.silent_run >= self.silence_frames || too_long || breath {
-                    let spoke_enough = self.voiced_total * FRAME_MS >= MIN_SPEECH_MS;
+                    let spoke_enough = self.voiced_ms() >= MIN_SPEECH_MS;
                     let changed = !self.paused_once || self.voiced_since_pause;
                     let audio = std::mem::take(&mut self.audio);
-                    let was_paused = self.phase == Phase::Paused;
                     self.reset();
                     if spoke_enough {
                         return Some(VadEvent::Ended {
@@ -306,13 +413,13 @@ impl Vad {
                             changed_since_pause: changed,
                         });
                     }
-                    // Too short to be a request. A pause that was announced
-                    // still has to be taken back.
-                    return was_paused.then_some(VadEvent::Resumed);
+                    // Too short to be a request. What was shown for it has
+                    // to be taken back.
+                    return Some(VadEvent::Dropped);
                 }
                 if self.phase == Phase::Speaking
                     && self.silent_run == self.speculate_frames
-                    && self.voiced_total * FRAME_MS >= MIN_SPEECH_MS
+                    && self.voiced_ms() >= least
                 {
                     self.phase = Phase::Paused;
                     self.paused_once = true;
@@ -512,6 +619,7 @@ mod tests {
                 VadEvent::Paused(_) => "paused",
                 VadEvent::Resumed => "resumed",
                 VadEvent::Ended { .. } => "ended",
+                VadEvent::Dropped => "dropped",
             })
             .collect()
     }
@@ -601,10 +709,70 @@ mod tests {
         assert!(feed(&mut vad, &quiet(), 25).is_empty());
         let mut events = feed(&mut vad, &loud(), 5); // 100 ms
         events.extend(feed(&mut vad, &quiet(), 40));
-        assert_eq!(kinds(&events), vec!["started"]);
+        assert_eq!(kinds(&events), vec!["started", "dropped"]);
         // And the detector is ready for the next utterance.
         let again = feed(&mut vad, &loud(), 30);
         assert_eq!(kinds(&again), vec!["started"]);
+    }
+
+    #[test]
+    fn a_short_word_is_heard_and_a_quick_pause_is_enough_for_a_live_command() {
+        let mut vad = Vad::new(&config());
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        let mut events = feed(&mut vad, &loud(), 9); // 180 ms: "up"
+        events.extend(feed(&mut vad, &quiet(), 35));
+        assert_eq!(kinds(&events), vec!["started", "paused", "ended"]);
+
+        vad.set_manner(Manner::Words);
+        let mut events = feed(&mut vad, &loud(), 5);
+        events.extend(feed(&mut vad, &quiet(), 5)); // 100 ms
+        assert_eq!(kinds(&events), vec!["started", "paused"]);
+        // Nothing changes in the middle of what is being said.
+        vad.set_manner(Manner::Settings);
+        assert_eq!(vad.manner(), Manner::Words);
+        // It was a command: nothing of it is left to end, and the next one
+        // starts afresh.
+        vad.consume(vad.clock);
+        assert!(!vad.in_speech());
+        assert!(feed(&mut vad, &quiet(), 50).is_empty());
+        assert_eq!(kinds(&feed(&mut vad, &loud(), 5)), vec!["started"]);
+    }
+
+    #[test]
+    fn the_word_after_a_live_command_is_kept() {
+        let mut vad = Vad::new(&config());
+        vad.set_manner(Manner::Words);
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        feed(&mut vad, &loud(), 10);
+        feed(&mut vad, &quiet(), 5);
+        let first = vad.clock;
+        // The next word has begun by the time the first is made out.
+        assert_eq!(kinds(&feed(&mut vad, &loud(), 6)), vec!["resumed"]);
+        vad.consume(first);
+        assert!(vad.in_speech());
+        match feed(&mut vad, &quiet(), 5).as_slice() {
+            [VadEvent::Paused(audio)] => assert_eq!(audio.len(), 11 * FRAME),
+            other => panic!("{:?}", kinds(other)),
+        }
+    }
+
+    #[test]
+    fn quick_listening_waits_less_and_never_longer_than_the_settings() {
+        let mut vad = Vad::new(&config());
+        vad.set_manner(Manner::Fast);
+        assert_eq!((vad.speculate_frames, vad.silence_frames), (6, 20));
+        vad.set_manner(Manner::Settings);
+        assert_eq!((vad.speculate_frames, vad.silence_frames), (12, 35));
+        let mut brisk = Vad::new(&Voice {
+            silence_ms: 300,
+            speculate: false,
+            ..config()
+        });
+        brisk.set_manner(Manner::Fast);
+        assert_eq!(
+            (brisk.speculate_frames, brisk.silence_frames),
+            (u64::MAX, 15)
+        );
     }
 
     #[test]

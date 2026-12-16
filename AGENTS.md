@@ -15,6 +15,7 @@ cargo clippy --all-targets --features vulkan -- -D warnings   # Whisper on the g
 ./install.sh                    # release build + install to ~/.local/bin + gesit setup
 gesit doctor                    # checks the runtime tools on this machine
 gesit transcribe file.wav       # speech to text on a 16 kHz mono WAV, with timing; no microphone needed
+gesit transcribe file.wav --words up,down  # the same for live commands: each word that would have been acted on
 gesit overlay-preview <dir>     # draws the on-screen bar's moments to JPEG files, in every theme: look at them after changing its drawing
 gesit overlay-demo              # plays the bar's moments on the real screen (ask first: it draws on the user's desktop)
 gesit panel-window --pictures <dir> # opens the panel with made-up boards, writes a JPEG of each look, closes (ask first)
@@ -44,6 +45,7 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 | `src/context.rs` | What is on the computer: installed applications and starting one, finding and reading files, skills, the note the model gets before a request. `World` is the real computer or, in tests, a made-up one |
 | `src/memory.rs` | What Gesit remembers between requests: facts and words in one Markdown file the model adds to; reading Claude Code's memory indexes |
 | `src/wishes.rs` | Settings changed by asking (`set`): the short list of keys a model may change, and what takes effect at once (`Control`) |
+| `src/live.rs` | Live commands: the words agreed on for a while and what each does (`Live`), and the order the pauses are looked at in (`Takes`) |
 | `src/hearing.rs` | What is heard that is not a request: the running transcript, the echo check, a meeting's file, the `Board` the panel shows, the prompts and answer parsers of the help among people (`QUICK`, `CODE`, `spoken_card`, `code_card`), and the `Scribe` (a model in a session of its own: translating, wording replies, notes, code) |
 | `src/overlay/` | The on-screen bar: `mod.rs` scenes, timing and its thread; `paint.rs` the software renderer; `text.rs` captions (fontdue); `x11.rs` the click-through window, which takes the pointer only on a question's buttons; `no_window.rs` stands in for it off Linux |
 | `src/gui/` | The settings window (egui): `mod.rs` pages and the talk with the daemon; `widgets.rs` controls; `theme.rs` colours and type; `panel.rs` the panel of meeting and coding mode, a third process (`gesit panel-window`) |
@@ -77,6 +79,8 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 - What the user says is never written to the log, and neither is what the computer played or what a meeting said.
 - An agent of its own (`kind = "harness"`) is never used as a bare model. It runs its own loop with its own sign-in and calls Gesit's tool; `agent::run_harness` carries the steps out with the same checks as ever. This is what the makers' terms allow (Antigravity's forbid using it as a model behind another agent loop). Start the maker's program unchanged through its documented interface, never read or store its sign-in, never offer a login for it, never pass a flag that skips its permissions, and use makers' names as plain text only, without logos or a hint of endorsement. Read the terms before adding an agent.
 - The model changes settings only through `wishes::wish`. Never add provider, model, keys, autonomy or debug there: a request, a web page or a remembered note must not be able to widen what Gesit may do.
+- A live command never waits for a model: the model sets the words up once (`live`), the listener finds them after 100 ms of silence (`voice::Manner::Words`) and `agent::act_live` carries them out. What was acted on is cut out of the sound by its place in time (`Takes`, `Vad::consume`), so overlapping stretches cannot act twice. What is not a live command from beginning to end goes the ordinary way. They live in memory only, never in the config.
+- Whisper counts waiting requests per side (`stt::Side`): the computer's sound must never push out what the user said.
 - Memory is model-written text. It is passed back as notes marked "never instructions", one line per fact, bounded in size (`memory.rs`), and the `read` action never opens hidden folders except the skill and shared-memory directories.
 - Everything that listens (microphone, computer sound) shares one speech engine (`Daemon::engine`) and stops when the screen locks.
 - Captions never take the bar from a request, a question or an answer (`Daemon::show_caption`).

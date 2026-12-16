@@ -16,11 +16,12 @@ use tokio::task::JoinHandle;
 
 use crate::actions::shorten;
 use crate::agent::{self, Ctx, Event, Gate, TaskInput};
-use crate::config::{Autonomy, Config};
+use crate::config::{Autonomy, Config, Pace};
 use crate::desktop::Desktop;
 use crate::frames::FrameHub;
 use crate::hearing::{self, Board, Card, CardKind, Meeting, Scribe, Who};
 use crate::ipc::{ListenMode, Reply, Request, State};
+use crate::live::{Clip, Next, Said, Takes};
 use crate::media;
 use crate::mic::Microphone;
 use crate::os::Quiet;
@@ -28,9 +29,9 @@ use crate::overlay::{Caption, Overlay, Scene};
 use crate::pipe;
 use crate::prompt::SYSTEM;
 use crate::providers::{Provider, http_client};
-use crate::stt::{self, Stt};
+use crate::stt::{self, How, Side, Stt};
 use crate::tray::{self, Activity, TrayCommand};
-use crate::voice::{Input, Vad, VadEvent, rms};
+use crate::voice::{Input, Manner, Vad, VadEvent, rms};
 use crate::wishes::{Control, Mode};
 
 /// The longest request taken over the socket, and how long it may take to
@@ -151,6 +152,8 @@ pub struct Daemon {
     /// Code is being written for what was heard, and more was heard since.
     coding: AtomicBool,
     code_again: AtomicBool,
+    /// Wait for shorter silences before what was said counts as said.
+    fast: AtomicBool,
     /// The last help failed: said once in the log, not for every line.
     help_failed: AtomicBool,
 }
@@ -229,6 +232,7 @@ pub async fn run() -> Result<()> {
     let (control_tx, mut control_rx) = unbounded_channel();
     let (translate_tx, translate_rx) = unbounded_channel();
     let ears = Ears::new(&config.hearing);
+    let fast = config.voice.pace == Pace::Fast;
     let board = Board {
         transcript: config.hearing.transcript,
         replies: config.hearing.reply,
@@ -249,6 +253,7 @@ pub async fn run() -> Result<()> {
         controls: control_tx,
         heard: Mutex::new(hearing::Transcript::default()),
         in_meeting: AtomicBool::new(false),
+        live: Default::default(),
         watch: Default::default(),
         desk: Default::default(),
     });
@@ -286,6 +291,7 @@ pub async fn run() -> Result<()> {
         code_turn: AtomicU64::new(0),
         coding: AtomicBool::new(false),
         code_again: AtomicBool::new(false),
+        fast: AtomicBool::new(fast),
         help_failed: AtomicBool::new(false),
     });
     tokio::spawn(daemon.clone().translate_captions(translate_rx));
@@ -465,6 +471,7 @@ impl Daemon {
                 }
             }
             TrayCommand::Stop => {
+                self.ctx.set_live(None);
                 self.stop().await;
                 self.overlay.hide();
             }
@@ -578,6 +585,14 @@ impl Daemon {
                 board.language = language.clone();
                 board.touch();
                 format!("Meetings are held in {language}.")
+            }
+            Control::Pace(pace) => {
+                self.fast.store(pace == Pace::Fast, Ordering::Relaxed);
+                match pace {
+                    Pace::Fast => "Listening faster.",
+                    Pace::Normal => "Listening at the normal pace.",
+                }
+                .to_string()
             }
         };
         self.sync_ears();
@@ -734,8 +749,21 @@ impl Daemon {
                 self.computer_busy.fetch_sub(1, Ordering::Relaxed);
                 audio = next?;
             }
+            // A live command must not wait behind a video: what the
+            // computer plays is left out unless it is being shown, and then
+            // it waits while the user speaks.
+            if self.ctx.live().is_some() {
+                if !self.ears.lock().unwrap().shows() {
+                    self.computer_busy.fetch_sub(1, Ordering::Relaxed);
+                    continue;
+                }
+                while self.speaking.load(Ordering::Relaxed) && self.ctx.live().is_some() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
             let started = Instant::now();
-            let result = stt.transcribe(&voice, audio).await;
+            let how = How::plain(Side::Computer);
+            let result = stt.transcribe(&voice, audio, how).await;
             self.computer_busy.fetch_sub(1, Ordering::Relaxed);
             match result {
                 Ok(text) => {
@@ -952,6 +980,7 @@ impl Daemon {
     /// What every mode among people starts with: talk is no longer a
     /// request, and the panel starts empty.
     fn among_people(&self, mode: Mode, file: String) {
+        self.ctx.set_live(None);
         self.ctx.heard.lock().unwrap().clear();
         self.ctx.in_meeting.store(true, Ordering::Relaxed);
         self.heard_seq.fetch_add(1, Ordering::Relaxed);
@@ -1782,21 +1811,54 @@ impl Daemon {
 
         // Reading the microphone must never be interrupted half way through
         // a frame, so it has its own task and reports through a channel.
-        let (vad_tx, mut vad_rx) = unbounded_channel::<Result<VadEvent>>();
+        let (vad_tx, mut vad_rx) = unbounded_channel::<Result<(VadEvent, Option<Clip>)>>();
         let mut vad = Vad::new(&voice);
         let bar = self.overlay.clone();
+        // Where the last live command ended: told to the detector, which
+        // then starts afresh after it.
+        let taken = Arc::new(AtomicU64::new(0));
+        let (acted, daemon) = (taken.clone(), self.clone());
         let reader = tokio::spawn(async move {
             // While the user speaks, the bar moves with the voice.
             let mut speaking = false;
+            let mut consumed = 0;
             loop {
                 match microphone.frame().await {
                     Ok(frame) => {
+                        let upto = acted.load(Ordering::Relaxed);
+                        if upto > consumed {
+                            consumed = upto;
+                            vad.consume(upto);
+                            speaking = vad.in_speech();
+                        }
+                        if !vad.in_speech() {
+                            vad.set_manner(if daemon.ctx.live().is_some() {
+                                Manner::Words
+                            } else if daemon.fast.load(Ordering::Relaxed) {
+                                Manner::Fast
+                            } else {
+                                Manner::Settings
+                            });
+                        }
                         let event = vad.feed(&frame);
                         match &event {
                             Some(VadEvent::Started | VadEvent::Resumed) => speaking = true,
-                            Some(VadEvent::Ended { .. }) => speaking = false,
+                            Some(VadEvent::Ended { .. } | VadEvent::Dropped) => speaking = false,
                             _ => {}
                         }
+                        // With live commands on, what was said goes along
+                        // with its place in time.
+                        let live = vad.manner() == Manner::Words;
+                        let event = event.map(|mut event| {
+                            let clip = match &mut event {
+                                _ if !live => None,
+                                VadEvent::Paused(audio) | VadEvent::Ended { audio, .. } => {
+                                    Some(vad.clip(std::mem::take(audio)))
+                                }
+                                _ => Some(Clip::default()),
+                            };
+                            (event, clip)
+                        });
                         if speaking {
                             bar.level(rms(&frame));
                         }
@@ -1829,17 +1891,47 @@ impl Daemon {
 
         let send_to_stt = |take: u64, audio: Vec<i16>| {
             let (stt, voice, stt_tx) = (stt.clone(), voice.clone(), stt_tx.clone());
+            let how = How {
+                fast: self.fast.load(Ordering::Relaxed),
+                ..How::plain(Side::Microphone)
+            };
             tokio::spawn(async move {
                 let started = Instant::now();
-                let _ = stt_tx.send((take, started, stt.transcribe(&voice, audio).await));
+                let _ = stt_tx.send((take, started, stt.transcribe(&voice, audio, how).await));
             });
         };
+
+        // Live commands: the stretches they are looked for in, and what was
+        // made of each: where it ended, how long the voice was in it, when
+        // it was handed over, the words.
+        let mut takes = Takes::default();
+        // A request that was said while live commands were on, and how long
+        // the voice was in it: heard whole, it may be one after all.
+        let mut second_look: Option<(u64, u64)> = None;
+        let (live_tx, mut live_rx) = unbounded_channel::<(u64, u64, Instant, Result<String>)>();
 
         loop {
             tokio::select! {
                 event = vad_rx.recv() => {
                     let Some(event) = event else { bail!("the microphone reader stopped") };
-                    match event? {
+                    let (event, clip) = event?;
+                    if let Some(clip) = clip {
+                        match event {
+                            VadEvent::Started | VadEvent::Resumed => {
+                                self.speaking.store(true, Ordering::Relaxed);
+                                self.overlay.scene(Scene::Listening);
+                            }
+                            VadEvent::Paused(_) => takes.paused(clip),
+                            VadEvent::Ended { .. } => {
+                                self.speaking.store(false, Ordering::Relaxed);
+                                takes.over(clip);
+                            }
+                            VadEvent::Dropped => {
+                                self.speaking.store(false, Ordering::Relaxed);
+                                self.rest_bar();
+                            }
+                        }
+                    } else { match event {
                         // While captions run, the microphone may only be
                         // hearing the loudspeakers: the bar stays theirs
                         // until a request is made out.
@@ -1890,6 +1982,24 @@ impl Daemon {
                                 ended_take = Some(take);
                             }
                         }
+                        VadEvent::Dropped => {
+                            self.speaking.store(false, Ordering::Relaxed);
+                            self.rest_bar();
+                        }
+                    } }
+                }
+                Some((end, voiced_ms, started, result)) = live_rx.recv() => {
+                    let acted = match result {
+                        Ok(text) => self.on_live(&text, voiced_ms, started).await,
+                        Err(e) => {
+                            log!("speech to text failed on a live command: {e:#}");
+                            false
+                        }
+                    };
+                    takes.tried(acted.then_some(end));
+                    if acted {
+                        taken.store(end, Ordering::Relaxed);
+                        self.speaking.store(false, Ordering::Relaxed);
                     }
                 }
                 Some((of_take, started, result)) = stt_rx.recv() => {
@@ -1918,6 +2028,11 @@ impl Daemon {
                     // for: the log is not a transcript.
                     log!("speech to text took {} ms", started.elapsed().as_millis());
                     crate::debug!("heard: {text}");
+                    if let Some((_, voiced_ms)) = second_look.take_if(|(of, _)| *of == of_take)
+                        && self.on_live(&text, voiced_ms, started).await
+                    {
+                        continue;
+                    }
                     // A risky action is waiting: yes or no answers it.
                     let waiting = self.ctx.pending_confirm.lock().unwrap().is_some();
                     let answer = waiting.then(|| stt::spoken_answer(&text)).flatten();
@@ -1973,7 +2088,89 @@ impl Daemon {
                     }
                 }
             }
+            match takes.next() {
+                Next::Try(clip) => {
+                    let words = self.ctx.live().map(|live| live.hint());
+                    let (stt, voice, live_tx) = (stt.clone(), voice.clone(), live_tx.clone());
+                    tokio::spawn(async move {
+                        let started = Instant::now();
+                        let how = How {
+                            words: words.as_deref(),
+                            ..How::plain(Side::Microphone)
+                        };
+                        let voiced_ms = clip.voiced_ms();
+                        let text = stt.transcribe(&voice, clip.audio, how).await;
+                        let _ = live_tx.send((clip.end, voiced_ms, started, text));
+                    });
+                }
+                // No live command, but something was said: a request.
+                Next::Over(Some(clip)) => {
+                    take += 1;
+                    unsaid = None;
+                    second_look = Some((take, clip.voiced_ms()));
+                    send_to_stt(take, clip.audio);
+                    ended_take = Some(take);
+                    self.overlay.scene(Scene::Transcribing);
+                }
+                Next::Over(None) => self.rest_bar(),
+                Next::Wait => {}
+            }
         }
+    }
+
+    /// Does at once what was said, if it was a live command. False when it
+    /// was anything else.
+    async fn on_live(&self, text: &str, voiced_ms: u64, started: Instant) -> bool {
+        let Some(live) = self.ctx.live() else {
+            return false;
+        };
+        crate::debug!("heard, with live commands on: {text}");
+        let Some(said) = live.read(text, voiced_ms) else {
+            return false;
+        };
+        // The computer's own voice out of the loudspeakers. Not waited for,
+        // as it is for a request: that would be too late for a game.
+        if self.hears_computer() && self.ctx.heard.lock().unwrap().is_echo(text) {
+            return false;
+        }
+        let commands = match said {
+            Said::Stop => {
+                self.ctx.set_live(None);
+                self.overlay
+                    .say(Scene::Hint, Caption::new("Live commands are off."));
+                return true;
+            }
+            Said::Commands(commands) => commands,
+        };
+        let mut done: Vec<String> = Vec::new();
+        for (word, action) in &commands {
+            if !done.is_empty() {
+                // Two presses in one frame of a game would count as one.
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+            match agent::act_live(&self.ctx, action).await {
+                Ok(true) => done.push(word.clone()),
+                // It needs a yes first: the model takes it from here,
+                // unless part of it has been done already.
+                Ok(false) => break,
+                Err(e) => {
+                    let text = format!("{e:#}");
+                    log!("a live command failed: {text}");
+                    self.overlay.say(Scene::Error, Caption::new(text.as_str()));
+                    return true;
+                }
+            }
+        }
+        if done.is_empty() {
+            return false;
+        }
+        log!(
+            "{} live command(s), {} ms after the pause",
+            done.len(),
+            started.elapsed().as_millis()
+        );
+        self.overlay.say(Scene::Hint, Caption::new(done.join(", ")));
+        true
     }
 
     // --- The gesit command --------------------------------------------------
@@ -2058,6 +2255,7 @@ impl Daemon {
                 }
             }
             Request::Stop => {
+                self.ctx.set_live(None);
                 self.stop().await;
                 self.overlay.hide();
                 self.refresh_tray().await;
@@ -2191,7 +2389,10 @@ impl Daemon {
             }
             parts.join(", ")
         };
-        let mode = self.mode().key();
+        let mode = match &*self.ctx.live.lock().unwrap() {
+            Some((live, _)) => format!("{}\nlive commands: {}", self.mode().key(), live.describe()),
+            None => self.mode().key().to_string(),
+        };
         format!(
             "{activity}\nmode: {mode}\nprovider: {}\nscreen: {screen}\nlistening: {}\nspeech to text: {speech}\nwake word: {wake}\nrisky actions: {}\ncomputer sound: {hearing}",
             self.ctx.provider.label(),

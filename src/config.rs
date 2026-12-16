@@ -273,6 +273,8 @@ pub struct Voice {
     /// before the utterance is known to be over.
     pub speculate_ms: u64,
     pub speculate: bool,
+    /// `fast` waits for shorter silences than the two above.
+    pub pace: Pace,
     /// Microphone level, 0 to 1, above which sound counts as speech.
     pub threshold: f32,
     /// Which microphone to listen to, by the name the system gives it.
@@ -304,6 +306,7 @@ impl Default for Voice {
             silence_ms: 700,
             speculate_ms: 250,
             speculate: true,
+            pace: Pace::Normal,
             threshold: 0.015,
             microphone: String::new(),
             gpu: false,
@@ -352,6 +355,26 @@ pub fn languages(list: &str) -> Vec<String> {
         }
     }
     codes
+}
+
+/// How soon what was said counts as said.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pace {
+    /// After the silences in the settings.
+    #[default]
+    Normal,
+    /// After much shorter ones.
+    Fast,
+}
+
+impl Pace {
+    pub fn key(self) -> &'static str {
+        match self {
+            Pace::Normal => "normal",
+            Pace::Fast => "fast",
+        }
+    }
 }
 
 /// Where the on-screen bar sits.
