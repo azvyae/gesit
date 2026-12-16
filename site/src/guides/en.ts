@@ -233,8 +233,14 @@ export const en: readonly Guide[] = [
                 table: {
                     head: ["Stays on your computer", "Goes to your AI model"],
                     rows: [
-                        ["The recording of your voice", "The text of your request"],
-                        ["Gesit's settings and log", "A picture of your screen"],
+                        [
+                            "The recording of your voice",
+                            "The text of your request",
+                        ],
+                        [
+                            "Gesit's settings and log",
+                            "A picture of your screen",
+                        ],
                         [
                             "Files with passwords or private keys",
                             "Text files Gesit reads for a request",
@@ -311,9 +317,17 @@ export const en: readonly Guide[] = [
                     "The choice sits on one page in the settings, and you can change it whenever you like. Your memory, wake word and the rest of the settings stay as they are.",
                 ],
                 table: {
-                    head: ["What you have", "How Gesit uses it", "What you pay"],
+                    head: [
+                        "What you have",
+                        "How Gesit uses it",
+                        "What you pay",
+                    ],
                     rows: [
-                        ["An API key", "Straight to the provider", "Per use, to the provider"],
+                        [
+                            "An API key",
+                            "Straight to the provider",
+                            "Per use, to the provider",
+                        ],
                         [
                             "A command line agent you are signed in to",
                             "Through that program",
@@ -456,11 +470,27 @@ export const en: readonly Guide[] = [
                     "Prices are hard to compare because products bundle different things. Split them up and it gets simple.",
                 ],
                 table: {
-                    head: ["Part", "With a subscription assistant", "With Gesit"],
+                    head: [
+                        "Part",
+                        "With a subscription assistant",
+                        "With Gesit",
+                    ],
                     rows: [
-                        ["The app", "Part of the monthly fee", "Free, open source"],
-                        ["Speech to text", "Part of the fee, often online", "Free, on your computer"],
-                        ["The AI model", "Chosen for you", "Yours, hosted or local"],
+                        [
+                            "The app",
+                            "Part of the monthly fee",
+                            "Free, open source",
+                        ],
+                        [
+                            "Speech to text",
+                            "Part of the fee, often online",
+                            "Free, on your computer",
+                        ],
+                        [
+                            "The AI model",
+                            "Chosen for you",
+                            "Yours, hosted or local",
+                        ],
                         ["Leaving", "Cancel the plan", "Uninstall it"],
                     ],
                 },
@@ -529,7 +559,11 @@ export const en: readonly Guide[] = [
                     head: ["", "Voice commands", "Voice agent"],
                     rows: [
                         ["You say", "Each step", "The result"],
-                        ["Good for", "Single clicks, dictation", "Jobs over several steps or apps"],
+                        [
+                            "Good for",
+                            "Single clicks, dictation",
+                            "Jobs over several steps or apps",
+                        ],
                         ["Needs an AI model", "No", "Yes"],
                         ["Examples", "Voice Access, Voice Control", "Gesit"],
                     ],
@@ -608,9 +642,21 @@ export const en: readonly Guide[] = [
                             "ChatGPT desktop app for macOS, and Codex",
                             "Windows, Mac and Linux",
                         ],
-                        ["Who gets it", "Rolling out to Pro and Business Premium", "Everyone"],
-                        ["AI model", "OpenAI's own", "Any model that reads images"],
-                        ["How it sees", "Live video of the desktop", "Newest frame, sent each turn"],
+                        [
+                            "Who gets it",
+                            "Rolling out to Pro and Business Premium",
+                            "Everyone",
+                        ],
+                        [
+                            "AI model",
+                            "OpenAI's own",
+                            "Any model that reads images",
+                        ],
+                        [
+                            "How it sees",
+                            "Live video of the desktop",
+                            "Newest frame, sent each turn",
+                        ],
                         ["Source code", "Closed", "Open, MIT license"],
                         ["Price of the app", "Part of a paid plan", "Free"],
                     ],
@@ -681,15 +727,29 @@ export const en: readonly Guide[] = [
             },
             {
                 h2: "What works today and what is still film",
-                p: ["A fair look, so you are not disappointed on the first evening."],
+                p: [
+                    "A fair look, so you are not disappointed on the first evening.",
+                ],
                 table: {
                     head: ["In the film", "On your PC with Gesit"],
                     rows: [
-                        ["Understands normal speech", "Yes, also two languages mixed"],
-                        ["Operates any screen", "Clicks and types in visible apps"],
-                        ["Talks back with a voice", "No, it answers in text on the screen"],
+                        [
+                            "Understands normal speech",
+                            "Yes, also two languages mixed",
+                        ],
+                        [
+                            "Operates any screen",
+                            "Clicks and types in visible apps",
+                        ],
+                        [
+                            "Talks back with a voice",
+                            "No, it answers in text on the screen",
+                        ],
                         ["Acts before you ask", "No, it waits for a request"],
-                        ["Never gets it wrong", "It does, so it asks before risky steps"],
+                        [
+                            "Never gets it wrong",
+                            "It does, so it asks before risky steps",
+                        ],
                     ],
                 },
             },
@@ -745,15 +805,19 @@ export const en: readonly Guide[] = [
         sections: [
             {
                 h2: "Siri, Voice Control and Gesit",
-                p: [
-                    "The three do different jobs and get along fine.",
-                ],
+                p: ["The three do different jobs and get along fine."],
                 table: {
                     head: ["", "Made for"],
                     rows: [
                         ["Siri", "Questions, reminders, Apple's own features"],
-                        ["Voice Control", "Clicking and dictating with spoken commands"],
-                        ["Gesit", "Whole requests in any visible app, with your AI model"],
+                        [
+                            "Voice Control",
+                            "Clicking and dictating with spoken commands",
+                        ],
+                        [
+                            "Gesit",
+                            "Whole requests in any visible app, with your AI model",
+                        ],
                     ],
                 },
             },
@@ -802,7 +866,11 @@ export const en: readonly Guide[] = [
                 a: "By neither. Gesit is an independent open-source project.",
             },
         ],
-        next: ["jarvis-for-pc", "skydive-alternative", "private-voice-assistant"],
+        next: [
+            "jarvis-for-pc",
+            "skydive-alternative",
+            "private-voice-assistant",
+        ],
     },
     {
         slug: "local-ai-on-pc",
@@ -896,8 +964,16 @@ export const en: readonly Guide[] = [
                     head: ["Kind", "What you get", "Choose it for"],
                     rows: [
                         ["Chat app", "Text and ideas", "Writing, questions"],
-                        ["Built-in assistant", "System features", "Timers, settings, search"],
-                        ["Desktop agent", "Clicks and typing in your apps", "Chores over several steps"],
+                        [
+                            "Built-in assistant",
+                            "System features",
+                            "Timers, settings, search",
+                        ],
+                        [
+                            "Desktop agent",
+                            "Clicks and typing in your apps",
+                            "Chores over several steps",
+                        ],
                     ],
                 },
             },
@@ -970,10 +1046,19 @@ export const en: readonly Guide[] = [
                 table: {
                     head: ["You want to", "Use"],
                     rows: [
-                        ["Ask a question or draft a text", "The Gemini app or any chat app"],
-                        ["Control speakers and lights at home", "Google's app on your phone"],
+                        [
+                            "Ask a question or draft a text",
+                            "The Gemini app or any chat app",
+                        ],
+                        [
+                            "Control speakers and lights at home",
+                            "Google's app on your phone",
+                        ],
                         ["Have something done in a Windows app", "Gesit"],
-                        ["Click and dictate by command", "Voice access in Windows 11"],
+                        [
+                            "Click and dictate by command",
+                            "Voice access in Windows 11",
+                        ],
                     ],
                 },
             },
@@ -1013,7 +1098,11 @@ export const en: readonly Guide[] = [
             },
             voiceAccess,
         ],
-        next: ["siri-for-windows", "jarvis-for-pc", "control-pc-with-voice-windows"],
+        next: [
+            "siri-for-windows",
+            "jarvis-for-pc",
+            "control-pc-with-voice-windows",
+        ],
     },
     {
         slug: "siri-for-windows",
@@ -1113,14 +1202,28 @@ export const en: readonly Guide[] = [
             },
             {
                 h2: "Where an agent helps",
-                p: ["Voice access follows. It does not plan. That is the line between the two."],
+                p: [
+                    "Voice access follows. It does not plan. That is the line between the two.",
+                ],
                 table: {
                     head: ["", "Voice access", "Gesit"],
                     rows: [
-                        ["You say", "One command at a time", "The whole request"],
-                        ["Finds its way in an unknown window", "You tell it where", "It looks for itself"],
+                        [
+                            "You say",
+                            "One command at a time",
+                            "The whole request",
+                        ],
+                        [
+                            "Finds its way in an unknown window",
+                            "You tell it where",
+                            "It looks for itself",
+                        ],
                         ["AI model needed", "No", "Yes, your choice"],
-                        ["Systems", "Windows 11", "Windows 10 and 11, Mac, Linux"],
+                        [
+                            "Systems",
+                            "Windows 11",
+                            "Windows 10 and 11, Mac, Linux",
+                        ],
                         ["Maturity", "Part of Windows", "Early version"],
                     ],
                 },

@@ -4,12 +4,27 @@
         "includes": [
             "**",
             "!build",
-            "!node_modules",
+            "!**/node_modules",
+            "!video/out",
             "!.impeccable",
             "!.wrangler"
         ]
     },
-    "formatter": { "indentStyle": "space", "indentWidth": 4 },
-    "javascript": { "formatter": { "quoteStyle": "double" } },
-    "linter": { "enabled": true }
+    "formatter": {
+        "indentStyle": "space",
+        "indentWidth": 4
+    },
+    "javascript": {
+        "formatter": {
+            "quoteStyle": "double"
+        }
+    },
+    "linter": {
+        "enabled": true,
+        "rules": {
+            "style": {
+                "noDescendingSpecificity": "off"
+            }
+        }
+    }
 }

@@ -10,11 +10,12 @@ web
 
 ## Stack
 
-Static HTML, CSS and a little JavaScript written by a small Bun script into `./build`, served by a Cloudflare Worker with static assets only (given by the brief).
+Static HTML, CSS and JavaScript (GSAP) written by a small Bun script into `./build`, served by a Cloudflare Worker with static assets. The demo videos come from an R2 bucket through the same Worker.
 
 ## Users
 
-- People who run Linux on their desktop (GNOME or KDE on Wayland), or Windows, and are comfortable trying an early download or building from source, and want to ask their computer for things out loud. Indonesian first, English second.
+- People with a Windows, Mac or Linux computer who want to ask it for things out loud. Indonesian first, English second. The owner does not want the site to speak to a Linux niche.
+- People who searched for something specific (a Jarvis for PC, voice control for Windows, an alternative to another product) and land on a guide.
 - People who heard the name from Azvya and want to know what it is, whether it works yet and what it needs. (assumed)
 
 ## Product Purpose
@@ -22,6 +23,8 @@ Static HTML, CSS and a little JavaScript written by a small Bun script into `./b
 Gesit is an open-source desktop agent. It listens, turns the voice into text on the same machine, sees the screen and moves the pointer and keyboard, with an AI model the user chooses. _Gesit_ is Indonesian for nimble.
 
 The site succeeds when a visitor can say what Gesit does, what it needs, how far along it is and how to reach its maker, after one page.
+
+The home page sells three things, each as a pain and its way out: small chores take a dozen clicks (say it once), an AI with your mouse is scary (it asks first), assistants upload your voice and tie you to a subscription (speech to text on your machine, any model).
 
 ## Positioning
 
@@ -43,21 +46,21 @@ A Linux desktop, a microphone, a tray icon, a small bar at the edge of the scree
 
 - The name is written Gesit, the maker is Azvya Erstevan, contact hi@azvya.dev.
 - The site must not look like azvya.dev, Dot Dev Studio or Saitobench, nor like Harbor or Tutoricode.
-- Copy is written by agy (the Antigravity agent), never by the coding agent. No model or vendor names on the page.
+- Copy is written by agy (the Antigravity agent), never by the coding agent. No model or vendor names outside guides whose search names one.
 
 ## Evidence on Hand
 
 - One real picture of the on-screen bar: `src/assets/img/bar.webp`.
 - `assets/gesit.svg` in the Gesit repository, the app icon.
 - Measured once, on one laptop (README, "What is verified"). The site does not use these as claims. The two pauses that define the head start, 250 ms and 700 ms, are defaults in the program and may be shown as such.
-- There are no testimonials, users, stars or comparisons. None may be invented.
+- There are no testimonials, users or stars. None may be invented.
 
 ## Product Principles
 
 1. Say what has run and what has not.
 2. Show the mechanism instead of praising it.
 3. What leaves the machine is said next to what stays on it.
-4. One page is enough.
+4. The home page is enough to decide; a guide answers one question.
 
 ## Accessibility & Inclusion
 

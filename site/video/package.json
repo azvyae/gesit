@@ -1,0 +1,20 @@
+{
+    "name": "gesit-video",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "render": "CHROME=/usr/bin/google-chrome systemd-run --user --scope -q -p MemoryMax=5G node render.mjs",
+        "studio": "remotion studio src/index.ts"
+    },
+    "dependencies": {
+        "@remotion/bundler": "4.0.550",
+        "@remotion/cli": "4.0.550",
+        "@remotion/renderer": "4.0.550",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+        "remotion": "4.0.550"
+    },
+    "devDependencies": {
+        "@types/react": "^19.3.4"
+    }
+}

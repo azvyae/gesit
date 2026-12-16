@@ -3,7 +3,15 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../scripts/build";
-import { copy, home, type Locale, locales, origin } from "../src/site";
+import { guides } from "../src/guides";
+import {
+    copy,
+    guidePath,
+    home,
+    type Locale,
+    locales,
+    origin,
+} from "../src/site";
 
 let out: string;
 const read = (path: string) => Bun.file(join(out, path)).text();
@@ -12,8 +20,17 @@ const page = (locale: Locale) => read(`${home[locale]}index.html`);
 /** The file an address on this site is served from. */
 const fileOf = (address: string) => {
     const path = address.split("#")[0] ?? "";
-    return path.endsWith("/") ? `${path}index.html` : path;
+    if (path.endsWith("/")) return `${path}index.html`;
+    return /\.\w+$/.test(path) ? path : `${path}.html`;
 };
+
+/** Every page search may list, as [address, language]. */
+const listed = locales.flatMap((locale) => [
+    [home[locale], locale] as const,
+    ...guides[locale].map(
+        ({ slug }) => [guidePath(locale, slug), locale] as const,
+    ),
+]);
 
 beforeAll(async () => {
     out = await mkdtemp(join(tmpdir(), "gesit-web-"));
@@ -58,33 +75,6 @@ describe.each([...locales])("page in %s", (locale) => {
         expect(html).toContain('name="twitter:card"');
     });
 
-    test("every link and file it names is in the build", async () => {
-        for (const path of ["index.html", "404.html"]) {
-            const html = await read(`${home[locale]}${path}`);
-            const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map(
-                (m) => (m[1] ?? "").replace(origin, ""),
-            );
-            for (const ref of refs) {
-                if (/^(https:|mailto:)/.test(ref)) continue;
-                if (ref.startsWith("#")) {
-                    expect(html).toContain(`id="${ref.slice(1)}"`);
-                    continue;
-                }
-                const found = await Bun.file(join(out, fileOf(ref))).exists();
-                expect([ref, found]).toEqual([ref, true]);
-            }
-        }
-    });
-
-    test("runs under the policy: nothing inline, nothing from elsewhere", async () => {
-        const html = await page(locale);
-        expect(html).not.toMatch(/<style|\sstyle="|\son\w+="/);
-        expect(html).not.toMatch(/<script(?![^>]*\ssrc="\/)/);
-        expect(html).not.toMatch(
-            /<(?:link rel="stylesheet"|img|script)[^>]*https?:/,
-        );
-    });
-
     test("offers exactly the files a release has", async () => {
         const html = await page(locale);
         const workflow = await Promise.all(
@@ -111,6 +101,99 @@ describe.each([...locales])("page in %s", (locale) => {
     });
 });
 
+describe.each(listed)("%s", (address, locale) => {
+    test("has its own title, description, heading and address", async () => {
+        const html = await read(fileOf(address));
+        expect(html).toContain(`<html lang="${locale}">`);
+        expect(html).toContain(
+            `<link rel="canonical" href="${origin}${address}">`,
+        );
+        expect(html.match(/<h1>/g)).toHaveLength(1);
+        expect(html).toMatch(
+            /<meta name="description" content="[^"]{70,160}">/,
+        );
+        expect(html).not.toMatch(/undefined|\[object/);
+    });
+
+    test("every link and file it names is in the build", async () => {
+        const html = await read(fileOf(address));
+        const refs = new Set(
+            [...html.matchAll(/(?:href|src|poster)="([^"]+)"/g)].map((m) =>
+                (m[1] ?? "").replace(origin, ""),
+            ),
+        );
+        for (const ref of refs) {
+            // Films come from the bucket.
+            if (/^(https:|mailto:|\/media\/)/.test(ref)) continue;
+            const [path, id] = ref.split("#");
+            const target = path ? await read(fileOf(path)) : html;
+            expect(target.length, ref).toBeGreaterThan(0);
+            if (id) expect(target, ref).toContain(`id="${id}"`);
+        }
+    });
+
+    test("runs under the policy: nothing inline, nothing from elsewhere", async () => {
+        const html = await read(fileOf(address));
+        expect(html).not.toMatch(/<style|\sstyle="|\son\w+="/);
+        expect(html).not.toMatch(
+            /<script(?![^>]*\s(?:src="\/|type="application\/ld\+json"))/,
+        );
+        expect(html).not.toMatch(
+            /<(?:link rel="stylesheet"|img|script|source|video)[^>]*https?:/,
+        );
+    });
+
+    test("its structured data can be read and matches the questions shown", async () => {
+        const html = await read(fileOf(address));
+        const data = JSON.parse(
+            html.match(/ld\+json">(.+?)<\/script>/)?.[1] ?? "",
+        );
+        const faq = data["@graph"].find(
+            (item: { "@type": string }) => item["@type"] === "FAQPage",
+        );
+        expect(faq.mainEntity).toHaveLength(
+            html.match(/<details>/g)?.length ?? 0,
+        );
+    });
+
+    test("says nothing about display systems", async () => {
+        expect(await read(fileOf(address))).not.toMatch(
+            /wayland|gnome|\bkde\b/i,
+        );
+    });
+});
+
+test("no two pages share a title or a description", async () => {
+    const heads = await Promise.all(
+        listed.map(async ([address]) => {
+            const html = await read(fileOf(address));
+            return [
+                html.match(/<title>(.+?)<\/title>/)?.[1],
+                html.match(/name="description" content="([^"]+)"/)?.[1],
+            ];
+        }),
+    );
+    for (const n of [0, 1])
+        expect(new Set(heads.map((head) => head[n])).size).toBe(listed.length);
+});
+
+test("every guide is linked from its language's home page", async () => {
+    for (const [address, locale] of listed)
+        expect(await page(locale)).toContain(`href="${address}"`);
+});
+
+test("captions run forward and stay inside the film", async () => {
+    for (const locale of locales) {
+        const vtt = await read(`captions-${locale}.vtt`);
+        const times = [...vtt.matchAll(/(\d\d):(\d\d):([\d.]+)/g)].map(
+            (m) => Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]),
+        );
+        expect(times.length).toBeGreaterThan(10);
+        expect(times).toEqual(times.toSorted((a, b) => a - b));
+        expect(times.at(-1)).toBeLessThan(60);
+    }
+});
+
 test("styles only use files in the build", async () => {
     const css = (await readdir(join(out, "assets"))).find((name) =>
         name.endsWith(".css"),
@@ -127,16 +210,19 @@ test("styles only use files in the build", async () => {
     }
 });
 
-test("each sitemap lists its own language with both alternates", async () => {
+test("each sitemap lists every page of its own language", async () => {
     for (const locale of locales) {
         const xml = await read(`${home[locale]}sitemap.xml`);
-        const listed = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+        const found = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
             (m) => m[1],
         );
-        expect(listed).toEqual([`${origin}${home[locale]}`]);
-        for (const lang of ["id", "en", "x-default"]) {
+        expect(found).toEqual(
+            listed
+                .filter(([, tongue]) => tongue === locale)
+                .map(([address]) => `${origin}${address}`),
+        );
+        for (const lang of ["id", "en", "x-default"])
             expect(xml).toContain(`hreflang="${lang}"`);
-        }
     }
 });
 
@@ -166,13 +252,27 @@ describe("copy", () => {
         expect(Object.keys(copy.en)).toEqual(Object.keys(copy.id));
     });
 
+    test("guides have no dashes, colon reveals or curly quotes", () => {
+        for (const locale of locales)
+            expect(JSON.stringify(guides[locale], null, 0)).not.toMatch(
+                /[–—‘’“”]|\w:\s/,
+            );
+    });
+
+    test("only uses characters the fonts have", async () => {
+        for (const [address] of listed)
+            expect(await read(fileOf(address))).not.toMatch(
+                /[^\n\u0020-\u007e\u00a0\u00a9\u00b7\u00e9\u2018\u2019\u201c\u201d\u2026]/,
+            );
+    });
+
     test("has no dashes and no colon reveals, and names the repository only in the download slots", () => {
         for (const locale of locales) {
             for (const [slot, text] of Object.entries(copy[locale])) {
                 expect(text.trim(), slot).not.toBe("");
                 expect(text, slot).not.toMatch(/[–—]/);
                 expect(text, slot).not.toMatch(/:\s/);
-                if (!slot.startsWith("dl_"))
+                if (!slot.startsWith("dl_") && !slot.startsWith("faq_"))
                     expect(text, slot).not.toMatch(/github|git clone/i);
             }
         }

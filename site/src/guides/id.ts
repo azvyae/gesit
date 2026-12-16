@@ -97,10 +97,22 @@ export const id: readonly Guide[] = [
                 table: {
                     head: ["", "Fitur bawaan", "Gesit"],
                     rows: [
-                        ["Yang kamu bilang", "Tiap langkah", "Hasil yang kamu mau"],
-                        ["Bahasa Indonesia", "Belum ada di Voice access", "Bisa, campur Inggris juga"],
+                        [
+                            "Yang kamu bilang",
+                            "Tiap langkah",
+                            "Hasil yang kamu mau",
+                        ],
+                        [
+                            "Bahasa Indonesia",
+                            "Belum ada di Voice access",
+                            "Bisa, campur Inggris juga",
+                        ],
                         ["Butuh model AI", "Nggak", "Iya, bebas pilih"],
-                        ["Cocok buat", "Satu klik, dikte", "Kerjaan beberapa langkah"],
+                        [
+                            "Cocok buat",
+                            "Satu klik, dikte",
+                            "Kerjaan beberapa langkah",
+                        ],
                     ],
                 },
             },
@@ -179,7 +191,11 @@ export const id: readonly Guide[] = [
                     head: ["Mesin", "Bahasa Indonesia", "Catatan"],
                     rows: [
                         ["Whisper", "Bisa", "Udah ada di versi Mac dan Linux"],
-                        ["Qwen3-ASR", "Bisa", "Pilihan buat Windows, unduhannya sekitar 1 GB"],
+                        [
+                            "Qwen3-ASR",
+                            "Bisa",
+                            "Pilihan buat Windows, unduhannya sekitar 1 GB",
+                        ],
                         ["Parakeet", "Nggak", "Khusus bahasa Inggris"],
                     ],
                 },
@@ -228,14 +244,16 @@ export const id: readonly Guide[] = [
         sections: [
             {
                 h2: "Yang darurat dulu, pakai keyboard",
-                p: [
-                    "Tombol ini cukup buat bertahan sampai mouse-nya ketemu.",
-                ],
+                p: ["Tombol ini cukup buat bertahan sampai mouse-nya ketemu."],
                 table: {
                     head: ["Mau apa", "Windows", "Mac"],
                     rows: [
                         ["Pindah aplikasi", "Alt dan Tab", "Command dan Tab"],
-                        ["Cari dan buka aplikasi", "Tombol Windows, lalu ketik", "Command dan Spasi, lalu ketik"],
+                        [
+                            "Cari dan buka aplikasi",
+                            "Tombol Windows, lalu ketik",
+                            "Command dan Spasi, lalu ketik",
+                        ],
                         ["Pindah ke tombol berikutnya", "Tab", "Tab"],
                         ["Tutup jendela", "Alt dan F4", "Command dan W"],
                     ],
@@ -313,9 +331,21 @@ export const id: readonly Guide[] = [
                 table: {
                     head: ["Jenis", "Ngapain", "Contoh kerjaan"],
                     rows: [
-                        ["Chatbot", "Jawab pakai teks", "Nulis email, tanya jawab"],
-                        ["Makro", "Ngulang klik yang direkam", "Langkah yang selalu sama"],
-                        ["Agen desktop", "Lihat layar dan mutusin langkah", "Kerjaan kecil yang berubah-ubah"],
+                        [
+                            "Chatbot",
+                            "Jawab pakai teks",
+                            "Nulis email, tanya jawab",
+                        ],
+                        [
+                            "Makro",
+                            "Ngulang klik yang direkam",
+                            "Langkah yang selalu sama",
+                        ],
+                        [
+                            "Agen desktop",
+                            "Lihat layar dan mutusin langkah",
+                            "Kerjaan kecil yang berubah-ubah",
+                        ],
                     ],
                 },
             },
@@ -377,15 +407,29 @@ export const id: readonly Guide[] = [
                 table: {
                     head: ["Jenis", "Perlu diunduh?", "Cocok buat"],
                     rows: [
-                        ["Chatbot di web", "Nggak, cukup browser", "Tanya jawab, nulis"],
-                        ["Aplikasi AI", "Iya, kayak aplikasi biasa", "Kerja langsung di laptop"],
-                        ["Model AI lokal", "Iya, ukurannya besar", "Data yang nggak boleh keluar"],
+                        [
+                            "Chatbot di web",
+                            "Nggak, cukup browser",
+                            "Tanya jawab, nulis",
+                        ],
+                        [
+                            "Aplikasi AI",
+                            "Iya, kayak aplikasi biasa",
+                            "Kerja langsung di laptop",
+                        ],
+                        [
+                            "Model AI lokal",
+                            "Iya, ukurannya besar",
+                            "Data yang nggak boleh keluar",
+                        ],
                     ],
                 },
             },
             {
                 h2: "Langkah di Windows",
-                p: ["Contohnya pakai Gesit, asisten yang bisa disuruh pakai suara."],
+                p: [
+                    "Contohnya pakai Gesit, asisten yang bisa disuruh pakai suara.",
+                ],
                 steps: [
                     "Unduh file `.exe` dari situs ini.",
                     "Buka filenya dari folder Downloads.",
@@ -448,9 +492,21 @@ export const id: readonly Guide[] = [
                 table: {
                     head: ["Jenis gratis", "Artinya", "Yang perlu dicek"],
                     rows: [
-                        ["Gratis terbatas", "Ada jatah, lebihnya bayar", "Berapa jatahnya"],
-                        ["Masa coba", "Bayar sesudah beberapa hari", "Cara berhentinya"],
-                        ["Open source", "Boleh dipakai terus", "Biaya model AI di baliknya"],
+                        [
+                            "Gratis terbatas",
+                            "Ada jatah, lebihnya bayar",
+                            "Berapa jatahnya",
+                        ],
+                        [
+                            "Masa coba",
+                            "Bayar sesudah beberapa hari",
+                            "Cara berhentinya",
+                        ],
+                        [
+                            "Open source",
+                            "Boleh dipakai terus",
+                            "Biaya model AI di baliknya",
+                        ],
                     ],
                 },
             },

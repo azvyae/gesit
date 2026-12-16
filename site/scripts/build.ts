@@ -1,8 +1,12 @@
 /** Writes the whole site into ./build: `bun run build`. */
 import { cp, mkdir, rm } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
-import { type Assets, renderHome, renderNotFound } from "../src/page";
-import { home, type Locale, locales, origin } from "../src/site";
+import { renderGuide } from "../src/guide";
+import { guides } from "../src/guides";
+import { renderHome, renderNotFound } from "../src/page";
+import type { Assets } from "../src/shell";
+import { guidePath, home, type Locale, locales, origin } from "../src/site";
+import { scenes } from "../video/src/script";
 
 const root = join(import.meta.dir, "..");
 const src = join(root, "src");
@@ -13,9 +17,11 @@ const hashed = [
     "fonts/atkinson-next.woff2",
     "img/bar.webp",
     "img/grain.webp",
+    "img/poster-en.webp",
+    "img/poster-id.webp",
     "img/wear.webp",
     "styles/site.css",
-    "js/court.js",
+    "js/main.js",
 ];
 
 const sitemap = (locale: Locale) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -25,8 +31,25 @@ const sitemap = (locale: Locale) => `<?xml version="1.0" encoding="UTF-8"?>
 ${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${home[l]}"/>`).join("\n")}
 <xhtml:link rel="alternate" hreflang="x-default" href="${origin}${home.id}"/>
 </url>
+${guides[locale].map(({ slug }) => `<url>\n<loc>${origin}${guidePath(locale, slug)}</loc>\n</url>`).join("\n")}
 </urlset>
 `;
+
+/** Captions come from the film's own script, split where a sentence or clause ends. */
+const captions = (locale: Locale) => {
+    const stamp = (at: number) =>
+        new Date(Math.round(at * 1000)).toISOString().slice(11, 23);
+    const cues = scenes(locale).flatMap(({ from, text, to, voice }) => {
+        const parts = text.match(/.{1,45}[,.](?=\s|$)|.{1,78}(?=\s|$)/g) ?? [];
+        let at = voice;
+        return parts.map((part) => {
+            const start = at;
+            at += ((to - from) * part.length) / parts.join("").length;
+            return `${stamp(start)} --> ${stamp(at)}\n${part.trim()}`;
+        });
+    });
+    return `WEBVTT\n\n${cues.join("\n\n")}\n`;
+};
 
 const robots = `User-agent: *
 Content-Signal: search=yes, ai-input=yes, ai-train=yes
@@ -40,7 +63,7 @@ const headers = `/*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=()
 
@@ -65,6 +88,14 @@ export const build = async (out = join(root, "build")) => {
                 },
             );
         }
+        if (path.endsWith(".js")) {
+            const bundle = await Bun.build({
+                entrypoints: [join(src, path)],
+                minify: true,
+                target: "browser",
+            });
+            content = (await bundle.outputs[0]?.text()) ?? "";
+        }
         const hash = new Bun.CryptoHasher("sha256")
             .update(content)
             .digest("hex")
@@ -86,6 +117,11 @@ export const build = async (out = join(root, "build")) => {
         const folder = home[locale].slice(1);
         pages[`${folder}index.html`] = renderHome(locale, assets);
         pages[`${folder}404.html`] = renderNotFound(locale, assets);
+        pages[`captions-${locale}.vtt`] = captions(locale);
+        for (const guide of guides[locale]) {
+            pages[`${guidePath(locale, guide.slug).slice(1)}.html`] =
+                renderGuide(locale, guide, assets);
+        }
         pages[`${folder}sitemap.xml`] = sitemap(locale);
     }
     for (const [path, content] of Object.entries(pages)) {
