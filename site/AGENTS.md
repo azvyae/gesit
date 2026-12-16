@@ -1,6 +1,6 @@
 # gesit-web · AGENTS.md
 
-The public website of Gesit at gesit.azvya.dev: a home page per language, guide pages that exist in one language each, and a demo video per language. No accounts, forms, cookies, analytics or database. What is true about Gesit is in `PRODUCT.md`, the look in `DESIGN.md`. The program itself lives in its own repository.
+The public website of Gesit at gesit.azvya.dev: a home page per language, guide pages that exist in one language each, privacy, data processing and terms pages in both, and a demo video per language. No accounts, forms, cookies, analytics or database. What is true about Gesit is in `PRODUCT.md`, the look in `DESIGN.md`. The program itself lives in its own repository.
 
 ## Commands
 
@@ -8,21 +8,25 @@ The public website of Gesit at gesit.azvya.dev: a home page per language, guide 
 
 ## Layout
 
-| Path                              | Holds                                                                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `src/copy/{id,en}.json`           | Every word outside the guides, one slot per key, the same keys in both. Backticks mark a command                         |
-| `src/guides/{id,en}.ts`           | The guide pages as data (`types.ts`). One page answers one search and exists in one language, so it has no alternate     |
-| `src/site.ts`                     | Address, email, languages, the video file names                                                                          |
-| `src/shell.ts`                    | What pages share: head, menu, footer, structured data                                                                    |
-| `src/page.ts`, `src/guide.ts`     | The home and 404 pages; the guide page                                                                                   |
-| `src/demos.ts`, `src/js/demos.js` | The four drawn animations: markup of the last frame, and the GSAP timelines that play it                                 |
-| `src/js/court.js`                 | The court's hops and its two buttons                                                                                     |
-| `src/worker.ts`                   | Serves `/media/*.mp4` from the R2 bucket `gesit-web`, with ranges. Everything else is a static file                      |
-| `src/fonts/`, `src/img/`          | Files that get a content hash in their name. A new one is added to `hashed` in `scripts/build.ts`, before the stylesheet |
-| `src/public/`                     | Files with a fixed address: icons and share images                                                                       |
-| `scripts/build.ts`                | Writes `./build`: pages, script bundle, captions, sitemaps, `robots.txt`, `_headers`                                     |
-| `scripts/og.ts`                   | Draws the share images as pages to screenshot; run it again when `hero_h1` changes                                       |
-| `video/`                          | The Remotion film, its own package. `src/script.ts` has the words and timing, also used for captions                     |
+| Path                                | Holds                                                                                                                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/copy/{id,en}.json`             | Every word outside the guides, one slot per key, the same keys in both. Backticks mark a command                                                                                           |
+| `src/guides/{id,en}.ts`             | The guide pages as data (`types.ts`). One page answers one search and exists in one language, so it has no alternate                                                                       |
+| `src/site.ts`                       | Address, email, languages, the video file names                                                                                                                                            |
+| `src/shell.ts`                      | What pages share: head, menu, footer, structured data                                                                                                                                      |
+| `src/page.ts`, `src/guide.ts`       | The home and 404 pages; the guide page                                                                                                                                                     |
+| `src/demos.ts`, `src/js/demos.js`   | The four drawn animations: markup of the last frame, and the GSAP timelines that play it                                                                                                   |
+| `src/apps.ts`                       | The AI apps Gesit can work through, how to connect one, and the joke bar                                                                                                                   |
+| `src/legal.ts`, `src/legal-page.ts` | Privacy policy, data processing and terms as data, and their page                                                                                                                          |
+| `src/icons.ts`                      | The logos of the systems, GitHub and Ko-fi as paths                                                                                                                                        |
+| `src/islands/`, `src/lib/ui/`       | The one Svelte island: the download button at the top (shadcn-svelte's Collapsible). `scripts/svelte.ts` writes it into the page at build time and `src/js/downloads.js` brings it to life |
+| `src/js/court.js`                   | The court's hops and its two buttons                                                                                                                                                       |
+| `src/worker.ts`                     | Serves `/media/*.mp4` from the R2 bucket `gesit-web`, with ranges. Everything else is a static file                                                                                        |
+| `src/fonts/`, `src/img/`            | Files that get a content hash in their name. A new one is added to `hashed` in `scripts/build.ts`, before the stylesheet                                                                   |
+| `src/public/`                       | Files with a fixed address: icons and share images                                                                                                                                         |
+| `scripts/build.ts`                  | Writes `./build`: pages, script bundle, captions, sitemaps, `robots.txt`, `_headers`                                                                                                       |
+| `scripts/og.ts`                     | Draws a share image for every page into `src/public/`. Run it when a heading or a page changes (needs Chrome and ffmpeg)                                                                   |
+| `video/`                            | The Remotion film, its own package. `src/script.ts` has the words and timing, also used for captions                                                                                       |
 
 ## Video
 
@@ -34,9 +38,11 @@ The voice comes from AI Studio's speech generation: one speech block with one sp
 
 ## Rules
 
-- **Copy is written by agy** (the Antigravity agent) from the facts, not by the coding agent. The prompt gives the platform, the facts, the slots and "pakai bahasa yang biasa gw pakai ke lu", nothing about tone or length. Edit its text only for truth and for these rules: no em or en dashes, no colon reveals, no "bukan X, tapi Y", no stacks of short disconnected lines, never open with a persona, no invented facts. Never name an AI model or vendor, except in a guide whose search names one; say what is true about it and give the source. When agy has no quota the same rules bind whoever writes.
-- **Facts come from Gesit's README.** When Gesit changes (a desktop tried, the source published), update `PRODUCT.md` and the copy together. The GitHub address and the install commands appear only in the `dl_` slots, and the download file names in `src/page.ts` must match the ones `../packaging/*.sh` writes (a test compares them).
+- **Copy is written by agy** (the Antigravity agent) from the facts, not by the coding agent. The prompt gives the platform, the facts, the slots and "pakai bahasa yang biasa gw pakai ke lu", nothing about tone or length. Edit its text only for truth and for these rules: no em or en dashes, no colon reveals, no "bukan X, tapi Y", no stacks of short disconnected lines, never open with a persona, no invented facts. Name an AI maker only in the `apps_`, `faq_` and legal texts and the joke bar, in plain text and never with its logo, or in a guide whose search names it; say what is true about it and give the source. Nothing may read as an endorsement. When agy has no quota the same rules bind whoever writes.
+- **Facts come from Gesit's README.** When Gesit changes (a desktop tried, the source published), update `PRODUCT.md` and the copy together. The download file names in `src/page.ts` must match the ones `../packaging/*.sh` writes (a test compares them).
 - The systems are Windows, Mac and Linux. Never write the name of a desktop environment or display system on the site (a test checks); detailed requirements live in the README.
+- The one thing asked of a visitor is a coffee on Ko-fi (`kofi` in `src/site.ts`). The code on GitHub is always one click away.
+- What the privacy and data pages say must stay true of the program and of this site. Change them in the same commit as the behaviour, with `legalDate`.
 - No waitlist, testimonials or benchmarks. Comparisons only in guides, with sources and with what the other one does better.
 - One guide per intent. Searches that want the same answer share a page; do not copy a page to catch another wording.
 - Every animation is labelled as an illustration, can be paused, and its markup is the last frame.

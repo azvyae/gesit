@@ -2,3 +2,4 @@
 import "./court.js";
 import "./demos.js";
 import "./film.js";
+import "./downloads.js";

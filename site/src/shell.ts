@@ -1,15 +1,20 @@
 /** What every page shares: the head, the menu, the footer and small helpers. */
 import { guides } from "./guides";
 import type { Guide } from "./guides/types";
+import { icon } from "./icons";
+import { legal, legalKeys, legalPath } from "./legal";
 import {
     type Copy,
-    copy,
+    email,
     guidePath,
     home,
+    kofi,
     type Locale,
     languageName,
+    locales,
     ogImage,
     origin,
+    repo,
 } from "./site";
 
 /** Built file names by source path, e.g. `styles/site.css` to `/assets/site.1a2b3c4d.css`. */
@@ -48,8 +53,12 @@ interface Head {
     description: string;
     /** Path of the page, or nothing for a page that stays out of search. */
     path?: string;
-    /** The same page exists in the other language. */
-    paired?: boolean;
+    /** Where this page is in each language, if it is in both. */
+    paired?: Record<Locale, string>;
+    /** Names the share image; the home page has the one without a name. */
+    slug?: string;
+    /** What the share image says. */
+    heading?: string;
     /** Structured data for search engines. */
     data?: readonly object[];
     script?: boolean;
@@ -67,34 +76,41 @@ export const head = ({
     data,
     description,
     locale,
-    paired = false,
+    paired,
     path,
     script = false,
+    slug,
     title,
+    heading = title,
 }: Head) => {
     const other: Locale = locale === "id" ? "en" : "id";
     const tongue = (l: Locale) => (l === "id" ? "id_ID" : "en_US");
-    const alternates = `<link rel="alternate" hreflang="id" href="${origin}${home.id}">
-<link rel="alternate" hreflang="en" href="${origin}${home.en}">
-<link rel="alternate" hreflang="x-default" href="${origin}${home.id}">
+    const alternates = paired
+        ? `${locales.map((l) => `<link rel="alternate" hreflang="${l}" href="${origin}${paired[l]}">`).join("\n")}
+<link rel="alternate" hreflang="x-default" href="${origin}${paired.id}">
 <meta property="og:locale:alternate" content="${tongue(other)}">
-`;
+`
+        : "";
+    const image = origin + ogImage(locale, slug);
     const addresses = path
         ? `<link rel="canonical" href="${origin}${path}">
-${paired ? alternates : ""}<meta property="og:type" content="${paired ? "website" : "article"}">
+${alternates}<meta property="og:type" content="${path === home[locale] ? "website" : "article"}">
 <meta property="og:site_name" content="Gesit">
 <meta property="og:url" content="${origin}${path}">
 <meta property="og:title" content="${escapeHtml(title)}">
 <meta property="og:description" content="${escapeHtml(description)}">
-<meta property="og:image" content="${origin}${ogImage[locale]}">
+<meta property="og:image" content="${image}">
+<meta property="og:image:secure_url" content="${image}">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="${escapeHtml(copy[locale].hero_h1)}">
+<meta property="og:image:alt" content="${escapeHtml(heading)}">
 <meta property="og:locale" content="${tongue(locale)}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(description)}">
-<meta name="twitter:image" content="${origin}${ogImage[locale]}">`
+<meta name="twitter:image" content="${image}">
+<meta name="twitter:image:alt" content="${escapeHtml(heading)}">`
         : `<meta name="robots" content="noindex">`;
     return `<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -114,39 +130,112 @@ ${data ? structured(data) : ""}`;
 export const brand = (locale: Locale) =>
     `<a class="brand" href="${home[locale]}">${mark}<span>Gesit</span></a>`;
 
-export const top = (locale: Locale, c: Copy, at: string) => {
+/** The bar that floats at the top. `at` is where the home page's sections are, `there` this page in the other language. */
+export const top = (
+    locale: Locale,
+    c: Copy,
+    at: string,
+    there: string = home[locale === "id" ? "en" : "id"],
+) => {
     const other: Locale = locale === "id" ? "en" : "id";
+    const links = [
+        ["features", c.nav_features],
+        ["apps", c.nav_apps],
+        ["use", c.nav_use],
+        ["guides", c.nav_guides],
+        ["download", c.nav_dl],
+    ]
+        .map(([id, name = ""]) =>
+            id === "guides"
+                ? `<a href="#guides">${escapeHtml(name)}</a>`
+                : `<a href="${at}#${id}">${escapeHtml(name)}</a>`,
+        )
+        .join("\n");
+    const code = `<a class="code" href="${repo}">${icon("github")}<span>GitHub</span></a>`;
     return `<a class="skip" href="#main">${escapeHtml(c.skip_link)}</a>
-<header class="top wrap">
+<header class="top">
+<div class="float">
 ${brand(locale)}
-<nav>
-<a class="wide" href="${at}#features">${escapeHtml(c.nav_features)}</a>
-<a class="wide" href="${at}#use">${escapeHtml(c.nav_use)}</a>
-<a class="wide" href="${at}#status">${escapeHtml(c.nav_status)}</a>
-<a href="${at}#download">${escapeHtml(c.nav_dl)}</a>
-<a class="lang" href="${home[other]}" hreflang="${other}" lang="${other}">${languageName[other]}</a>
+<nav class="links" aria-label="${escapeHtml(c.nav_menu)}">
+${links}
 </nav>
+<div class="side">
+${code}
+<a class="lang" href="${there}" hreflang="${other}" lang="${other}" aria-label="${escapeHtml(c.nav_lang)}">${other.toUpperCase()}</a>
+<a class="button kofi" href="${kofi}">${icon("kofi")}<span>${escapeHtml(c.kofi_cta)}</span></a>
+<details class="menu">
+<summary><span>${escapeHtml(c.nav_menu)}</span></summary>
+<nav aria-label="${escapeHtml(c.nav_menu)}">
+${links}
+</nav>
+</details>
+</div>
+</div>
 </header>`;
 };
 
 export const guideLink = (locale: Locale, guide: Guide) =>
     `<li><a href="${guidePath(locale, guide.slug)}">${escapeHtml(guide.label)}</a></li>`;
 
-export const footer = (locale: Locale, c: Copy) => {
+const column = (title: string, links: readonly (readonly [string, string])[]) =>
+    `<div>
+<h2>${escapeHtml(title)}</h2>
+<ul>
+${links.map(([name, url]) => `<li><a href="${url}">${escapeHtml(name)}</a></li>`).join("\n")}
+</ul>
+</div>`;
+
+export const footer = (
+    locale: Locale,
+    c: Copy,
+    there: string = home[locale === "id" ? "en" : "id"],
+) => {
     const other: Locale = locale === "id" ? "en" : "id";
+    const at = home[locale];
+    const site = `https://azvya.dev/${locale === "en" ? "en" : ""}`;
     return `<footer>
 <div class="wrap">
-<nav class="more" aria-labelledby="more">
+<div class="columns">
+<div class="about">
+${brand(locale)}
+<p>${escapeHtml(c.foot_about)}</p>
+<p><a class="button kofi" href="${kofi}">${icon("kofi")}<span>${escapeHtml(c.oss_kofi)}</span></a></p>
+</div>
+${column(c.foot_product, [
+    [c.nav_features, `${at}#features`],
+    [c.nav_apps, `${at}#apps`],
+    [c.nav_use, `${at}#use`],
+    [c.nav_status, `${at}#status`],
+    [c.nav_dl, `${at}#download`],
+])}
+${column(c.foot_oss, [
+    [c.foot_source, repo],
+    [c.foot_issues, `${repo}/issues`],
+    [c.foot_releases, `${repo}/releases`],
+    [c.foot_license, `${repo}/blob/main/LICENSE`],
+])}
+${column(
+    c.foot_legal,
+    legalKeys.map(
+        (key) => [legal[locale][key].label, legalPath(locale, key)] as const,
+    ),
+)}
+${column(c.foot_contact, [
+    [email, `mailto:${email}?subject=Gesit`],
+    ["azvya.dev", site],
+    ["Ko-fi", kofi],
+])}
+</div>
+<nav class="more" id="guides" aria-labelledby="more">
 <h2 id="more">${escapeHtml(c.more_h2)}</h2>
-<p>${escapeHtml(c.more_p)}</p>
 <ul>
 ${guides[locale].map((guide) => guideLink(locale, guide)).join("\n")}
 </ul>
 </nav>
 <div class="foot">
-<p>${escapeHtml(c.footer_by)}</p>
-<p><a href="https://azvya.dev/${locale === "en" ? "en" : ""}">${escapeHtml(c.get_follow)}</a></p>
-<p><a href="${home[other]}" hreflang="${other}" lang="${other}">${languageName[other]}</a></p>
+<p>${escapeHtml(c.foot_love).replace("{love}", `<span role="img" aria-label="${escapeHtml(c.foot_love_word)}">\u2764\ufe0f</span>`)} <a href="${site}">Azvya</a></p>
+<p>\u00a9 2026 Azvya.dev \u00b7 <a href="${repo}/blob/main/LICENSE">${escapeHtml(c.foot_license)}</a></p>
+<p><a href="${there}" hreflang="${other}" lang="${other}">${languageName[other]}</a></p>
 </div>
 </div>
 </footer>`;

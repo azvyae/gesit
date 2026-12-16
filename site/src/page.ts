@@ -1,5 +1,7 @@
 import { seconds } from "../video/src/script";
+import { apps } from "./apps";
 import { demo } from "./demos";
+import { icon, icons } from "./icons";
 import {
     type Assets,
     brand,
@@ -17,11 +19,12 @@ import {
 import {
     type Copy,
     copy,
-    email,
     home,
+    kofi,
     type Locale,
     media,
     origin,
+    repo,
     video,
 } from "./site";
 
@@ -35,12 +38,10 @@ const square = (
 <p>${inline(c[`how_${n}_p`])}</p>
 </li>`;
 
-const repoUrl = "https://github.com/azvyae/gesit";
-
 /** The files of the latest release, under the names the release workflow gives them. */
 const downloads = [
-    { files: ["gesit-windows-x64.exe"], key: "win" },
-    { files: ["gesit-macos-arm64.dmg"], key: "mac" },
+    { files: ["gesit-windows-x64.exe"], key: "win", logo: "windows" },
+    { files: ["gesit-macos-arm64.dmg"], key: "mac", logo: "apple" },
     {
         files: [
             "gesit-linux-x64.deb",
@@ -48,20 +49,47 @@ const downloads = [
             "gesit-linux-x64.AppImage",
         ],
         key: "linux",
+        logo: "linux",
     },
 ] as const;
 
+const fileUrl = (file: string) => `${repo}/releases/latest/download/${file}`;
+const ending = (file: string) => `.${file.split(".").pop()}`;
+
+/** What the download button of the hero works with, in the page and in the browser. */
+export const heroDownloads = (c: Copy) => ({
+    all: "#download",
+    systems: downloads.map(({ files, key, logo }) => ({
+        files: files.map((file) => ({
+            // Firefox on Fedora says so; other systems give no hint.
+            ...(file.endsWith(".rpm") ? { best: "Fedora" } : {}),
+            href: fileUrl(file),
+            label: ending(file),
+        })),
+        icon: icons[logo],
+        key: key === "win" ? ("windows" as const) : key,
+        name: c[`dl_${key}_h3`],
+    })),
+    text: {
+        any: c.hero_cta_dl,
+        mine: c.hero_dl_mine,
+        other: c.hero_dl_other,
+        phone: c.hero_dl_phone,
+    },
+});
+export type HeroDownloads = ReturnType<typeof heroDownloads>;
+
 const download = (
     c: Copy,
-    { files, key }: (typeof downloads)[number],
+    { files, key, logo }: (typeof downloads)[number],
 ) => `<article>
-<h3>${escapeHtml(c[`dl_${key}_h3`])}</h3>
+<h3>${icon(logo)}${escapeHtml(c[`dl_${key}_h3`])}</h3>
 <p class="req">${escapeHtml(c[`dl_${key}_req`])}</p>
 <ul class="files">
 ${files
     .map(
         (file) =>
-            `<li><a class="button" href="${repoUrl}/releases/latest/download/${file}">${escapeHtml(c.dl_btn)} .${file.split(".").pop()}</a></li>`,
+            `<li><a class="button" href="${fileUrl(file)}">${icon(logo)}<span>${escapeHtml(c.dl_btn)} ${ending(file)}</span></a></li>`,
     )
     .join("\n")}
 </ul>
@@ -92,15 +120,19 @@ ${extra}
 </div>
 </section>`;
 
-export const renderHome = (locale: Locale, assets: Assets) => {
+export const renderHome = (
+    locale: Locale,
+    assets: Assets,
+    writeDownloads: (props: HeroDownloads) => string,
+) => {
     const c = copy[locale];
-    const mail = `mailto:${email}?subject=Gesit`;
+    const files = heroDownloads(c);
     const needs = [
         [c.needs_1_t, c.needs_1_p],
         [c.needs_2_t, c.needs_2_p],
         [c.needs_3_t, c.needs_3_p],
     ] as const;
-    const faq = ([1, 2, 3, 4, 5, 6] as const).map((n) => ({
+    const faq = ([1, 7, 2, 3, 4, 5, 6] as const).map((n) => ({
         a: c[`faq_${n}_a`],
         q: c[`faq_${n}_q`],
     }));
@@ -135,7 +167,7 @@ export const renderHome = (locale: Locale, assets: Assets) => {
     return `<!doctype html>
 <html lang="${locale}">
 <head>
-${head({ assets, data, description: c.meta_description, locale, paired: true, path: home[locale], script: true, title: c.meta_title })}
+${head({ assets, data, description: c.meta_description, heading: c.hero_h1, locale, paired: home, path: home[locale], script: true, title: c.meta_title })}
 </head>
 <body>
 ${top(locale, c, "")}
@@ -144,7 +176,8 @@ ${top(locale, c, "")}
 <div>
 <h1>${escapeHtml(c.hero_h1)}</h1>
 <p class="lead">${inline(c.hero_lead)}</p>
-<p class="actions"><a class="button" href="#download">${escapeHtml(c.hero_cta_dl)}</a>
+<div class="get-it" data-downloads="${escapeHtml(JSON.stringify(files))}">${writeDownloads(files)}</div>
+<p class="actions"><a class="plain" href="${repo}">${icon("github")}<span>${escapeHtml(c.hero_code)}</span></a>
 <a class="plain" href="#video">${escapeHtml(c.hero_cta_video)}</a></p>
 <p class="small">${escapeHtml(c.hero_note)}</p>
 </div>
@@ -188,6 +221,7 @@ ${list([c.ctl_1, c.ctl_2, c.ctl_3])}
 )}
 ${feature(c, 3, "local")}
 </div>
+${apps(c)}
 <section class="use wrap" id="use">
 <h2>${escapeHtml(c.use_h2)}</h2>
 <ol>
@@ -246,8 +280,8 @@ ${needs.map(([term, text]) => `<div><dt>${escapeHtml(term)}</dt><dd>${inline(tex
 <div class="dl-grid">
 ${downloads.map((system) => download(c, system)).join("\n")}
 </div>
-<p class="sums">${inline(c.dl_sums)} <a class="plain" href="${repoUrl}/releases/latest">${escapeHtml(c.dl_all)}</a></p>
-<p class="sums">${inline(c.dl_src_p)} <a class="plain" href="${repoUrl}">${escapeHtml(c.dl_src_btn)}</a></p>
+<p class="sums">${inline(c.dl_sums)} <a class="plain" href="${repo}/releases/latest">${escapeHtml(c.dl_all)}</a></p>
+<p class="sums">${inline(c.dl_src_p)} <a class="plain" href="${repo}">${escapeHtml(c.dl_src_btn)}</a></p>
 </div>
 </section>
 <section class="status" id="status">
@@ -266,7 +300,7 @@ ${list([c.ran_1, c.ran_2, c.ran_3, c.ran_4])}
 <div class="not">
 <h3>${escapeHtml(c.not_h3)}</h3>
 <ul>
-${list([c.not_1, c.not_2, c.not_3])}
+${list([c.not_1, c.not_2, c.not_3, c.not_4])}
 </ul>
 </div>
 </div>
@@ -280,10 +314,12 @@ ${questions(faq)}
 </div>
 </div>
 </section>
-<section class="get" id="contact">
+<section class="get" id="open-source">
 <div class="dome">
-<p class="lead">${inline(c.dl_contact)}</p>
-<p><a class="button" href="${mail}">${escapeHtml(c.get_cta)}</a></p>
+<h2>${escapeHtml(c.oss_h2)}</h2>
+<p class="lead">${inline(c.oss_p)}</p>
+<p class="actions"><a class="button kofi" href="${kofi}">${icon("kofi")}<span>${escapeHtml(c.oss_kofi)}</span></a>
+<a class="button" href="${repo}">${icon("github")}<span>${escapeHtml(c.oss_code)}</span></a></p>
 </div>
 </section>
 </main>
@@ -301,7 +337,7 @@ export const renderNotFound = (locale: Locale, assets: Assets) => {
 ${head({ assets, description: c.nf_p, locale, title: `${c.nf_title} · Gesit` })}
 </head>
 <body>
-<header class="top wrap">${brand(locale)}</header>
+<header class="top"><div class="float">${brand(locale)}</div></header>
 <main class="lost wrap" id="main">
 <p class="lost-squares" aria-hidden="true"><span>4</span><span></span><span>4</span></p>
 <h1>${escapeHtml(c.nf_title)}</h1>

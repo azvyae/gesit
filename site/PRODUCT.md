@@ -46,7 +46,7 @@ A Linux desktop, a microphone, a tray icon, a small bar at the edge of the scree
 
 - The name is written Gesit, the maker is Azvya Erstevan, contact hi@azvya.dev.
 - The site must not look like azvya.dev, Dot Dev Studio or Saitobench, nor like Harbor or Tutoricode.
-- Copy is written by agy (the Antigravity agent), never by the coding agent. No model or vendor names outside guides whose search names one.
+- Copy is written by agy (the Antigravity agent), never by the coding agent. AI makers are named in plain text where their apps are explained, in the legal pages, in the joke bar and in guides whose search names one. Never their logos, never a hint of endorsement.
 
 ## Evidence on Hand
 

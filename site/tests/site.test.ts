@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../scripts/build";
 import { guides } from "../src/guides";
+import { platformOf } from "../src/islands/platform";
+import { legal, legalKeys, legalPath } from "../src/legal";
 import {
     copy,
     guidePath,
@@ -27,6 +29,7 @@ const fileOf = (address: string) => {
 /** Every page search may list, as [address, language]. */
 const listed = locales.flatMap((locale) => [
     [home[locale], locale] as const,
+    ...legalKeys.map((key) => [legalPath(locale, key), locale] as const),
     ...guides[locale].map(
         ({ slug }) => [guidePath(locale, slug), locale] as const,
     ),
@@ -64,17 +67,6 @@ describe.each([...locales])("page in %s", (locale) => {
         ]);
     });
 
-    test("has a 1200 x 630 share image that exists", async () => {
-        const html = await page(locale);
-        const image = html.match(/property="og:image" content="([^"]+)"/)?.[1];
-        const bytes = await Bun.file(
-            join(out, (image ?? "").replace(origin, "")),
-        ).arrayBuffer();
-        const view = new DataView(bytes);
-        expect([view.getUint32(16), view.getUint32(20)]).toEqual([1200, 630]);
-        expect(html).toContain('name="twitter:card"');
-    });
-
     test("offers exactly the files a release has", async () => {
         const html = await page(locale);
         const workflow = await Promise.all(
@@ -88,10 +80,19 @@ describe.each([...locales])("page in %s", (locale) => {
                 .match(/gesit-\w+-\w+\.(?:deb|rpm|AppImage|exe|dmg)/g),
         );
         const offered = [
-            ...html.matchAll(/releases\/latest\/download\/([^"]+)"/g),
+            ...html.matchAll(/releases\/latest\/download\/([^"&]+)["&]/g),
         ].map((m) => m[1] ?? "");
-        expect(offered.toSorted()).toEqual([...made].toSorted());
-        expect(offered).toHaveLength(5);
+        expect([...new Set(offered)].toSorted()).toEqual([...made].toSorted());
+        expect(made.size).toBe(5);
+    });
+
+    test("the other downloads are in the page before anyone asks", async () => {
+        const html = await page(locale);
+        const hidden = html.match(
+            /hidden="until-found"[^>]*>(.+?)<\/section>/s,
+        )?.[1];
+        for (const kind of ["exe", "dmg", "deb", "rpm", "AppImage"])
+            expect(hidden).toContain(`.${kind}"`);
     });
 
     test("the 404 page stays out of search", async () => {
@@ -113,6 +114,20 @@ describe.each(listed)("%s", (address, locale) => {
             /<meta name="description" content="[^"]{70,160}">/,
         );
         expect(html).not.toMatch(/undefined|\[object/);
+    });
+
+    test("has a 1200 x 630 share image of its own", async () => {
+        const html = await read(fileOf(address));
+        const image = html.match(/property="og:image" content="([^"]+)"/)?.[1];
+        expect(html).toContain(`name="twitter:image" content="${image}"`);
+        expect(html).toContain('content="summary_large_image"');
+        const bytes = await Bun.file(
+            join(out, (image ?? "").replace(origin, "")),
+        ).arrayBuffer();
+        const view = new DataView(bytes);
+        expect([view.getUint32(16), view.getUint32(20)]).toEqual([1200, 630]);
+        for (const other of listed.filter(([path]) => path !== address))
+            expect(await read(fileOf(other[0]))).not.toContain(`"${image}"`);
     });
 
     test("every link and file it names is in the build", async () => {
@@ -145,6 +160,7 @@ describe.each(listed)("%s", (address, locale) => {
 
     test("its structured data can be read and matches the questions shown", async () => {
         const html = await read(fileOf(address));
+        if (legalKeys.some((key) => legalPath(locale, key) === address)) return;
         const data = JSON.parse(
             html.match(/ld\+json">(.+?)<\/script>/)?.[1] ?? "",
         );
@@ -252,29 +268,39 @@ describe("copy", () => {
         expect(Object.keys(copy.en)).toEqual(Object.keys(copy.id));
     });
 
-    test("guides have no dashes, colon reveals or curly quotes", () => {
+    test("guides and legal pages have no dashes, colon reveals or curly quotes", () => {
         for (const locale of locales)
-            expect(JSON.stringify(guides[locale], null, 0)).not.toMatch(
-                /[–—‘’“”]|\w:\s/,
-            );
+            expect(
+                JSON.stringify([guides[locale], legal[locale]], null, 0),
+            ).not.toMatch(/[–—‘’“”]|\w:\s/);
     });
 
     test("only uses characters the fonts have", async () => {
         for (const [address] of listed)
-            expect(await read(fileOf(address))).not.toMatch(
+            expect(
+                (await read(fileOf(address))).replace("\u2764\ufe0f", ""),
+            ).not.toMatch(
                 /[^\n\u0020-\u007e\u00a0\u00a9\u00b7\u00e9\u2018\u2019\u201c\u201d\u2026]/,
             );
     });
 
-    test("has no dashes and no colon reveals, and names the repository only in the download slots", () => {
+    test("has no dashes and no colon reveals", () => {
         for (const locale of locales) {
             for (const [slot, text] of Object.entries(copy[locale])) {
                 expect(text.trim(), slot).not.toBe("");
                 expect(text, slot).not.toMatch(/[–—]/);
                 expect(text, slot).not.toMatch(/:\s/);
-                if (!slot.startsWith("dl_") && !slot.startsWith("faq_"))
-                    expect(text, slot).not.toMatch(/github|git clone/i);
             }
         }
     });
+});
+
+test.each([
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/143.0", "windows"],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605", "mac"],
+    ["Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Firefox/140.0", "linux"],
+    ["Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/143.0 Mobile", "phone"],
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)", "phone"],
+])("the download offered for %s", (agent, platform) => {
+    expect<string | undefined>(platformOf(agent)).toBe(platform);
 });

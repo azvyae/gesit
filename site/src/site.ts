@@ -3,6 +3,8 @@ import id from "./copy/id.json";
 
 export const origin = "https://gesit.azvya.dev";
 export const email = "hi@azvya.dev";
+export const repo = "https://github.com/azvyae/gesit";
+export const kofi = "https://ko-fi.com/azvyae";
 
 export type Locale = "id" | "en";
 export type Copy = typeof id;
@@ -15,10 +17,9 @@ export const home: Record<Locale, string> = { en: "/en/", id: "/" };
 /** A guide exists in one language, so its address says which. No slash at the end. */
 export const guidePath = (locale: Locale, slug: string) =>
     `${home[locale]}${slug}`;
-export const ogImage: Record<Locale, string> = {
-    en: "/en/og.png",
-    id: "/og.png",
-};
+/** Every page has a share image of its own, drawn by `scripts/og.ts`. */
+export const ogImage = (locale: Locale, slug = "") =>
+    slug ? `${home[locale]}og/${slug}.png` : `${home[locale]}og.png`;
 export const languageName: Record<Locale, string> = {
     en: "English",
     id: "Bahasa Indonesia",
