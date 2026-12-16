@@ -1,0 +1,65 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds Gesit for Linux and Windows and puts both
+# on a GitHub release. macOS is built from source (README, Build).
+on:
+    push:
+        tags: ["v*"]
+
+permissions:
+    contents: write
+
+jobs:
+    linux:
+        runs-on: ubuntu-22.04
+        steps:
+            - uses: actions/checkout@v5
+            - run: sudo apt-get update && sudo apt-get install -y cmake g++
+            - run: rustup toolchain install stable --profile minimal && rustup default stable
+            - run: cargo build --release --locked
+            - name: Pack
+              run: |
+                  mkdir gesit-linux-x64
+                  cp target/release/gesit LICENSE gesit-linux-x64/
+                  cp packaging/README-linux.txt gesit-linux-x64/README.txt
+                  tar -czf gesit-linux-x64.tar.gz gesit-linux-x64
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: gesit-linux-x64
+                  path: gesit-linux-x64.tar.gz
+
+    windows:
+        # Cross-built from Linux without Whisper, as the README describes.
+        runs-on: ubuntu-22.04
+        steps:
+            - uses: actions/checkout@v5
+            - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 zip
+            - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu && rustup default stable
+            - run: cargo build --release --locked --no-default-features --target x86_64-pc-windows-gnu
+            - name: Pack
+              run: |
+                  mkdir gesit-windows-x64
+                  cp target/x86_64-pc-windows-gnu/release/gesit.exe LICENSE gesit-windows-x64/
+                  cp packaging/README-windows.txt gesit-windows-x64/README.txt
+                  zip -r gesit-windows-x64.zip gesit-windows-x64
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: gesit-windows-x64
+                  path: gesit-windows-x64.zip
+
+    release:
+        needs: [linux, windows]
+        runs-on: ubuntu-22.04
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                  path: dist
+                  merge-multiple: true
+            - run: cd dist && sha256sum * > SHA256SUMS
+            - name: Publish
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+                      --title "Gesit ${GITHUB_REF_NAME#v}" --prerelease \
+                      --notes "Early version. Run on one real Linux desktop (Ubuntu 26.04, GNOME 50, Wayland). The Windows build has never been run on Windows; macOS is built from source (see the README, Build)."

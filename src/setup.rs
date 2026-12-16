@@ -1,0 +1,1066 @@
+//! `gesit setup` writes a starting configuration, puts Gesit in the
+//! application menu and fetches the speech model. `gesit doctor` checks what
+//! Gesit depends on; the settings window shows the same checks.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::config::{self, Config, Engine, ProviderConfig, QwenSize};
+use crate::edit::{self, Change};
+use crate::{parakeet, qwen, stt};
+
+/// The application icon, written out by `gesit setup`. Linux only: the
+/// other systems want their own picture formats, which Gesit has none of
+/// yet.
+#[cfg(target_os = "linux")]
+const ICON: &str = include_str!("../assets/gesit.svg");
+
+#[cfg(target_os = "linux")]
+pub fn icon_path() -> PathBuf {
+    config::data_dir().join("gesit.svg")
+}
+
+/// What `gesit setup` puts into the system's menu: a desktop entry on
+/// Linux, an application in `~/Applications` on macOS, a Start menu
+/// shortcut on Windows.
+pub fn menu_entry_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        config::home().join("Applications/Gesit.app")
+    } else if cfg!(windows) {
+        config::config_home().join("Microsoft/Windows/Start Menu/Programs/Gesit.lnk")
+    } else {
+        config::desktop_data_dir().join("applications/gesit.desktop")
+    }
+}
+
+/// What makes Gesit start at login, where that is a file: an autostart
+/// entry on Linux, a launch agent on macOS. Windows keeps it in the
+/// registry.
+#[cfg(not(windows))]
+pub fn autostart_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        config::home().join(format!("Library/LaunchAgents/{APP_ID}.plist"))
+    } else {
+        config::config_home().join("autostart/gesit.desktop")
+    }
+}
+
+/// Gesit's name where a system wants one written backwards.
+#[cfg(any(not(windows), test))]
+const APP_ID: &str = "io.github.azvyae.gesit";
+
+/// The endings a program's file may have: none, or on Windows what the
+/// system itself tries.
+fn program_endings() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &[".exe", ".cmd", ".bat", ""]
+    } else {
+        &[""]
+    }
+}
+
+/// Finds a program on PATH.
+pub fn which(program: &str) -> Option<PathBuf> {
+    let named = |base: PathBuf| {
+        program_endings().iter().find_map(|ending| {
+            let mut name = base.clone().into_os_string();
+            name.push(ending);
+            let path = PathBuf::from(name);
+            path.is_file().then_some(path)
+        })
+    };
+    if program.contains(['/', '\\']) {
+        return named(PathBuf::from(program));
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).find_map(|dir| named(dir.join(program)))
+}
+
+fn env_set(name: &str) -> bool {
+    config::env_var(name).is_some()
+}
+
+/// The provider a new config starts with: whatever already works here.
+pub fn pick_provider(has_api_key: bool, has_ant: bool, has_claude_code: bool) -> &'static str {
+    if has_api_key || has_ant {
+        "claude"
+    } else if has_claude_code {
+        "claude-code"
+    } else {
+        "claude"
+    }
+}
+
+/// The example config with its provider line pointing at `provider`.
+pub fn starting_config(provider: &str) -> String {
+    config::EXAMPLE.replacen(
+        "provider = \"claude\"",
+        &format!("provider = \"{provider}\""),
+        1,
+    )
+}
+
+/// A program path the way the Exec key of a desktop entry wants it.
+#[cfg(any(target_os = "linux", test))]
+fn exec_arg(exe: &Path) -> String {
+    let mut out = String::from("\"");
+    for c in exe.to_string_lossy().chars() {
+        match c {
+            '"' | '`' | '$' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '%' => out.push_str("%%"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The application menu entry. Opening it starts Gesit in the tray,
+/// listening, and shows its settings window; its right-click actions reach
+/// the controls without the tray. `StartupWMClass` is the window's
+/// application ID, so the desktop knows the window belongs to this entry.
+#[cfg(any(target_os = "linux", test))]
+pub fn menu_entry(exe: &Path, icon: &Path) -> String {
+    let exe = exec_arg(exe);
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Gesit\n\
+         GenericName=Desktop Agent\n\
+         Comment=Say what you want; it sees the screen and does it\n\
+         Exec={exe} launch\n\
+         Icon={icon}\n\
+         Terminal=false\n\
+         Categories=Utility;Accessibility;\n\
+         Keywords=agent;assistant;voice;ai;automation;\n\
+         StartupNotify=true\n\
+         StartupWMClass=gesit\n\
+         Actions=listen;stop;quit;\n\
+         \n\
+         [Desktop Action listen]\n\
+         Name=Turn Listening On or Off\n\
+         Exec={exe} listen\n\
+         \n\
+         [Desktop Action stop]\n\
+         Name=Stop What It Is Doing\n\
+         Exec={exe} stop\n\
+         \n\
+         [Desktop Action quit]\n\
+         Name=Quit Gesit\n\
+         Exec={exe} quit\n",
+        icon = icon.display()
+    )
+}
+
+/// The entry that starts Gesit when the user logs in: in the tray only,
+/// without the settings window.
+#[cfg(any(target_os = "linux", test))]
+pub fn autostart_entry(exe: &Path, icon: &Path) -> String {
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Gesit\n\
+         Comment=Desktop agent\n\
+         Exec={} launch --background\n\
+         Icon={}\n\
+         Terminal=false\n\
+         X-GNOME-Autostart-enabled=true\n",
+        exec_arg(exe),
+        icon.display()
+    )
+}
+
+fn write(path: &Path, content: &str) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("could not create {}", dir.display()))?;
+    }
+    std::fs::write(path, content).with_context(|| format!("could not write {}", path.display()))
+}
+
+/// Whether an autostart entry with this text starts anything: desktops turn
+/// an entry off by marking it rather than by removing it.
+#[cfg(any(target_os = "linux", test))]
+pub fn entry_enabled(text: &str) -> bool {
+    !text.lines().any(|line| {
+        let line: String = line.split_whitespace().collect();
+        line.eq_ignore_ascii_case("hidden=true")
+            || line.eq_ignore_ascii_case("x-gnome-autostart-enabled=false")
+    })
+}
+
+/// Text as it may stand inside an XML file.
+#[cfg(any(target_os = "macos", test))]
+fn xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// What macOS reads about the application: its name, the program inside
+/// it, and why it wants the microphone, which macOS shows when it asks.
+#[cfg(any(target_os = "macos", test))]
+pub fn mac_info(version: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Gesit</string>
+    <key>CFBundleDisplayName</key><string>Gesit</string>
+    <key>CFBundleIdentifier</key><string>{APP_ID}</string>
+    <key>CFBundleExecutable</key><string>gesit</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>{version}</string>
+    <key>CFBundleVersion</key><string>{version}</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Gesit listens for what you ask it to do.</string>
+</dict>
+</plist>
+"#,
+        version = xml(version)
+    )
+}
+
+/// The launch agent that starts Gesit when the user logs in to a Mac, in
+/// the background only.
+#[cfg(any(target_os = "macos", test))]
+pub fn mac_launch_agent(program: &Path) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>{APP_ID}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{program}</string>
+        <string>launch</string>
+        <string>--background</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+"#,
+        program = xml(&program.to_string_lossy())
+    )
+}
+
+/// The program inside the application `gesit setup` makes on a Mac.
+#[cfg(target_os = "macos")]
+fn mac_program() -> PathBuf {
+    menu_entry_path().join("Contents/MacOS/gesit")
+}
+
+/// What Windows runs to open Gesit. Gesit is a console program, so that
+/// the `gesit` command works in a terminal; started through the console
+/// host without a window, it shows only its own.
+#[cfg(any(windows, test))]
+pub fn windows_launch(exe: &Path, background: bool) -> (String, String) {
+    let mut arguments = format!("--headless \"{}\" launch", exe.display());
+    if background {
+        arguments.push_str(" --background");
+    }
+    ("conhost.exe".into(), arguments)
+}
+
+/// Makes a Start menu shortcut. What it points to arrives in the
+/// environment, never as part of the script.
+#[cfg(any(windows, test))]
+const WINDOWS_SHORTCUT: &str = r#"
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:GESIT_LINK)
+$link.TargetPath = $env:GESIT_TARGET
+$link.Arguments = $env:GESIT_ARGUMENTS
+$link.IconLocation = "$env:GESIT_EXE,0"
+$link.Description = 'Say what you want; it sees the screen and does it'
+$link.WindowStyle = 7
+$link.Save()
+"#;
+
+#[cfg(windows)]
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+#[cfg(windows)]
+fn registry(args: &[&str]) -> bool {
+    use crate::os::Quiet;
+    std::process::Command::new("reg.exe")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .quiet()
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Puts Gesit into the system's menu, pointing at the program `exe`.
+#[cfg(target_os = "linux")]
+fn install_menu_entry(exe: &Path) -> Result<()> {
+    let icon = icon_path();
+    write(&icon, ICON)?;
+    write(&menu_entry_path(), &menu_entry(exe, &icon))
+}
+
+/// On a Mac the menu entry is an application: a directory with the program
+/// in it and a note about it. The program is copied in, so the permissions
+/// macOS grants belong to Gesit and not to the terminal it was built in.
+#[cfg(target_os = "macos")]
+fn install_menu_entry(exe: &Path) -> Result<()> {
+    let app = menu_entry_path();
+    write(
+        &app.join("Contents/Info.plist"),
+        &mac_info(env!("CARGO_PKG_VERSION")),
+    )?;
+    let program = mac_program();
+    if exe != program {
+        if let Some(dir) = program.parent() {
+            std::fs::create_dir_all(dir)
+                .with_context(|| format!("could not create {}", dir.display()))?;
+        }
+        std::fs::copy(exe, &program)
+            .with_context(|| format!("could not copy Gesit into {}", app.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn install_menu_entry(exe: &Path) -> Result<()> {
+    use crate::os::Quiet;
+    let link = menu_entry_path();
+    if let Some(dir) = link.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("could not create {}", dir.display()))?;
+    }
+    let (target, arguments) = windows_launch(exe, false);
+    let made = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            WINDOWS_SHORTCUT,
+        ])
+        .env("GESIT_LINK", &link)
+        .env("GESIT_TARGET", target)
+        .env("GESIT_ARGUMENTS", arguments)
+        .env("GESIT_EXE", exe)
+        .stdin(std::process::Stdio::null())
+        .quiet()
+        .status()
+        .context("could not run PowerShell to make the Start menu shortcut")?;
+    if !made.success() || !link.is_file() {
+        anyhow::bail!("the Start menu shortcut could not be made");
+    }
+    Ok(())
+}
+
+/// Whether Gesit starts when the user logs in.
+#[cfg(target_os = "linux")]
+pub fn autostart_on() -> bool {
+    std::fs::read_to_string(autostart_path()).is_ok_and(|text| entry_enabled(&text))
+}
+
+#[cfg(target_os = "macos")]
+pub fn autostart_on() -> bool {
+    autostart_path().is_file()
+}
+
+#[cfg(windows)]
+pub fn autostart_on() -> bool {
+    registry(&["query", RUN_KEY, "/v", "Gesit"])
+}
+
+#[cfg(not(windows))]
+fn remove(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("could not remove {}", path.display())),
+    }
+}
+
+/// Turns starting at login on or off.
+#[cfg(target_os = "linux")]
+pub fn set_autostart(on: bool) -> Result<()> {
+    let login = autostart_path();
+    if !on {
+        return remove(&login);
+    }
+    let exe = std::env::current_exe().context("could not find the gesit binary")?;
+    let icon = icon_path();
+    if !icon.is_file() {
+        write(&icon, ICON)?;
+    }
+    write(&login, &autostart_entry(&exe, &icon))
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_autostart(on: bool) -> Result<()> {
+    let login = autostart_path();
+    if !on {
+        return remove(&login);
+    }
+    // The program inside the application, once `gesit setup` made one:
+    // that is the one macOS has given its permissions to.
+    let mut program = mac_program();
+    if !program.is_file() {
+        program = std::env::current_exe().context("could not find the gesit binary")?;
+    }
+    write(&login, &mac_launch_agent(&program))
+}
+
+#[cfg(windows)]
+pub fn set_autostart(on: bool) -> Result<()> {
+    if !on {
+        // Nothing to delete is as good as deleted.
+        registry(&["delete", RUN_KEY, "/v", "Gesit", "/f"]);
+        return Ok(());
+    }
+    let exe = std::env::current_exe().context("could not find the gesit binary")?;
+    let (target, arguments) = windows_launch(&exe, true);
+    let command = format!("{target} {arguments}");
+    if !registry(&[
+        "add", RUN_KEY, "/v", "Gesit", "/t", "REG_SZ", "/d", &command, "/f",
+    ]) {
+        anyhow::bail!("Windows did not take the start-at-login entry");
+    }
+    Ok(())
+}
+
+/// Writes a starting config when there is none. Returns the provider it
+/// starts with, or None when a config was already there.
+pub fn ensure_config() -> Result<Option<&'static str>> {
+    let path = config::config_path();
+    if path.exists() {
+        return Ok(None);
+    }
+    let provider = pick_provider(
+        env_set("ANTHROPIC_API_KEY"),
+        which("ant").is_some(),
+        which("claude").is_some(),
+    );
+    write(&path, &starting_config(provider))?;
+    Ok(Some(provider))
+}
+
+/// A speech engine `gesit setup` can download.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Download {
+    Qwen(QwenSize),
+    Parakeet,
+}
+
+/// The `gesit setup` flag that downloads a size of Qwen3-ASR.
+pub fn qwen_flag(size: QwenSize) -> &'static str {
+    match size {
+        QwenSize::Small => "--qwen",
+        QwenSize::Large => "--qwen-1.7b",
+    }
+}
+
+/// Downloads Qwen3-ASR or Parakeet and the server that runs it, and makes
+/// it the speech engine. The server is the build for the graphics card
+/// when the config asks for that.
+pub fn fetch_engine(wanted: Download) -> Result<()> {
+    let gpu = Config::load()?.voice.gpu;
+    let (engine, name, ready, bytes) = match wanted {
+        Download::Qwen(size) => (
+            Engine::Qwen,
+            qwen::title(size),
+            qwen::ready(size, gpu),
+            qwen::missing_bytes(size, gpu),
+        ),
+        Download::Parakeet => (
+            Engine::Parakeet,
+            "Parakeet",
+            parakeet::ready(gpu),
+            parakeet::missing_bytes(gpu),
+        ),
+    };
+    if ready {
+        println!("{name} is already here.");
+    } else {
+        println!("Downloading {name} ({} MB), once...", bytes / 1_000_000);
+        let http = crate::providers::http_client()?;
+        let mut last = 0;
+        let report = |done: u64, total: u64| {
+            let tenth = (done * 10).checked_div(total).unwrap_or(0);
+            if tenth > last {
+                last = tenth;
+                println!("  {}%", tenth * 10);
+            }
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        match wanted {
+            Download::Qwen(size) => runtime.block_on(qwen::install(&http, size, gpu, report))?,
+            Download::Parakeet => runtime.block_on(parakeet::install(&http, gpu, report))?,
+        }
+    }
+    let mut changes: Vec<(&[&str], Change)> =
+        vec![(&["voice", "engine"], Change::Text(engine.key().into()))];
+    if let Download::Qwen(size) = wanted {
+        changes.push((&["voice", "qwen_model"], Change::Text(size.key().into())));
+    }
+    edit::save(&changes)?;
+    println!("Speech to text: {name}, on this computer. Quit Gesit and open it again to use it.");
+    Ok(())
+}
+
+fn download_speech_model(config: &Config) -> Result<PathBuf> {
+    let http = crate::providers::http_client()?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(stt::ensure_model(&config.voice, &http, |size| {
+            let size = size.map_or(String::new(), |bytes| {
+                format!(" ({} MB)", bytes / 1_000_000)
+            });
+            println!("Downloading the speech model{size}, once...");
+        }))
+}
+
+/// Fetches the speech model now, so the first launch starts listening at
+/// once. Not fatal: Gesit fetches it itself the first time it listens.
+fn fetch_speech_model(config: &Config) {
+    match config.voice.engine() {
+        Engine::Endpoint => println!("Speech to text: the speech server in the config"),
+        Engine::Qwen if qwen::ready(config.voice.qwen_model, false) => {
+            println!("Speech to text: {}", stt::engine_label(&config.voice))
+        }
+        Engine::Qwen => println!(
+            "Speech to text: {} is not downloaded yet. Run `gesit setup {}`, or use the settings window.",
+            qwen::title(config.voice.qwen_model),
+            qwen_flag(config.voice.qwen_model)
+        ),
+        Engine::Parakeet if parakeet::ready(false) => {
+            println!("Speech to text: {}", stt::engine_label(&config.voice))
+        }
+        Engine::Parakeet => println!(
+            "Speech to text: Parakeet is not downloaded yet. Run `gesit setup --parakeet`, or use the settings window."
+        ),
+        Engine::Whisper if !stt::BUILT_IN => println!(
+            "Speech to text: this build has no Whisper; choose another speech engine in the settings window"
+        ),
+        Engine::Whisper => match download_speech_model(config) {
+            Ok(path) => println!("Speech model: {}", path.display()),
+            Err(e) => println!(
+                "Speech model not fetched ({e:#}). Gesit fetches it the first time it listens."
+            ),
+        },
+    }
+}
+
+/// What to do once setup is done, in the words of this system.
+const FIRST_STEPS: &str = if cfg!(target_os = "macos") {
+    "Open Gesit from your Applications folder or with Spotlight. Its settings window opens, and\n\
+     Gesit itself runs in the background and listens: say what you want done. The first time,\n\
+     macOS asks you to allow the microphone, screen recording and accessibility for Gesit\n\
+     (System Settings, Privacy & Security); open Gesit again after allowing them."
+} else if cfg!(windows) {
+    "Open Gesit from the Start menu. Its settings window opens, and Gesit itself runs in the\n\
+     background and listens: say what you want done."
+} else {
+    "Open Gesit from your application menu. Its settings window opens, and Gesit\n\
+     itself sits in the system tray and listens: say what you want done. The first\n\
+     time, your desktop asks once to share the screen and allow control."
+};
+
+/// `autostart`: Some(true) starts Gesit at login, Some(false) stops that,
+/// None leaves it as it is.
+pub fn setup(autostart: Option<bool>) -> Result<()> {
+    let path = config::config_path();
+    match ensure_config()? {
+        None => println!("Config kept: {}", path.display()),
+        Some(provider) => println!("Config written: {} (provider: {provider})", path.display()),
+    }
+
+    let exe = std::env::current_exe().context("could not find the gesit binary")?;
+    install_menu_entry(&exe)?;
+    println!("In the application menu: {}", menu_entry_path().display());
+
+    match autostart {
+        Some(on) => set_autostart(on)?,
+        // An entry from an older version may open the settings window at
+        // every login, run the daemon directly, or point at a program
+        // that has moved: it is written again.
+        None if autostart_on() => set_autostart(true)?,
+        None => {}
+    }
+    if autostart_on() {
+        println!("Starts when you log in: yes (the settings window turns that off)");
+    } else {
+        println!("Starts when you log in: no (the settings window turns that on)");
+    }
+
+    match Config::load() {
+        Ok(config) => fetch_speech_model(&config),
+        Err(e) => println!("The config has a problem: {e:#}"),
+    }
+
+    println!("\n{}", FIRST_STEPS);
+    println!("\nAlso:");
+    println!("  gesit doctor            check that everything Gesit needs is here");
+    println!("  gesit ask \"open the calculator and add 2 and 2\"");
+    Ok(())
+}
+
+/// One thing Gesit needs, and whether it is here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Check {
+    pub ok: bool,
+    /// A missing optional part is reported but does not fail the check.
+    pub required: bool,
+    pub what: String,
+    /// What to do about it when it is missing.
+    pub hint: String,
+}
+
+fn check(ok: bool, required: bool, what: &str, hint: &str) -> Check {
+    Check {
+        ok,
+        required,
+        what: what.into(),
+        hint: hint.into(),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn gst_has(element: &str) -> bool {
+    std::process::Command::new("gst-inspect-1.0")
+        .args(["--exists", element])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Whether the provider in use has what it needs to answer.
+pub fn provider_check(config: &Config) -> Check {
+    let name = &config.provider;
+    match config.active_provider() {
+        ProviderConfig::Anthropic { api_key_env, .. } => check(
+            env_set(api_key_env) || which("ant").is_some(),
+            true,
+            &format!("provider \"{name}\": Claude API credentials"),
+            &format!("run `ant auth login`, or export {api_key_env}"),
+        ),
+        ProviderConfig::Openai {
+            api_key_env: Some(key),
+            ..
+        } => check(
+            env_set(key),
+            true,
+            &format!("provider \"{name}\": {key} is set"),
+            &format!("export {key}"),
+        ),
+        ProviderConfig::Openai { base_url, .. } => check(
+            true,
+            true,
+            &format!("provider \"{name}\": {base_url} (no key needed)"),
+            "",
+        ),
+        ProviderConfig::ClaudeCode { bin, .. } => check(
+            which(bin).is_some(),
+            true,
+            &format!("provider \"{name}\": {bin} is installed"),
+            "install Claude Code and sign in",
+        ),
+        ProviderConfig::Command { command } => check(
+            which(&command[0]).is_some(),
+            true,
+            &format!("provider \"{name}\": {} is installed", command[0]),
+            "install it or fix providers.<name>.command",
+        ),
+    }
+}
+
+/// Says so when the graphics card is asked for and the engine in use has
+/// no way to it. Nothing stops working: the processor does the work.
+fn gpu_check(config: &Config) -> Option<Check> {
+    let voice = &config.voice;
+    if !voice.gpu || voice.engine() == Engine::Endpoint {
+        return None;
+    }
+    let hint = match voice.engine() {
+        Engine::Whisper => {
+            "this build of Gesit has Whisper for the processor only: see Build in the README, or choose Qwen3-ASR or Parakeet"
+        }
+        _ => "download its build for the graphics card in the settings window, under Voice",
+    };
+    Some(check(
+        stt::gpu_in_reach(voice),
+        false,
+        "voice: speech to text on the graphics card",
+        hint,
+    ))
+}
+
+fn voice_check(config: &Config) -> Check {
+    match config.voice.engine() {
+        Engine::Endpoint => return check(true, false, "voice: a speech server is set", ""),
+        Engine::Qwen => {
+            let size = config.voice.qwen_model;
+            return check(
+                qwen::ready(size, false),
+                false,
+                &format!("voice: {}", qwen::title(size)),
+                &format!(
+                    "download it in the settings window, under Voice, or run `gesit setup {}`",
+                    qwen_flag(size)
+                ),
+            );
+        }
+        Engine::Parakeet => {
+            return check(
+                parakeet::ready(false),
+                false,
+                "voice: Parakeet",
+                "download it in the settings window, under Voice, or run `gesit setup --parakeet`",
+            );
+        }
+        Engine::Whisper if !stt::BUILT_IN => {
+            return check(
+                false,
+                false,
+                "voice: speech to text",
+                "this build has no Whisper: choose another speech engine in the settings window, or rebuild with the local-stt feature",
+            );
+        }
+        Engine::Whisper => {}
+    }
+    let name = &config.voice.model;
+    match stt::model(name) {
+        Ok(model) => check(
+            model.path.is_file(),
+            false,
+            &format!("voice: speech model {name}"),
+            "run `gesit setup` to download it (Gesit also fetches it the first time it listens)",
+        ),
+        Err(e) => check(false, false, "voice: speech model", &format!("{e:#}")),
+    }
+}
+
+/// The tools a Linux desktop has to have for Gesit to see, hear and act.
+#[cfg(target_os = "linux")]
+fn system_checks(checks: &mut Vec<Check>) {
+    checks.push(check(
+        env_set("XDG_RUNTIME_DIR") && env_set("DBUS_SESSION_BUS_ADDRESS"),
+        true,
+        "running inside a desktop session",
+        "start gesit from your graphical session, not over plain ssh",
+    ));
+    checks.push(check(
+        which("gst-launch-1.0").is_some(),
+        true,
+        "GStreamer tools (screen and camera capture)",
+        "install gstreamer1.0-tools",
+    ));
+    checks.push(check(
+        gst_has("pipewiresrc"),
+        true,
+        "GStreamer PipeWire plugin (screen capture)",
+        "install gstreamer1.0-pipewire",
+    ));
+    for element in ["videoconvert", "videoscale"] {
+        checks.push(check(
+            gst_has(element),
+            true,
+            &format!("GStreamer element {element}"),
+            "install gstreamer1.0-plugins-base",
+        ));
+    }
+    checks.push(check(
+        gst_has("v4l2src") && gst_has("jpegenc"),
+        false,
+        "camera capture (v4l2src, jpegenc)",
+        "install gstreamer1.0-plugins-good to use --camera",
+    ));
+    checks.push(check(
+        which("pw-record").is_some(),
+        false,
+        "microphone capture (pw-record)",
+        "install pipewire-bin to use voice",
+    ));
+}
+
+/// Windows and macOS bring what Gesit sees, hears and acts through. What
+/// can be missing there is the user's permission, which only shows when
+/// Gesit tries.
+#[cfg(not(target_os = "linux"))]
+fn system_checks(checks: &mut Vec<Check>) {
+    let hint = if cfg!(target_os = "macos") {
+        "macOS asks for the microphone, screen recording and accessibility the first time; allow Gesit under System Settings, Privacy & Security, then open it again"
+    } else {
+        "windows that run as administrator cannot be controlled unless Gesit runs as administrator too"
+    };
+    checks.push(check(
+        true,
+        false,
+        "screen, pointer, keyboard and microphone come with this system",
+        hint,
+    ));
+}
+
+/// How Gesit shows what it hears and does.
+#[cfg(target_os = "linux")]
+fn display_checks(checks: &mut Vec<Check>) {
+    checks.push(check(
+        std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty()),
+        false,
+        "on-screen bar (an X11 or XWayland display)",
+        "without one, Gesit shows what it hears and does in notifications instead",
+    ));
+    checks.push(check(
+        which("notify-send").is_some(),
+        false,
+        "notifications (notify-send)",
+        "install libnotify-bin: approval prompts and results use it when the on-screen bar cannot",
+    ));
+}
+
+#[cfg(not(target_os = "linux"))]
+fn display_checks(checks: &mut Vec<Check>) {
+    checks.push(check(
+        false,
+        false,
+        "on-screen bar and tray icon",
+        "not on this system yet: Gesit shows what it hears and does in notifications, and the settings window holds its controls",
+    ));
+}
+
+/// Everything Gesit needs on this machine, checked now.
+pub fn checks() -> Vec<Check> {
+    let mut checks = Vec::new();
+    let config = Config::load();
+    match &config {
+        Ok(config) => {
+            checks.push(check(true, true, "config is valid", ""));
+            checks.push(provider_check(config));
+            checks.push(voice_check(config));
+            checks.extend(gpu_check(config));
+        }
+        Err(e) => checks.push(check(false, true, "config is valid", &format!("{e:#}"))),
+    }
+    system_checks(&mut checks);
+    checks.push(check(
+        menu_entry_path().exists(),
+        false,
+        "application menu entry",
+        "run `gesit setup` to add Gesit to the application menu",
+    ));
+    display_checks(&mut checks);
+    checks
+}
+
+/// Prints every check and returns whether all required ones passed.
+pub fn doctor() -> bool {
+    let mut all_required = true;
+    for c in &checks() {
+        let mark = match (c.ok, c.required) {
+            (true, _) => "ok     ",
+            (false, true) => "MISSING",
+            (false, false) => "skipped",
+        };
+        println!("{mark}  {}", c.what);
+        if !c.ok && !c.hint.is_empty() {
+            println!("         -> {}", c.hint);
+        }
+        all_required &= c.ok || !c.required;
+    }
+    all_required
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_prefers_what_already_works() {
+        assert_eq!(pick_provider(true, false, true), "claude");
+        assert_eq!(pick_provider(false, true, true), "claude");
+        assert_eq!(pick_provider(false, false, true), "claude-code");
+        assert_eq!(pick_provider(false, false, false), "claude");
+    }
+
+    #[test]
+    fn every_starting_config_is_valid() {
+        for provider in ["claude", "claude-code"] {
+            let config = Config::parse(&starting_config(provider)).unwrap();
+            assert_eq!(config.provider, provider);
+        }
+    }
+
+    const EXE: &str = "/home/u/.local/bin/gesit";
+    const ICON_FILE: &str = "/home/u/.local/share/gesit/gesit.svg";
+
+    /// The keys of one group of a desktop entry.
+    fn group<'a>(entry: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
+        entry
+            .split("\n[")
+            .find(|part| {
+                part.trim_start_matches('[')
+                    .starts_with(&format!("{name}]"))
+            })
+            .unwrap_or_else(|| panic!("no group {name}"))
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_entry_launches_gesit() {
+        let entry = menu_entry(Path::new(EXE), Path::new(ICON_FILE));
+        assert!(entry.starts_with("[Desktop Entry]\n"));
+        let main = group(&entry, "Desktop Entry");
+        assert!(main.contains(&("Exec", "\"/home/u/.local/bin/gesit\" launch")));
+        assert!(main.contains(&("Icon", ICON_FILE)));
+        assert!(main.contains(&("Terminal", "false")));
+        assert!(main.contains(&("Type", "Application")));
+    }
+
+    #[test]
+    fn every_menu_action_is_defined_and_runs_a_real_command() {
+        let entry = menu_entry(Path::new(EXE), Path::new(ICON_FILE));
+        let main = group(&entry, "Desktop Entry");
+        let actions = main.iter().find(|(key, _)| *key == "Actions").unwrap().1;
+        let names: Vec<&str> = actions.split(';').filter(|n| !n.is_empty()).collect();
+        assert_eq!(names, ["listen", "stop", "quit"]);
+        for name in names {
+            let keys = group(&entry, &format!("Desktop Action {name}"));
+            assert!(keys.iter().any(|(key, _)| *key == "Name"), "{name}");
+            assert!(
+                keys.contains(&("Exec", &*format!("\"{EXE}\" {name}"))),
+                "{name}: {keys:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_line_of_an_entry_is_indented_or_empty_keyed() {
+        // The line continuations in the templates must not leak spaces.
+        for entry in [
+            menu_entry(Path::new(EXE), Path::new(ICON_FILE)),
+            autostart_entry(Path::new(EXE), Path::new(ICON_FILE)),
+        ] {
+            for line in entry.lines() {
+                assert_eq!(line, line.trim(), "{line:?}");
+                assert!(line.is_empty() || line.starts_with('[') || line.contains('='));
+            }
+        }
+    }
+
+    #[test]
+    fn autostart_launches_the_installed_binary_without_its_window() {
+        let entry = autostart_entry(Path::new(EXE), Path::new(ICON_FILE));
+        assert!(entry.contains("Exec=\"/home/u/.local/bin/gesit\" launch --background\n"));
+        assert!(entry.starts_with("[Desktop Entry]\n"));
+        assert!(entry_enabled(&entry));
+    }
+
+    #[test]
+    fn an_autostart_entry_the_desktop_turned_off_counts_as_off() {
+        let entry = autostart_entry(Path::new(EXE), Path::new(ICON_FILE));
+        assert!(!entry_enabled(&format!("{entry}Hidden=true\n")));
+        assert!(!entry_enabled(&entry.replace(
+            "X-GNOME-Autostart-enabled=true",
+            "X-GNOME-Autostart-enabled = false"
+        )));
+        assert!(entry_enabled("[Desktop Entry]\nHidden=false\n"));
+    }
+
+    #[test]
+    fn the_window_is_tied_to_the_menu_entry() {
+        let entry = menu_entry(Path::new(EXE), Path::new(ICON_FILE));
+        let main = group(&entry, "Desktop Entry");
+        // The settings window's application ID; see `gui::run`.
+        assert!(main.contains(&("StartupWMClass", "gesit")));
+    }
+
+    #[test]
+    fn odd_characters_in_the_program_path_are_escaped() {
+        assert_eq!(
+            exec_arg(Path::new("/opt/my apps/100%/ge$it")),
+            "\"/opt/my apps/100%%/ge\\$it\""
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_icon_is_an_svg() {
+        assert!(ICON.trim_start().starts_with("<svg"));
+        assert!(ICON.trim_end().ends_with("</svg>"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn which_finds_programs_and_rejects_missing_ones() {
+        assert!(which("sh").is_some());
+        assert!(which("definitely-not-a-real-program-xyz").is_none());
+        assert!(which("/bin/sh").is_some());
+    }
+
+    #[test]
+    fn a_mac_application_names_its_program_and_why_it_listens() {
+        let info = mac_info("0.1.0");
+        assert!(info.starts_with("<?xml"));
+        assert!(info.contains("<key>CFBundleExecutable</key><string>gesit</string>"));
+        assert!(
+            info.contains("<key>CFBundleIdentifier</key><string>io.github.azvyae.gesit</string>")
+        );
+        assert!(info.contains("<key>CFBundleShortVersionString</key><string>0.1.0</string>"));
+        // Without this macOS ends a program that opens the microphone.
+        assert!(info.contains("NSMicrophoneUsageDescription"));
+    }
+
+    #[test]
+    fn a_mac_starts_gesit_in_the_background_at_login() {
+        let program = Path::new("/Users/a&b/Applications/Gesit.app/Contents/MacOS/gesit");
+        let agent = mac_launch_agent(program);
+        assert!(agent.contains(
+            "<string>/Users/a&amp;b/Applications/Gesit.app/Contents/MacOS/gesit</string>"
+        ));
+        assert!(agent.contains("<string>launch</string>\n        <string>--background</string>"));
+        assert!(agent.contains("<key>RunAtLoad</key><true/>"));
+        assert!(agent.contains("<key>Label</key><string>io.github.azvyae.gesit</string>"));
+    }
+
+    #[test]
+    fn windows_opens_gesit_without_a_console_window() {
+        let exe = Path::new(r"C:\Users\u\Program Files\gesit.exe");
+        let (target, arguments) = windows_launch(exe, false);
+        assert_eq!(target, "conhost.exe");
+        assert_eq!(
+            arguments,
+            r#"--headless "C:\Users\u\Program Files\gesit.exe" launch"#
+        );
+        let (_, at_login) = windows_launch(exe, true);
+        assert!(at_login.ends_with("launch --background"));
+        // The shortcut's target is data to the script, not part of it.
+        for name in ["GESIT_LINK", "GESIT_TARGET", "GESIT_ARGUMENTS", "GESIT_EXE"] {
+            assert!(WINDOWS_SHORTCUT.contains(&format!("$env:{name}")), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_program_is_found_by_name_or_by_path() {
+        let dir = std::env::temp_dir().join(format!("gesit-which-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("tool{}", std::env::consts::EXE_SUFFIX);
+        std::fs::write(dir.join(&name), b"x").unwrap();
+        let by_path = dir.join("tool").to_string_lossy().into_owned();
+        if cfg!(windows) {
+            assert_eq!(which(&by_path), Some(dir.join(&name)));
+        }
+        assert_eq!(
+            which(&dir.join(&name).to_string_lossy()),
+            Some(dir.join(&name))
+        );
+        assert_eq!(which(&dir.join("missing").to_string_lossy()), None);
+        assert_eq!(which("gesit-no-such-program-anywhere"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

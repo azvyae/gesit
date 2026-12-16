@@ -1,0 +1,78 @@
+[package]
+name = "gesit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A fast, model-agnostic desktop agent: say or type what you want, it sees the screen and acts"
+license = "MIT"
+repository = "https://github.com/azvyae/gesit"
+readme = "README.md"
+keywords = ["agent", "computer-use", "linux", "desktop", "voice"]
+categories = ["command-line-utilities", "accessibility"]
+
+[features]
+default = ["local-stt"]
+# Speech to text on this machine through whisper.cpp. Building it needs cmake
+# and a C++ compiler; `--no-default-features` leaves it out, and voice then
+# needs `voice.stt_base_url`.
+local-stt = ["dep:whisper-rs"]
+# Whisper on the graphics card; pick at most one. The other engines need
+# none of these: their own servers bring it.
+#   vulkan  any graphics card. Building needs the Vulkan headers and glslc.
+#   cuda    NVIDIA. Building needs the CUDA toolkit.
+#   metal   Apple Silicon. Building needs nothing more than Whisper does.
+vulkan = ["local-stt", "dep:whisper-rs-sys", "whisper-rs-sys/vulkan"]
+cuda = ["local-stt", "whisper-rs/cuda"]
+metal = ["local-stt", "whisper-rs/metal"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+# The settings window. Pure Rust: the desktop's own GL and Wayland or X11
+# libraries are opened at run time, nothing is needed to build.
+eframe = { version = "0.33", default-features = false, features = ["accesskit", "glow", "wayland", "x11"] }
+# Text for the on-screen bar.
+fontdue = "0.9"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+jpeg-encoder = "0.7"
+# Checks downloaded programs against their published checksums. Already in
+# the build as the TLS library's cryptography.
+ring = "0.17"
+reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "multipart", "rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "signal", "fs"] }
+toml = "1"
+toml_edit = "0.25"
+whisper-rs = { version = "0.16", optional = true }
+# Named only to switch on Vulkan in the whisper.cpp it builds. whisper-rs's
+# own vulkan feature also wants bindings its ready-made ones lack, which
+# would mean generating them, and libclang with that.
+whisper-rs-sys = { version = "0.15", optional = true }
+
+# Linux reaches the screen, the keyboard and the pointer through the desktop
+# portal, and shows itself through D-Bus and X11: all pure Rust.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "remote_desktop", "screencast"] }
+# On zbus's own runtime, not tokio: the settings window's accessibility bridge
+# shares that zbus and runs outside any tokio runtime.
+ksni = { version = "0.3", default-features = false, features = ["async-io"] }
+# The on-screen bar is an X11 window (XWayland on Wayland): the one kind of
+# window that may place itself, stay on top and let clicks through everywhere.
+x11rb = { version = "0.13", features = ["cursor", "randr", "resource_manager", "shape"] }
+
+# Windows and macOS have no portal: the screen is read, the pointer and keys
+# are driven and the microphone is opened through each system's own
+# interfaces, by these.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = "0.18"
+enigo = { version = "0.6", default-features = false }
+xcap = { version = "0.10", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

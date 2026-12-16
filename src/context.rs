@@ -1,0 +1,890 @@
+//! What Gesit knows about the computer it is on before it looks at the
+//! screen: which applications are installed, what the home folder holds,
+//! what time it is, which skills are at hand. A person asked to "open
+//! Discord" knows there is a Discord; this is how the model knows.
+//!
+//! It also does the three things that need no pointer: starting an
+//! application, finding a file by name and reading one.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{Context, Result, bail};
+
+use crate::config;
+
+/// An application in the user's menu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct App {
+    pub name: String,
+    /// What starts it: a desktop entry, an `.app` folder, a shortcut.
+    pub file: PathBuf,
+}
+
+/// Room in the note for application names, folders and skills.
+const APPS_ROOM: usize = 2600;
+const FOLDERS_ROOM: usize = 500;
+const SKILLS_ROOM: usize = 1400;
+/// The most of a file that is handed to the model.
+const READ_ROOM: usize = 12_000;
+const READ_LIMIT: u64 = 2_000_000;
+/// How long and how deep a search for a file goes.
+const FIND_TIME: Duration = Duration::from_millis(1500);
+const FIND_DEPTH: usize = 7;
+const FIND_MOST: usize = 20;
+/// Folders nobody means when they ask for a file.
+const SKIPPED: [&str; 8] = [
+    "node_modules",
+    "target",
+    "vendor",
+    "venv",
+    "__pycache__",
+    "snap",
+    "dist",
+    "build",
+];
+
+/// The applications in the user's menu: their own first, then the system's.
+#[cfg(target_os = "linux")]
+pub fn apps() -> Vec<App> {
+    let mut dirs = vec![config::desktop_data_dir()];
+    let system = std::env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    dirs.extend(system.split(':').map(PathBuf::from));
+    let mut apps: Vec<App> = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir.join("applications")) else {
+            continue;
+        };
+        let mut found: Vec<App> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|file| file.extension().is_some_and(|x| x == "desktop"))
+            .filter_map(|file| {
+                let name = crate::stt::entry_name(&std::fs::read_to_string(&file).ok()?)?;
+                Some(App { name, file })
+            })
+            .collect();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        for app in found {
+            if !apps.iter().any(|known| known.name == app.name) {
+                apps.push(app);
+            }
+        }
+    }
+    apps
+}
+
+/// The applications in the user's menu.
+#[cfg(not(target_os = "linux"))]
+pub fn apps() -> Vec<App> {
+    let (dirs, ending): (Vec<PathBuf>, &str) = if cfg!(target_os = "macos") {
+        (
+            vec![
+                config::home().join("Applications"),
+                PathBuf::from("/Applications"),
+                PathBuf::from("/System/Applications"),
+            ],
+            ".app",
+        )
+    } else {
+        let menu = |var: &str| {
+            PathBuf::from(std::env::var_os(var).unwrap_or_default())
+                .join("Microsoft/Windows/Start Menu/Programs")
+        };
+        (vec![menu("APPDATA"), menu("ProgramData")], ".lnk")
+    };
+    let mut apps: Vec<App> = Vec::new();
+    for dir in dirs {
+        // A menu keeps some entries one folder down.
+        let mut folders = vec![dir.clone()];
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            folders.extend(
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_dir() && path.extension().is_none()),
+            );
+        }
+        let mut found: Vec<App> = folders
+            .iter()
+            .filter_map(|folder| std::fs::read_dir(folder).ok())
+            .flat_map(|entries| entries.flatten())
+            .filter_map(|entry| {
+                let name = crate::stt::app_name(&entry.file_name().to_string_lossy(), ending)?;
+                Some(App {
+                    name,
+                    file: entry.path(),
+                })
+            })
+            .collect();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        for app in found {
+            if !apps.iter().any(|known| known.name == app.name) {
+                apps.push(app);
+            }
+        }
+    }
+    apps
+}
+
+/// The application the model means by `wanted`. Models and speech both
+/// get names a little wrong, so the match loosens step by step: the same
+/// name, one starting with it, one containing it, and last a name whose
+/// every word is in what was asked for ("google chrome browser").
+pub fn find_app<'a>(apps: &'a [App], wanted: &str) -> Option<&'a App> {
+    let key = |text: &str| crate::agent::normalize(text);
+    let wanted = key(wanted);
+    if wanted.is_empty() {
+        return None;
+    }
+    let squeezed = wanted.replace(' ', "");
+    // The shortest name wins among equals: "Files" before "Files Sharing".
+    let shortest = |hit: &dyn Fn(&str) -> bool| {
+        apps.iter()
+            .filter(|app| hit(&key(&app.name)))
+            .min_by_key(|app| app.name.len())
+    };
+    shortest(&|name| name == wanted || name.replace(' ', "") == squeezed)
+        .or_else(|| shortest(&|name| name.starts_with(&wanted)))
+        .or_else(|| shortest(&|name| format!(" {name} ").contains(&format!(" {wanted} "))))
+        .or_else(|| shortest(&|name| name.contains(&wanted)))
+        .or_else(|| {
+            let asked: Vec<&str> = wanted.split(' ').collect();
+            apps.iter()
+                .filter(|app| {
+                    let name = key(&app.name);
+                    !name.is_empty() && name.split(' ').all(|word| asked.contains(&word))
+                })
+                .max_by_key(|app| app.name.len())
+        })
+}
+
+/// Starts an application the way its menu entry would. Nothing of the
+/// name the model wrote reaches a command line: only the file found for it.
+pub fn launch(app: &App) -> Result<()> {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("open");
+        command.arg("-a").arg(&app.file);
+        command
+    } else if cfg!(windows) {
+        let mut command = std::process::Command::new("explorer.exe");
+        command.arg(&app.file);
+        command
+    } else if crate::setup::which("gio").is_some() {
+        let mut command = std::process::Command::new("gio");
+        command.arg("launch").arg(&app.file);
+        command
+    } else {
+        let id = app.file.file_stem().unwrap_or_default();
+        let mut command = std::process::Command::new("gtk-launch");
+        command.arg(id);
+        command
+    };
+    use crate::os::Quiet;
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .quiet()
+        .spawn()
+        .map(drop)
+        .with_context(|| format!("could not start {}", app.name))
+}
+
+/// A path as the model wrote it, made whole: `~` is the home folder, and a
+/// path that does not start at the root starts there too.
+pub fn whole_path(home: &Path, written: &str) -> PathBuf {
+    let written = written.trim();
+    let home = home.to_path_buf();
+    if written == "~" {
+        return home;
+    }
+    if let Some(rest) = written
+        .strip_prefix("~/")
+        .or_else(|| written.strip_prefix("~\\"))
+    {
+        return home.join(rest);
+    }
+    let path = PathBuf::from(written);
+    if path.is_absolute() {
+        path
+    } else {
+        home.join(path)
+    }
+}
+
+/// Whether a path has a hidden part: a folder or file whose name starts
+/// with a dot. That is where keys, tokens and browser profiles live.
+fn hidden(path: &Path) -> bool {
+    path.components().any(|part| {
+        part.as_os_str()
+            .to_str()
+            .is_some_and(|name| name.starts_with('.') && name != "." && name != "..")
+    })
+}
+
+/// Where a file may be read from: the user's home, outside anything
+/// hidden, plus the folders named in `also`, which are the skills and
+/// memories Gesit was told it may read.
+pub fn readable(home: &Path, path: &Path, also: &[PathBuf]) -> Result<PathBuf> {
+    let real = path
+        .canonicalize()
+        .with_context(|| format!("there is no {}", path.display()))?;
+    if also
+        .iter()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .any(|dir| real.starts_with(dir))
+    {
+        return Ok(real);
+    }
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let Ok(inside) = real.strip_prefix(&home) else {
+        bail!(
+            "{} is outside the home folder, which is all you can read",
+            path.display()
+        );
+    };
+    if hidden(inside) {
+        bail!(
+            "{} is in a hidden folder, where settings and keys are kept: not for reading",
+            path.display()
+        );
+    }
+    Ok(real)
+}
+
+/// The text of a file, as much of it as the model is given.
+pub fn read(home: &Path, path: &Path, also: &[PathBuf]) -> Result<String> {
+    let real = readable(home, path, also)?;
+    let about = std::fs::metadata(&real)?;
+    if about.is_dir() {
+        // A folder reads as what is in it.
+        let mut names: Vec<String> = std::fs::read_dir(&real)?
+            .flatten()
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if entry.path().is_dir() {
+                    format!("{name}/")
+                } else {
+                    name
+                }
+            })
+            .filter(|name| !name.starts_with('.'))
+            .collect();
+        names.sort();
+        let more = names.len().saturating_sub(200);
+        names.truncate(200);
+        let mut text = names.join("\n");
+        if more > 0 {
+            text.push_str(&format!("\n(and {more} more)"));
+        }
+        return Ok(text);
+    }
+    if about.len() > READ_LIMIT {
+        bail!(
+            "{} is too large to read here: open it on the screen instead",
+            path.display()
+        );
+    }
+    let bytes = std::fs::read(&real)?;
+    if bytes.iter().take(4096).any(|&b| b == 0) {
+        bail!(
+            "{} is not a text file: open it on the screen instead",
+            path.display()
+        );
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    if text.len() <= READ_ROOM {
+        return Ok(text.into_owned());
+    }
+    let mut end = READ_ROOM;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    Ok(format!(
+        "{}\n(the first {} of {} bytes)",
+        &text[..end],
+        end,
+        text.len()
+    ))
+}
+
+/// Files and folders under `root` whose name has every word of `wanted`,
+/// the most recently changed first. Hidden folders and the ones that only
+/// hold what programs made are not looked into.
+pub fn find_in(root: &Path, wanted: &str) -> Vec<PathBuf> {
+    let words: Vec<String> = wanted
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let started = Instant::now();
+    let mut hits: Vec<(SystemTime, PathBuf)> = Vec::new();
+    let mut level = vec![root.to_path_buf()];
+    // Level by level, so that what is near the top is found before time
+    // runs out in some deep tree.
+    for _ in 0..FIND_DEPTH {
+        let mut next = Vec::new();
+        for dir in level {
+            if started.elapsed() > FIND_TIME {
+                break;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if words.iter().all(|word| name.contains(word)) {
+                    let changed = entry
+                        .metadata()
+                        .and_then(|about| about.modified())
+                        .unwrap_or(SystemTime::UNIX_EPOCH);
+                    hits.push((changed, entry.path()));
+                }
+                if kind.is_dir() && !SKIPPED.contains(&name.as_str()) {
+                    next.push(entry.path());
+                }
+            }
+        }
+        level = next;
+        if level.is_empty() {
+            break;
+        }
+    }
+    hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+    hits.truncate(FIND_MOST);
+    hits.into_iter().map(|(_, path)| path).collect()
+}
+
+/// A path as the model should write it back: from the home folder.
+pub fn short_path(home: &Path, path: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(inside) => format!("~/{}", inside.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// A skill: a file of instructions for one kind of task, as Claude Code
+/// and other assistants keep them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skill {
+    pub name: String,
+    pub about: String,
+    pub file: PathBuf,
+}
+
+/// The name and description from the top of a skill file.
+pub fn skill_header(text: &str) -> Option<(String, String)> {
+    let rest = text.trim_start().strip_prefix("---")?;
+    let (header, _) = rest.split_once("\n---")?;
+    let field = |name: &str| {
+        header.lines().find_map(|line| {
+            let value = line.strip_prefix(name)?.strip_prefix(':')?.trim();
+            Some(value.trim_matches(['"', '\'']).to_string())
+        })
+    };
+    let name = field("name").filter(|name| !name.is_empty())?;
+    Some((name, field("description").unwrap_or_default()))
+}
+
+/// Where skills are looked for: Gesit's own folder and Claude Code's.
+pub fn skill_dirs() -> Vec<PathBuf> {
+    vec![
+        config::config_home().join("gesit").join("skills"),
+        config::home().join(".claude").join("skills"),
+    ]
+}
+
+pub fn skills(dirs: &[PathBuf]) -> Vec<Skill> {
+    let mut skills: Vec<Skill> = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut found: Vec<Skill> = entries
+            .flatten()
+            .map(|entry| entry.path().join("SKILL.md"))
+            .filter_map(|file| {
+                let (name, about) = skill_header(&std::fs::read_to_string(&file).ok()?)?;
+                Some(Skill { name, about, file })
+            })
+            .collect();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        for skill in found {
+            if !skills.iter().any(|known| known.name == skill.name) {
+                skills.push(skill);
+            }
+        }
+    }
+    skills
+}
+
+/// The date and time as the user's clock shows them.
+fn now() -> Option<String> {
+    if cfg!(windows) {
+        return None;
+    }
+    let output = std::process::Command::new("date")
+        .arg("+%A %-d %B %Y, %H:%M")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+/// The date and time as a file is named by them, such as
+/// `2026-12-16 11.40`.
+pub fn stamp() -> String {
+    let asked = std::process::Command::new("date")
+        .arg("+%Y-%m-%d %H.%M")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|text| !text.is_empty());
+    // Windows has no such command: the seconds since 1970 still tell two
+    // meetings apart.
+    asked.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or_else(|_| "0".into(), |since| since.as_secs().to_string())
+    })
+}
+
+/// Names joined by commas, as many as fit in `room`.
+fn listed<'a>(names: impl Iterator<Item = &'a str>, room: usize) -> String {
+    let mut list = String::new();
+    let mut left_out = 0;
+    for name in names {
+        if list.len() + name.len() + 2 > room {
+            left_out += 1;
+            continue;
+        }
+        if !list.is_empty() {
+            list.push_str(", ");
+        }
+        list.push_str(name);
+    }
+    if left_out > 0 {
+        list.push_str(&format!(" (and {left_out} more)"));
+    }
+    list
+}
+
+/// What the model is told about the computer before a request.
+pub fn note(
+    home: &Path,
+    apps: &[App],
+    folders: &[String],
+    skills: &[Skill],
+    now: Option<&str>,
+) -> String {
+    let mut note = String::new();
+    if let Some(now) = now {
+        note.push_str(&format!("Now: {now}.\n"));
+    }
+    if !apps.is_empty() {
+        // Long names are descriptions; the short ones are what people say.
+        let mut names: Vec<&str> = apps.iter().map(|app| app.name.as_str()).collect();
+        names.sort_by_key(|name| name.len() > 28);
+        note.push_str(&format!(
+            "Installed applications (start one with the open action): {}.\n",
+            listed(names.into_iter(), APPS_ROOM)
+        ));
+    }
+    if !folders.is_empty() {
+        note.push_str(&format!(
+            "Folders in the home folder: {}.\n",
+            listed(folders.iter().map(String::as_str), FOLDERS_ROOM)
+        ));
+    }
+    if !skills.is_empty() {
+        note.push_str(
+            "Skills, each a file of instructions to read before doing that kind of task:\n",
+        );
+        let mut used = 0;
+        for skill in skills {
+            let about = crate::actions::shorten(&skill.about, 160);
+            let line = format!(
+                "- {}: {about} ({})\n",
+                skill.name,
+                short_path(home, &skill.file)
+            );
+            if used + line.len() > SKILLS_ROOM {
+                break;
+            }
+            used += line.len();
+            note.push_str(&line);
+        }
+    }
+    note
+}
+
+/// The folders at the top of the home folder, the hidden ones left out.
+pub fn home_folders(home: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The computer beyond the screen: its applications, its files, and the
+/// files Gesit keeps. Real, or made up for a test, so that a test never
+/// starts a program or writes to the user's own settings.
+pub enum World {
+    Real,
+    #[cfg(test)]
+    Made {
+        home: PathBuf,
+        apps: Vec<App>,
+        /// What was started or opened, in order.
+        opened: std::sync::Mutex<Vec<String>>,
+    },
+}
+
+impl World {
+    pub fn home(&self) -> PathBuf {
+        match self {
+            World::Real => config::home(),
+            #[cfg(test)]
+            World::Made { home, .. } => home.clone(),
+        }
+    }
+
+    /// The config file, which settings the user asks for by voice go into.
+    pub fn config_file(&self) -> PathBuf {
+        match self {
+            World::Real => config::config_path(),
+            #[cfg(test)]
+            World::Made { home, .. } => home.join("config.toml"),
+        }
+    }
+
+    pub fn memory_file(&self) -> PathBuf {
+        match self {
+            World::Real => crate::memory::path(),
+            #[cfg(test)]
+            World::Made { home, .. } => home.join("memory.md"),
+        }
+    }
+
+    pub fn apps(&self) -> Vec<App> {
+        match self {
+            World::Real => apps(),
+            #[cfg(test)]
+            World::Made { apps, .. } => apps.clone(),
+        }
+    }
+
+    pub fn skill_dirs(&self) -> Vec<PathBuf> {
+        match self {
+            World::Real => skill_dirs(),
+            #[cfg(test)]
+            World::Made { home, .. } => vec![home.join("skills")],
+        }
+    }
+
+    /// Where other assistants keep what they remember.
+    pub fn shared_dirs(&self) -> Vec<PathBuf> {
+        match self {
+            World::Real => crate::memory::shared_dirs(),
+            #[cfg(test)]
+            World::Made { home, .. } => vec![home.join("shared")],
+        }
+    }
+
+    /// The microphones the system has.
+    pub fn microphones(&self) -> Vec<crate::voice::Source> {
+        match self {
+            World::Real => crate::mic::sources(),
+            #[cfg(test)]
+            World::Made { .. } => vec![crate::voice::Source {
+                name: "test.mic".into(),
+                label: "Desk Microphone".into(),
+            }],
+        }
+    }
+
+    pub fn start(&self, app: &App) -> Result<()> {
+        match self {
+            World::Real => launch(app),
+            #[cfg(test)]
+            World::Made { opened, .. } => {
+                opened.lock().unwrap().push(format!("app {}", app.name));
+                Ok(())
+            }
+        }
+    }
+
+    /// Opens a file, a folder or a web address in what the desktop uses
+    /// for it.
+    pub fn show(&self, target: &str) -> Result<()> {
+        match self {
+            World::Real => crate::os::open(Path::new(target))
+                .with_context(|| format!("could not open {target}")),
+            #[cfg(test)]
+            World::Made { opened, .. } => {
+                opened.lock().unwrap().push(format!("open {target}"));
+                Ok(())
+            }
+        }
+    }
+
+    /// Everything about this computer, read fresh: it is a few folder
+    /// listings, and what is installed changes while Gesit runs.
+    pub fn note(&self) -> String {
+        let home = self.home();
+        let now = match self {
+            World::Real => now(),
+            #[cfg(test)]
+            World::Made { .. } => None,
+        };
+        note(
+            &home,
+            &self.apps(),
+            &home_folders(&home),
+            &skills(&self.skill_dirs()),
+            now.as_deref(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn apps_named(names: &[&str]) -> Vec<App> {
+        names
+            .iter()
+            .map(|name| App {
+                name: name.to_string(),
+                file: PathBuf::from(format!("/apps/{name}.desktop")),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_application_is_found_by_what_people_call_it() {
+        let apps = apps_named(&[
+            "Discord",
+            "Google Chrome",
+            "Files",
+            "Files Sharing",
+            "Visual Studio Code",
+            "LibreOffice Writer",
+            "T3 Code",
+        ]);
+        let found = |wanted: &str| find_app(&apps, wanted).map(|app| app.name.as_str());
+        assert_eq!(found("discord"), Some("Discord"));
+        assert_eq!(found("Discord."), Some("Discord"));
+        assert_eq!(found("chrome"), Some("Google Chrome"));
+        assert_eq!(found("google chrome browser"), Some("Google Chrome"));
+        assert_eq!(found("files"), Some("Files"));
+        assert_eq!(found("vs code"), None);
+        assert_eq!(found("visual studio"), Some("Visual Studio Code"));
+        assert_eq!(found("writer"), Some("LibreOffice Writer"));
+        assert_eq!(found("t3code"), Some("T3 Code"));
+        assert_eq!(found("spotify"), None);
+        assert_eq!(found("  "), None);
+    }
+
+    #[test]
+    fn a_written_path_starts_at_home_unless_it_says_otherwise() {
+        let home = PathBuf::from("/home/someone");
+        let whole = |written: &str| whole_path(&home, written);
+        assert_eq!(whole("~"), home);
+        assert_eq!(whole("~/Documents/a.txt"), home.join("Documents/a.txt"));
+        assert_eq!(whole(" Documents/a.txt "), home.join("Documents/a.txt"));
+        assert_eq!(whole("/etc/hostname"), PathBuf::from("/etc/hostname"));
+        assert_eq!(short_path(&home, &home.join("x/y.md")), "~/x/y.md");
+        assert_eq!(
+            short_path(&home, Path::new("/etc/hostname")),
+            "/etc/hostname"
+        );
+    }
+
+    #[test]
+    fn hidden_places_are_told_apart() {
+        assert!(hidden(Path::new(".ssh/id_ed25519")));
+        assert!(hidden(Path::new("projects/app/.env")));
+        assert!(hidden(Path::new(".config")));
+        assert!(!hidden(Path::new("Documents/notes.md")));
+        assert!(!hidden(Path::new("a.b/c.d")));
+    }
+
+    #[test]
+    fn files_are_found_by_name_newest_first_and_hidden_ones_never() {
+        let root = std::env::temp_dir().join(format!("gesit-find-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["Documents/Reports", ".secret", "code/node_modules/pkg"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("Documents/Reports/Annual Report 2025.pdf"), "a").unwrap();
+        std::fs::write(root.join("Documents/report-draft.md"), "b").unwrap();
+        std::fs::write(root.join(".secret/report.txt"), "c").unwrap();
+        std::fs::write(root.join("code/node_modules/pkg/report.js"), "d").unwrap();
+        let names = |wanted: &str| -> Vec<String> {
+            find_in(&root, wanted)
+                .iter()
+                .map(|path| path.strip_prefix(&root).unwrap().display().to_string())
+                .collect()
+        };
+        let mut reports = names("report");
+        reports.sort();
+        assert_eq!(
+            reports,
+            [
+                "Documents/Reports",
+                "Documents/Reports/Annual Report 2025.pdf",
+                "Documents/report-draft.md"
+            ]
+        );
+        assert_eq!(
+            names("REPORT annual"),
+            ["Documents/Reports/Annual Report 2025.pdf"]
+        );
+        assert!(names("invoice").is_empty());
+        assert!(names("  ").is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_text_in_the_open_is_read() {
+        let root = std::env::temp_dir().join(format!("gesit-read-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        for dir in [
+            "home/sub",
+            "home/.ssh",
+            "home/.claude/skills/pdf",
+            "elsewhere",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(home.join("note.md"), "hello").unwrap();
+        std::fs::write(home.join("sub/.hidden"), "x").unwrap();
+        std::fs::write(home.join(".ssh/id_ed25519"), "a key").unwrap();
+        std::fs::write(home.join(".claude/skills/pdf/SKILL.md"), "a skill").unwrap();
+        std::fs::write(home.join("blob.bin"), [1u8, 0, 2]).unwrap();
+        std::fs::write(home.join("long.txt"), "é".repeat(READ_ROOM)).unwrap();
+        std::fs::write(root.join("elsewhere/other.txt"), "not yours").unwrap();
+        let skills = [home.join(".claude/skills")];
+        let reads = |path: &str| read(&home, &whole_path(&home, path), &skills);
+        assert_eq!(reads("~/note.md").unwrap(), "hello");
+        assert_eq!(reads("note.md").unwrap(), "hello");
+        assert!(reads("~/blob.bin").is_err());
+        assert!(reads("~/missing.md").is_err());
+        let long = reads("~/long.txt").unwrap();
+        assert!(
+            long.len() < READ_ROOM + 80 && long.contains("(the first"),
+            "{}",
+            long.len()
+        );
+        // A folder reads as its listing, hidden names left out.
+        assert_eq!(reads("~/sub").unwrap(), "");
+        assert!(reads("~").unwrap().ends_with("sub/"));
+        assert!(!reads("~").unwrap().contains(".ssh"));
+        // Keys and settings are not for reading, however the path is put.
+        for secret in [
+            "~/.ssh/id_ed25519",
+            "~/sub/.hidden",
+            "~/sub/../.ssh/id_ed25519",
+        ] {
+            let refused = reads(secret).unwrap_err().to_string();
+            assert!(refused.contains("hidden folder"), "{secret}: {refused}");
+        }
+        let outside = root.join("elsewhere/other.txt");
+        let refused = read(&home, &outside, &skills).unwrap_err().to_string();
+        assert!(refused.contains("outside the home folder"), "{refused}");
+        // Skills are hidden too, and are the exception that was named.
+        assert_eq!(reads("~/.claude/skills/pdf/SKILL.md").unwrap(), "a skill");
+        assert!(read(&home, &home.join(".claude/skills/pdf/SKILL.md"), &[]).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_skill_is_known_by_the_top_of_its_file() {
+        let text = "---\nname: pdf\ndescription: \"Work with PDF files\"\n---\n\n# PDF\n";
+        assert_eq!(
+            skill_header(text),
+            Some(("pdf".into(), "Work with PDF files".into()))
+        );
+        assert_eq!(skill_header("---\ndescription: x\n---\n"), None);
+        assert_eq!(skill_header("# No header"), None);
+
+        let root = std::env::temp_dir().join(format!("gesit-skill-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("pdf")).unwrap();
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        std::fs::write(root.join("pdf/SKILL.md"), text).unwrap();
+        let found = skills(&[root.clone(), root.join("missing")]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "pdf");
+        assert_eq!(found[0].file, root.join("pdf/SKILL.md"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_note_names_what_is_there_and_nothing_else() {
+        let home = PathBuf::from("/home/someone");
+        assert_eq!(note(&home, &[], &[], &[], None), "");
+        let apps = apps_named(&[
+            "Discord",
+            "A very long descriptive name of some tool",
+            "Zed",
+        ]);
+        let skills = [Skill {
+            name: "pdf".into(),
+            about: "Work with PDF files".into(),
+            file: home.join(".claude/skills/pdf/SKILL.md"),
+        }];
+        let text = note(
+            &home,
+            &apps,
+            &["Documents".into(), "Downloads".into()],
+            &skills,
+            Some("Wednesday 16 December 2026, 11:40"),
+        );
+        assert!(
+            text.starts_with("Now: Wednesday 16 December 2026, 11:40.\n"),
+            "{text}"
+        );
+        // Short names first, so they are the ones that fit.
+        assert!(
+            text.contains("open action): Discord, Zed, A very long"),
+            "{text}"
+        );
+        assert!(text.contains("Folders in the home folder: Documents, Downloads.\n"));
+        assert!(text.contains("- pdf: Work with PDF files (~/.claude/skills/pdf/SKILL.md)\n"));
+        // More applications than fit are counted, not listed.
+        let many: Vec<String> = (0..600).map(|n| format!("Application {n}")).collect();
+        let many = apps_named(&many.iter().map(String::as_str).collect::<Vec<_>>());
+        let text = note(&home, &many, &[], &[], None);
+        assert!(
+            text.len() < APPS_ROOM + 200 && text.contains("more)"),
+            "{}",
+            text.len()
+        );
+    }
+}

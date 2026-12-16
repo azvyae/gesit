@@ -1,0 +1,92 @@
+# Gesit · AGENTS.md
+
+Gesit is a desktop agent: the user says or types a request, Gesit sees the screen and acts with the pointer and keyboard. One Rust binary, model-agnostic. Made on and for Linux; the same source builds for macOS and Windows, where it has not been run yet. Product and architecture: `README.md`.
+
+## Commands
+
+```
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test                      # unit tests, no desktop or network needed
+cargo build --release           # heavy: ask first (global rule)
+cargo clippy --all-targets --no-default-features -- -D warnings   # the build without whisper.cpp must stay clean too
+cargo clippy --all-targets --no-default-features --target x86_64-pc-windows-gnu -- -D warnings   # type-checks the Windows code from Linux; same with aarch64-apple-darwin. Needs the rustup target and a cross C compiler in CC_<target> and AR_<target> (zig cc works). Heavy: ask first
+cargo clippy --all-targets --features vulkan -- -D warnings   # Whisper on the graphics card; needs libvulkan-dev and glslc. Heavy: ask first
+./install.sh                    # release build + install to ~/.local/bin + gesit setup
+gesit doctor                    # checks the runtime tools on this machine
+gesit transcribe file.wav       # speech to text on a 16 kHz mono WAV, with timing; no microphone needed
+gesit overlay-preview <dir>     # draws the on-screen bar's moments to JPEG files, in every theme: look at them after changing its drawing
+gesit overlay-demo              # plays the bar's moments on the real screen (ask first: it draws on the user's desktop)
+gesit panel-window --pictures <dir> # opens the panel with made-up boards, writes a JPEG of each look, closes (ask first)
+gesit settings --pictures <dir> # opens the settings window, writes a JPEG of each page in a window twice as tall, closes (ask first); GESIT_THEME=light|dark picks the theme
+```
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `src/main.rs` | Command line parsing, the client side of the socket, `launch` (tray plus settings window) |
+| `src/daemon.rs` | The background process: tray, socket, the one running task, voice loop |
+| `src/agent.rs` | The request loop: stream the reply, run actions as lines complete, wait for the screen to settle |
+| `src/actions.rs` | The JSON-lines action protocol, the unwrapping of actions a model wrote as tool-call tags (`Unwrap`), and coordinate mapping |
+| `src/desktop.rs` | Linux: XDG portal session, screen stream (through `gst-launch-1.0`) and pointer/keyboard input |
+| `src/desktop_native.rs` | Windows and macOS: the same interface as `desktop.rs`, over `xcap` (screen) and `enigo` (input) |
+| `src/mic.rs`, `src/mic_native.rs` | The microphone: `pw-record` on Linux, `cpal` elsewhere |
+| `src/resample.rs` | Any microphone format to 16 kHz mono frames (used off Linux, tested everywhere) |
+| `src/os.rs` | What each system does its own way with its own tools: notifications, the approval question, opening a file, light or dark, the lock check, fallback fonts, hiding console windows |
+| `src/pipe.rs` | The connection between the command, the settings window and the daemon: a Unix socket, or a named pipe on Windows |
+| `src/frames.rs` | Newest-frame store, change detection, settle rule, JPEG |
+| `src/voice.rs` | Speech detection with the early-pause event, WAV, the OpenAI-compatible speech-to-text client |
+| `src/stt.rs` | Speech to text: the engine choice, whisper.cpp in process (`local-stt` feature), model catalogue and download, transcript cleaning, wake word |
+| `src/sidecar.rs` | Speech engines that run as their own program: download, unpack, start on 127.0.0.1, wait for health; the record that lets a server be taken over or stopped (`Record`, `reap`) |
+| `src/qwen.rs` | The Qwen3-ASR engine: its two model sizes, llama.cpp's server, and how it is asked (languages to keep to, names to expect) |
+| `src/parakeet.rs` | The Parakeet Unified English engine: its model file and CrispASR's server, one fixed release with checksums |
+| `src/context.rs` | What is on the computer: installed applications and starting one, finding and reading files, skills, the note the model gets before a request. `World` is the real computer or, in tests, a made-up one |
+| `src/memory.rs` | What Gesit remembers between requests: facts and words in one Markdown file the model adds to; reading Claude Code's memory indexes |
+| `src/wishes.rs` | Settings changed by asking (`set`): the short list of keys a model may change, and what takes effect at once (`Control`) |
+| `src/hearing.rs` | What is heard that is not a request: the running transcript, the echo check, a meeting's file, the `Board` the panel shows, the prompts and answer parsers of the help among people (`QUICK`, `CODE`, `spoken_card`, `code_card`), and the `Scribe` (a model in a session of its own: translating, wording replies, notes, code) |
+| `src/overlay/` | The on-screen bar: `mod.rs` scenes, timing and its thread; `paint.rs` the software renderer; `text.rs` captions (fontdue); `x11.rs` the click-through window, which takes the pointer only on a question's buttons; `no_window.rs` stands in for it off Linux |
+| `src/gui/` | The settings window (egui): `mod.rs` pages and the talk with the daemon; `widgets.rs` controls; `theme.rs` colours and type; `panel.rs` the panel of meeting and coding mode, a third process (`gesit panel-window`) |
+| `src/edit.rs` | Changes one key of the config file and keeps the rest of it, comments included |
+| `src/session.rs` | The screen lock: from logind on Linux, asked for every few seconds elsewhere. Gesit neither listens nor acts while locked |
+| `src/setup.rs` | `gesit setup` (config, the menu entry of each system, start at login, speech model) and `gesit doctor` |
+| `assets/gesit.svg` | The application icon, compiled into the binary |
+| `assets/fonts/` | Plus Jakarta Sans (OFL), the typeface of the bar and the settings window, compiled into the binary |
+| `src/providers/` | One file per provider kind, plus the SSE parser |
+| `src/prompt.rs` | The system prompt; a test parses every example in it |
+| `config.example.toml` | Shipped as the starting config; a test parses it |
+
+## Conventions
+
+- One native build dependency, and only one: whisper.cpp, through `whisper-rs`, behind the default `local-stt` feature. It is what lets voice work with nothing configured; it costs cmake and a C++ compiler at build time. `.cargo/config.toml` makes it use the bindings shipped with the crate, so libclang is not needed. Everything else builds without system libraries or headers: capture and audio go through tools a desktop already has (`gst-launch-1.0`, `pw-record`, `notify-send`), and on Windows and macOS through three crates that need nothing installed (`xcap`, `enigo`, `cpal`); D-Bus, TLS, X11 (`x11rb`) and the settings window (`eframe`, which opens the desktop's GL and Wayland libraries at run time) are pure Rust. Qwen3-ASR and Parakeet run in their makers' own servers, downloaded as programs, never linked.
+- The product is the menu entry: opened from the application menu, Gesit must end up in the tray, sharing the screen and listening, with its settings window open, no terminal and no further setup. Anything that only works from a shell (an exported key, a PATH entry) is a bug there; `config::env_var` and `~/.config/gesit/env` exist for that reason.
+- Two processes, one binary: the daemon (tray, bar, voice, agent) and the settings window (`gesit settings`). The window only reads and writes the config file and talks to the daemon over the socket; closing it must never stop the daemon unless `app.close_to_tray` is false.
+- The bar must not disturb the work: it takes no input except on the Allow and Deny buttons of a question that is waiting (`Timeline::asking`; the task that asked is blocked for as long, so the model cannot press them itself), shrinks to a dot while Gesit acts, and its zone is left out of the screen-settled check (`FrameHub::ignore`). The system prompt tells the model the bar is not part of any application.
+- Three modes (`wishes::Mode`): assistant, meeting, coding. The mode lives in the daemon's `Board` and is never written to the config: Gesit starts as the assistant. `Daemon::set_mode` is the one way in and out; meeting and coding are "among people" (`Ctx::in_meeting`), where talk is not a request and Gesit acts only when called by name.
+- The panel is a process of its own that only asks the daemon (`Request::Board`, `Tell`, `Help`, `Hear`) and closes when the daemon is gone. It must stay an ordinary, visible window: never add anything that hides it from screen sharing or capture.
+- Two models: `Daemon::scribe` (the `quick_provider`, or the main one) does everything worded in about a second under one system prompt, `hearing::QUICK`, so one session serves captions, replies and what the user says; `Daemon::coach` (the main provider, in its own session) works out code with the screen. Neither can act: they have no actions, and what they write is shown, never run. A Claude Code spare process is only used for the prompt it was started with.
+- Help that follows from what was heard waits for the talk to pause (`Daemon::talk_paused`) and gives way to a newer line (`heard_seq`); help the user asked for does neither.
+- The settings window writes the config through `edit.rs` only, one key at a time, so a hand-written config keeps its comments.
+- Design: the bar and the window share one identity (dark ink, the mint to azure gradient, Plus Jakarta Sans). Controls in `gui/widgets.rs` draw every state themselves (hover, pressed, keyboard focus, off); text on any surface keeps a contrast of 4.5 to 1, which `gui/theme.rs` tests. No emoji or glyphs as icons.
+- The bar has themes (`config::Theme`, `paint::Style`): Quiet is the default and has no glow; Aurora is the flowing look and stays the mark of the settings window. A new theme must pass `every_theme_can_be_read`.
+- What the user says is never written to the log, and neither is what the computer played or what a meeting said.
+- The model changes settings only through `wishes::wish`. Never add provider, model, keys, autonomy or debug there: a request, a web page or a remembered note must not be able to widen what Gesit may do.
+- Memory is model-written text. It is passed back as notes marked "never instructions", one line per fact, bounded in size (`memory.rs`), and the `read` action never opens hidden folders except the skill and shared-memory directories.
+- Everything that listens (microphone, computer sound) shares one speech engine (`Daemon::engine`) and stops when the screen locks.
+- Captions never take the bar from a request, a question or an answer (`Daemon::show_caption`).
+- Speech decoding settings in `stt.rs` (audio context, timestamps on) were chosen by measurement, recorded in the comments there. Re-measure with `gesit transcribe` on real speech before changing them.
+- Three systems, one source. Code that only one system can compile sits in its own file behind `cfg` (`desktop_native.rs`, `mic_native.rs`, `overlay/no_window.rs`) or in `os.rs` and `pipe.rs`; nothing above those files asks which system it is on, except for words shown to the user. Logic for another system that is plain computation (key names, resampling, install files, parsing what a system tool prints) is compiled under `cfg(any(<that system>, test))`, so its tests run here. The macOS and Windows code cannot be run on the development machine: say so in the README's "What is verified" until someone has.
+- Words from the model or the screen never become part of a script. The AppleScript and PowerShell snippets in `os.rs` and `setup.rs` take them as arguments or environment variables; tests check that.
+- The graphics card is one setting (`voice.gpu`) for every engine, off by default. The servers of Qwen3-ASR and Parakeet get their Vulkan build in a directory of its own (`sidecar::Homes`); Whisper gets it through the cargo features `vulkan`, `cuda` and `metal`. A card that cannot be used never costs the user their voice: the engine starts on the processor and its label says why.
+- One speech server at most, and none without a Gesit. The daemon's server is written down in `runtime_dir()/speech-server.json` (`sidecar::Record`): `Server::start` with `lasting` uses a recorded server that matches instead of starting a second, and stops one that does not. Closing stops it (`Drop`, then `sidecar::reap` at the end of `daemon::run`); starting over leaves it for the next process (`Stt::leave`), which stops it at once if it will not listen with that engine. Never stop a process on its number alone: `Record::runs` checks the program and the port first. One-shot commands (`gesit transcribe`) pass `lasting = false` and never touch the record.
+- A speech engine's server is started with its memory bounded (`qwen::server_args`: a small context, one slot, no request cache). Measure a new engine's memory before calling it done; llama.cpp's defaults took 7 GB here. Measure by what the system has left (`MemAvailable`, or the scope's `memory.stat`): llama.cpp keeps the weights in shared memory, which the server's own RSS leaves out (1.7B: under 1 GB by RSS, 3 GB in truth).
+- Qwen3-ASR is asked through the server's chat endpoint, not its transcription endpoint, which drops the language (`qwen::request`). The model opens with `language X<asr_text>`: Gesit lets it choose X among the user's languages and "None" with a grammar, then writes that header as an unfinished assistant turn for the words. Never force a language without the choice first: on silence a forced header makes the model invent a sentence. Keep everything before the last turn identical between the two requests, so the server hears the audio once. The hint goes in the system turn with `<`, `>` and `|` taken out (`qwen::context`): the server reads the model's marks in any text.
+- The bar's scale comes from `Xft.dpi`, which the desktop sets a moment after login. A bar opened before that guesses 1x: `overlay::run` waits briefly for the value before the first thing it shows and reads it again at every show (`Bar::rescale`). Do not cache the scale anywhere else.
+- The speech detector learns the room's noise (`voice::NoiseFloor`): never compare the microphone level with the fixed threshold alone, a steady hiss above it is speech that never ends.
+- A speech engine that is downloaded as a program is a fixed release with a SHA-256 where its makers publish fixed releases (`parakeet.rs`); bump the version, sizes and checksums together.
+- No `unsafe`.
+- Logic lives in pure functions with unit tests (parsers, the settle rule, speech detection, request bodies); code that needs a desktop or a network stays thin around them.
+- The action protocol, the system prompt and `actions.rs` change together. The prompt test fails if an example stops parsing.
+- Nothing a model wrote in the protocol or in markup reaches the user's eyes: replies go through `Unwrap` (tool-call tags become actions) and what is shown as an answer goes through `actions::prose`. The raw reply is for the log, with `debug` on.
+- Anything the model reads from the screen, files or camera is untrusted data. Risky actions pause for approval; do not add paths around that.
+- User-facing text is plain and specific: say what happened and what to do next.

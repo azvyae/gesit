@@ -1,0 +1,812 @@
+//! Gesit: a fast, model-agnostic desktop agent. Linux first; Windows and
+//! macOS build from the same source with their own screen, input and audio.
+
+mod logging {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    static START: OnceLock<Instant> = OnceLock::new();
+    static DEBUG: AtomicBool = AtomicBool::new(false);
+
+    /// Debug logging writes what was heard, what the model wrote and every
+    /// action to the log. Off unless the user turns it on.
+    pub fn set_debug(on: bool) {
+        DEBUG.store(on, Ordering::Relaxed);
+    }
+
+    pub fn debug() -> bool {
+        DEBUG.load(Ordering::Relaxed)
+    }
+
+    pub fn write(args: std::fmt::Arguments<'_>) {
+        let start = START.get_or_init(Instant::now);
+        eprintln!("[{:>9.3}] {args}", start.elapsed().as_secs_f64());
+    }
+}
+
+macro_rules! log {
+    ($($arg:tt)*) => { $crate::logging::write(format_args!($($arg)*)) };
+}
+pub(crate) use log;
+
+macro_rules! debug {
+    ($($arg:tt)*) => {
+        if $crate::logging::debug() {
+            $crate::logging::write(format_args!($($arg)*))
+        }
+    };
+}
+pub(crate) use debug;
+
+mod actions;
+mod agent;
+mod config;
+mod context;
+mod daemon;
+#[cfg(target_os = "linux")]
+mod desktop;
+#[cfg(not(target_os = "linux"))]
+#[path = "desktop_native.rs"]
+mod desktop;
+mod edit;
+mod frames;
+mod gui;
+mod hearing;
+mod ipc;
+mod keys;
+mod media;
+mod memory;
+#[cfg(target_os = "linux")]
+mod mic;
+#[cfg(not(target_os = "linux"))]
+#[path = "mic_native.rs"]
+mod mic;
+mod os;
+mod overlay;
+mod parakeet;
+mod pipe;
+mod prompt;
+mod providers;
+mod qwen;
+#[cfg(any(not(target_os = "linux"), test))]
+mod resample;
+mod session;
+mod setup;
+mod sidecar;
+mod stt;
+mod tray;
+mod voice;
+mod wishes;
+
+use std::io::{BufRead, IsTerminal, Read, Write};
+use std::process::{ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+
+use ipc::{ListenMode, Reply, Request};
+use os::Quiet;
+use wishes::Control;
+
+const USAGE: &str = "\
+gesit - say or type what you want; it sees the screen and does it
+
+Open Gesit from the application menu (or run `gesit launch`): its settings
+window opens, and Gesit itself sits in the system tray, shares the screen and
+listens. Say what you want done. Closing the window leaves Gesit running.
+
+Usage:
+  gesit launch [--background]
+                            start in the tray, listening, and open the settings
+                            window (what the menu entry runs); --background
+                            leaves the window closed (what starting at login runs)
+  gesit settings            open the settings window
+  gesit ask [options] <what you want>   run a request (reads stdin if no text)
+      -f, --file <path>     attach a text file or image (repeatable)
+      -c, --camera          attach a picture from the webcam
+      -n, --no-screen       answer without looking at or touching the screen
+      -v, --verbose         show timings for every step
+  gesit listen [on|off]     turn voice input on or off (toggles without argument)
+  gesit mode assistant|meeting|coding
+                            what Gesit is there for. assistant: what you say
+                            gets done. meeting: it writes down what is said,
+                            suggests what you can answer and words what you say
+                            or type in the meeting's language, in a panel that
+                            stays on top; the notes are written when the mode
+                            is left. coding: the panel shows the code to write
+                            for what is asked or on the screen
+  gesit meeting on|off      the same as mode meeting, and back to assistant
+  gesit panel               open the panel, or bring it to the front
+  gesit tell <text>         as if typed into the panel: what to say in a
+                            meeting, a question in coding mode, else a request
+  gesit suggest             in a meeting: what could I answer now. In coding
+                            mode: the code for what is asked or on the screen
+  gesit captions on|off     show what the computer plays as text on the bar
+  gesit translate <language> | off
+                            show those captions in another language
+  gesit hear on|off         listen to what the computer plays, or stop
+  gesit stop                stop what it is doing right now
+  gesit approve | deny      answer a pending risky action
+  gesit status              show what Gesit is doing
+  gesit daemon              run in the foreground (normally started for you)
+  gesit quit                stop the daemon
+  gesit setup [--autostart | --no-autostart] [--qwen | --qwen-1.7b | --parakeet]
+                            write a config, add Gesit to the application menu and
+                            fetch the speech model; the flags turn starting at
+                            login on or off; --qwen downloads Qwen3-ASR 0.6B
+                            (1 GB), --qwen-1.7b the larger model (2.5 GB),
+                            --parakeet downloads Parakeet (English, 450 MB), and
+                            makes it the speech engine
+  gesit doctor              check that everything Gesit needs is here
+  gesit transcribe <file.wav>   hear a 16 kHz mono WAV as the microphone would be
+                            heard, and print each request with its timing
+";
+
+/// What the command line asked for.
+#[derive(Debug, PartialEq)]
+enum Command {
+    Help,
+    Version,
+    Daemon,
+    Launch {
+        background: bool,
+    },
+    /// `pictures`: write a picture of each page there and close.
+    Settings {
+        pictures: Option<String>,
+    },
+    /// The panel's own window, which Gesit opens. `pictures` as above.
+    PanelWindow {
+        pictures: Option<String>,
+    },
+    Setup {
+        autostart: Option<bool>,
+        /// A speech engine to download and switch to.
+        engine: Option<setup::Download>,
+    },
+    /// Writes pictures of the on-screen bar, to look at its design.
+    OverlayPreview {
+        dir: String,
+    },
+    /// Plays the on-screen bar's moments on the real screen.
+    OverlayDemo,
+    Doctor,
+    Transcribe {
+        file: String,
+    },
+    Send {
+        request: Request,
+        verbose: bool,
+    },
+}
+
+fn parse_args(args: &[String]) -> Result<Command> {
+    let Some(command) = args.first() else {
+        return Ok(Command::Help);
+    };
+    let rest = &args[1..];
+    let send = |request| {
+        Ok(Command::Send {
+            request,
+            verbose: false,
+        })
+    };
+    match command.as_str() {
+        "help" | "-h" | "--help" => Ok(Command::Help),
+        "version" | "-V" | "--version" => Ok(Command::Version),
+        "daemon" => Ok(Command::Daemon),
+        "launch" => match rest.first().map(String::as_str) {
+            None => Ok(Command::Launch { background: false }),
+            Some("--background") => Ok(Command::Launch { background: true }),
+            Some(other) => bail!("launch takes --background, not \"{other}\""),
+        },
+        "settings" => match rest {
+            [] => Ok(Command::Settings { pictures: None }),
+            [flag, dir] if flag == "--pictures" => Ok(Command::Settings {
+                pictures: Some(dir.clone()),
+            }),
+            _ => bail!("settings takes --pictures <directory> or nothing"),
+        },
+        "panel-window" => match rest {
+            [] => Ok(Command::PanelWindow { pictures: None }),
+            [flag, dir] if flag == "--pictures" => Ok(Command::PanelWindow {
+                pictures: Some(dir.clone()),
+            }),
+            _ => bail!("panel-window takes --pictures <directory> or nothing"),
+        },
+        "panel" => send(Request::Panel),
+        "suggest" => send(Request::Help),
+        "tell" => {
+            let text = rest.join(" ");
+            if text.trim().is_empty() {
+                bail!("tell what? e.g. gesit tell \"saya setuju dengan usulan itu\"");
+            }
+            send(Request::Tell { text })
+        }
+        "mode" => {
+            let wanted = rest.first().map(String::as_str).unwrap_or_default();
+            let Some(mode) = wishes::Mode::named(wanted) else {
+                bail!("mode takes assistant, meeting or coding");
+            };
+            send(Request::Hear {
+                control: Control::Mode(mode),
+            })
+        }
+        "overlay-preview" => Ok(Command::OverlayPreview {
+            dir: rest
+                .first()
+                .context("overlay-preview needs a directory")?
+                .clone(),
+        }),
+        "overlay-demo" => Ok(Command::OverlayDemo),
+        "setup" => {
+            let (mut autostart, mut engine) = (None, None);
+            for flag in rest {
+                match flag.as_str() {
+                    "--autostart" => autostart = Some(true),
+                    "--no-autostart" => autostart = Some(false),
+                    "--qwen" => engine = Some(setup::Download::Qwen(config::QwenSize::Small)),
+                    "--qwen-1.7b" => engine = Some(setup::Download::Qwen(config::QwenSize::Large)),
+                    "--parakeet" => engine = Some(setup::Download::Parakeet),
+                    other => bail!(
+                        "setup takes --autostart, --no-autostart, --qwen, --qwen-1.7b or --parakeet, not \"{other}\""
+                    ),
+                }
+            }
+            Ok(Command::Setup { autostart, engine })
+        }
+        "doctor" => Ok(Command::Doctor),
+        "transcribe" => Ok(Command::Transcribe {
+            file: rest.first().context("transcribe needs a WAV file")?.clone(),
+        }),
+        "stop" => send(Request::Stop),
+        "status" => send(Request::Status),
+        "quit" => send(Request::Quit),
+        "approve" => send(Request::Approve { yes: true }),
+        "deny" => send(Request::Approve { yes: false }),
+        "listen" => {
+            let mode = match rest.first().map(String::as_str) {
+                None | Some("toggle") => ListenMode::Toggle,
+                Some("on") => ListenMode::On,
+                Some("off") => ListenMode::Off,
+                Some(other) => bail!("listen takes on or off, not \"{other}\""),
+            };
+            send(Request::Listen { mode })
+        }
+        "captions" | "hear" | "meeting" => {
+            let on = match rest.first().map(String::as_str) {
+                Some("on" | "start") => true,
+                Some("off" | "stop") => false,
+                _ => bail!("{command} takes on or off"),
+            };
+            let control = match command.as_str() {
+                "captions" => Control::Captions(on),
+                "hear" => Control::HearComputer(on),
+                _ => Control::Meeting(on),
+            };
+            send(Request::Hear { control })
+        }
+        "translate" => {
+            let language = match rest.join(" ").trim() {
+                "" => bail!("translate takes a language, such as English, or off"),
+                "off" | "stop" | "none" => String::new(),
+                language => language.to_string(),
+            };
+            send(Request::Hear {
+                control: Control::Translate(language),
+            })
+        }
+        "ask" => {
+            let (mut files, mut words) = (Vec::new(), Vec::new());
+            let (mut camera, mut screen, mut verbose) = (false, true, false);
+            let mut rest = rest.iter();
+            while let Some(arg) = rest.next() {
+                match arg.as_str() {
+                    "-f" | "--file" => {
+                        let path = rest.next().context("--file needs a path")?;
+                        let path = std::path::absolute(path)
+                            .with_context(|| format!("bad path {path}"))?;
+                        files.push(path.to_string_lossy().into_owned());
+                    }
+                    "-c" | "--camera" => camera = true,
+                    "-n" | "--no-screen" => screen = false,
+                    "-v" | "--verbose" => verbose = true,
+                    "--" => words.extend(rest.by_ref().cloned()),
+                    flag if flag.starts_with('-') && words.is_empty() => {
+                        bail!("unknown option {flag}")
+                    }
+                    _ => words.push(arg.clone()),
+                }
+            }
+            let request = Request::Ask {
+                text: words.join(" "),
+                files,
+                camera,
+                screen,
+            };
+            Ok(Command::Send { request, verbose })
+        }
+        other => bail!("unknown command \"{other}\" (see gesit help)"),
+    }
+}
+
+fn running() -> bool {
+    pipe::connect().is_ok()
+}
+
+/// Starts Gesit in the tray unless it is already there.
+pub(crate) fn ensure_daemon() -> Result<()> {
+    connect().map(drop)
+}
+
+/// What the application menu entry runs: Gesit in the tray, listening, and
+/// its settings window on screen. `background` leaves the window closed, as
+/// when Gesit starts at login.
+fn launch(background: bool) -> Result<()> {
+    // Opened from the menu before `gesit setup` ever ran: start from the
+    // example config rather than from an error.
+    setup::ensure_config()?;
+    let started = ensure_daemon();
+    if background {
+        if let Err(e) = &started {
+            // Nobody reads a terminal when this ran at login.
+            daemon::notify("Gesit could not start", &format!("{e:#}"));
+        }
+        return started;
+    }
+    // The window opens either way: it is where a Gesit that cannot start
+    // says why, and where that is put right.
+    gui::run(started.err().map(|e| format!("{e:#}")), None)
+}
+
+/// Checks voice without a microphone: runs a recording through the same
+/// speech detection and speech to text the microphone goes through, and
+/// prints each request it would have heard, with how long the text took.
+fn transcribe(file: &str) -> Result<()> {
+    use voice::{FRAME, SAMPLE_RATE, Vad, VadEvent};
+
+    let voice = config::Config::load()?.voice;
+    let bytes = std::fs::read(file).with_context(|| format!("could not read {file}"))?;
+    let mut samples = voice::parse_wav(&bytes)?;
+    // Enough silence for the last utterance to count as finished.
+    samples.resize(samples.len() + 2 * SAMPLE_RATE as usize, 0);
+    let mut vad = Vad::new(&voice);
+    let utterances: Vec<Vec<i16>> = samples
+        .as_chunks::<FRAME>()
+        .0
+        .iter()
+        .filter_map(|frame| match vad.feed(frame) {
+            Some(VadEvent::Ended { audio, .. }) => Some(audio),
+            _ => None,
+        })
+        .collect();
+    if utterances.is_empty() {
+        bail!("no speech found in {file} (voice.threshold decides what counts as speech)");
+    }
+
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let http = providers::http_client()?;
+            let loading = Instant::now();
+            let engine = stt::Stt::open(&voice, &http, false, |_| {
+                eprintln!("Downloading the speech model, once...");
+            })
+            .await?;
+            eprintln!(
+                "speech to text: {}, ready after {} ms",
+                engine.label(),
+                loading.elapsed().as_millis()
+            );
+            for (number, audio) in utterances.into_iter().enumerate() {
+                let seconds = audio.len() as f64 / SAMPLE_RATE as f64;
+                let started = Instant::now();
+                let text = engine.transcribe(&voice, audio).await?;
+                eprintln!(
+                    "utterance {}: {seconds:.1} s of audio, text after {} ms",
+                    number + 1,
+                    started.elapsed().as_millis()
+                );
+                println!("{text}");
+            }
+            Ok(())
+        })
+}
+
+fn connect() -> Result<pipe::Client> {
+    if let Ok(stream) = pipe::connect() {
+        return Ok(stream);
+    }
+    // Not running: start it and wait until it answers.
+    config::Config::load()?;
+    let state = config::state_dir();
+    std::fs::create_dir_all(&state)?;
+    let log_path = state.join("daemon.log");
+    let log_file = std::fs::File::create(&log_path)?;
+    std::process::Command::new(std::env::current_exe()?)
+        .arg("daemon")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log_file)
+        .quiet()
+        .spawn()
+        .context("could not start the gesit daemon")?;
+    let deadline = Instant::now() + daemon::START_TIMEOUT;
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        if let Ok(stream) = pipe::connect() {
+            return Ok(stream);
+        }
+    }
+    bail!("the gesit daemon did not start; see {}", log_path.display())
+}
+
+fn send_once(request: &Request) -> Result<Reply> {
+    let mut stream = connect()?;
+    let mut line = serde_json::to_vec(request)?;
+    line.push(b'\n');
+    stream.write_all(&line)?;
+    let mut reply = String::new();
+    std::io::BufReader::new(stream).read_line(&mut reply)?;
+    Ok(serde_json::from_str(&reply)?)
+}
+
+/// Sends a request and prints replies until the final one.
+fn converse(mut request: Request, verbose: bool) -> Result<ExitCode> {
+    if let Request::Ask { text, .. } = &mut request {
+        if text.trim().is_empty() && !std::io::stdin().is_terminal() {
+            std::io::stdin().read_to_string(text)?;
+        }
+        if text.trim().is_empty() {
+            bail!("ask what? e.g. gesit ask \"open the calculator\"");
+        }
+    }
+    let mut stream = connect()?;
+    let mut line = serde_json::to_vec(&request)?;
+    line.push(b'\n');
+    stream.write_all(&line)?;
+
+    for line in std::io::BufReader::new(stream).lines() {
+        let line = line?;
+        let reply: Reply = serde_json::from_str(&line).context("bad reply from the daemon")?;
+        match reply {
+            Reply::Status(text) => {
+                if verbose {
+                    eprintln!("  {text}");
+                }
+            }
+            Reply::Say(text) => println!("{text}"),
+            Reply::Confirm(text) => {
+                if std::io::stdin().is_terminal() {
+                    eprint!("Allow: {text}? [y/N] ");
+                    let mut answer = String::new();
+                    std::io::stdin().read_line(&mut answer)?;
+                    let yes = matches!(answer.trim(), "y" | "Y" | "yes");
+                    // Already answered elsewhere is fine.
+                    let _ = send_once(&Request::Approve { yes });
+                } else {
+                    eprintln!("Waiting for approval: {text} (gesit approve | gesit deny)");
+                }
+            }
+            Reply::Done(text) => {
+                if !text.is_empty() {
+                    println!("{text}");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            Reply::Error(text) => {
+                eprintln!("gesit: {text}");
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+    }
+    bail!("the daemon closed the connection")
+}
+
+fn run(command: Command) -> Result<ExitCode> {
+    match command {
+        Command::Help => print!("{USAGE}"),
+        Command::Version => println!("gesit {}", env!("CARGO_PKG_VERSION")),
+        Command::Setup { autostart, engine } => {
+            setup::setup(autostart)?;
+            if let Some(engine) = engine {
+                setup::fetch_engine(engine)?;
+            }
+        }
+        Command::Launch { background } => launch(background)?,
+        Command::Settings { pictures } => {
+            let pictures = match pictures {
+                Some(dir) => {
+                    std::fs::create_dir_all(&dir)
+                        .with_context(|| format!("could not create {dir}"))?;
+                    Some(std::path::PathBuf::from(dir))
+                }
+                None => None,
+            };
+            gui::run(None, pictures)?;
+        }
+        Command::PanelWindow { pictures } => {
+            let pictures = match pictures {
+                Some(dir) => {
+                    std::fs::create_dir_all(&dir)
+                        .with_context(|| format!("could not create {dir}"))?;
+                    Some(std::path::PathBuf::from(dir))
+                }
+                None => None,
+            };
+            gui::panel::run(pictures)?;
+        }
+        Command::OverlayPreview { dir } => overlay::preview(std::path::Path::new(&dir))?,
+        Command::OverlayDemo => {
+            let (edge, theme) = config::Config::load().map_or_else(
+                |_| (config::Edge::Bottom, config::Theme::default()),
+                |config| (config.app.overlay_position, config.app.theme),
+            );
+            overlay::demo(edge, theme)?;
+        }
+        Command::Transcribe { file } => transcribe(&file)?,
+        Command::Doctor => {
+            if !setup::doctor() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Daemon => {
+            // Two workers: the daemon waits on I/O almost all the time.
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()?
+                .block_on(daemon::run())?;
+        }
+        // Stopping or asking after something that is not running must not
+        // start it first.
+        Command::Send {
+            request: Request::Stop | Request::Quit,
+            ..
+        } if !running() => println!("gesit is not running"),
+        Command::Send {
+            request: Request::Status,
+            ..
+        } if !running() => {
+            println!("not running");
+            return Ok(ExitCode::FAILURE);
+        }
+        Command::Send { request, verbose } => return converse(request, verbose),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A Mac opens an application by running the program inside its bundle
+/// with nothing after it. That is the menu entry of that system, so it
+/// means what `gesit launch` means.
+fn opened_as_app(program: &std::path::Path, args: &[String]) -> bool {
+    args.is_empty() && program.to_string_lossy().contains(".app/Contents/MacOS/")
+}
+
+fn main() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if std::env::current_exe().is_ok_and(|program| opened_as_app(&program, &args)) {
+        args.push("launch".into());
+    }
+    match parse_args(&args).and_then(run) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("gesit: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn no_arguments_shows_help() {
+        assert_eq!(parse_args(&[]).unwrap(), Command::Help);
+    }
+
+    #[test]
+    fn a_mac_application_opened_from_the_finder_launches() {
+        let bundled = std::path::Path::new("/Users/u/Applications/Gesit.app/Contents/MacOS/gesit");
+        assert!(opened_as_app(bundled, &[]));
+        // Asked for something: that is what it does.
+        assert!(!opened_as_app(bundled, &args("status")));
+        assert!(!opened_as_app(
+            std::path::Path::new("/usr/local/bin/gesit"),
+            &[]
+        ));
+    }
+
+    #[test]
+    fn ask_collects_words_and_options() {
+        let command = parse_args(&args("ask -v --camera -n open the settings")).unwrap();
+        assert_eq!(
+            command,
+            Command::Send {
+                request: Request::Ask {
+                    text: "open the settings".into(),
+                    files: vec![],
+                    camera: true,
+                    screen: false,
+                },
+                verbose: true,
+            }
+        );
+    }
+
+    #[test]
+    fn ask_makes_file_paths_absolute() {
+        let Command::Send {
+            request: Request::Ask { files, .. },
+            ..
+        } = parse_args(&args("ask -f notes.md summarize this")).unwrap()
+        else {
+            panic!("expected ask")
+        };
+        assert!(
+            files[0].starts_with('/') && files[0].ends_with("/notes.md"),
+            "{files:?}"
+        );
+    }
+
+    #[test]
+    fn words_that_look_like_options_are_kept_once_text_started() {
+        let Command::Send {
+            request: Request::Ask { text, .. },
+            ..
+        } = parse_args(&args("ask type -5 in the box")).unwrap()
+        else {
+            panic!("expected ask")
+        };
+        assert_eq!(text, "type -5 in the box");
+    }
+
+    #[test]
+    fn launch_and_setup_flags_parse() {
+        assert_eq!(
+            parse_args(&args("launch")).unwrap(),
+            Command::Launch { background: false }
+        );
+        assert_eq!(
+            parse_args(&args("launch --background")).unwrap(),
+            Command::Launch { background: true }
+        );
+        assert!(parse_args(&args("launch --loudly")).is_err());
+        assert_eq!(
+            parse_args(&args("settings")).unwrap(),
+            Command::Settings { pictures: None }
+        );
+        assert_eq!(
+            parse_args(&args("settings --pictures /tmp/w")).unwrap(),
+            Command::Settings {
+                pictures: Some("/tmp/w".into())
+            }
+        );
+        assert!(parse_args(&args("settings --pictures")).is_err());
+        assert_eq!(
+            parse_args(&args("setup")).unwrap(),
+            Command::Setup {
+                autostart: None,
+                engine: None
+            }
+        );
+        assert_eq!(
+            parse_args(&args("setup --autostart")).unwrap(),
+            Command::Setup {
+                autostart: Some(true),
+                engine: None
+            }
+        );
+        assert_eq!(
+            parse_args(&args("setup --no-autostart --qwen")).unwrap(),
+            Command::Setup {
+                autostart: Some(false),
+                engine: Some(setup::Download::Qwen(config::QwenSize::Small))
+            }
+        );
+        assert_eq!(
+            parse_args(&args("setup --qwen-1.7b")).unwrap(),
+            Command::Setup {
+                autostart: None,
+                engine: Some(setup::Download::Qwen(config::QwenSize::Large))
+            }
+        );
+        assert!(parse_args(&args("setup --everything")).is_err());
+    }
+
+    #[test]
+    fn the_bar_can_be_drawn_to_files_or_played() {
+        assert_eq!(
+            parse_args(&args("overlay-preview /tmp/bar")).unwrap(),
+            Command::OverlayPreview {
+                dir: "/tmp/bar".into()
+            }
+        );
+        assert!(parse_args(&args("overlay-preview")).is_err());
+        assert_eq!(
+            parse_args(&args("overlay-demo")).unwrap(),
+            Command::OverlayDemo
+        );
+    }
+
+    #[test]
+    fn transcribe_needs_a_file() {
+        assert_eq!(
+            parse_args(&args("transcribe speech.wav")).unwrap(),
+            Command::Transcribe {
+                file: "speech.wav".into()
+            }
+        );
+        assert!(parse_args(&args("transcribe")).is_err());
+    }
+
+    #[test]
+    fn unknown_commands_and_options_are_errors() {
+        assert!(parse_args(&args("dance")).is_err());
+        assert!(parse_args(&args("ask --fast go")).is_err());
+        assert!(parse_args(&args("listen maybe")).is_err());
+    }
+
+    #[test]
+    fn simple_commands_map_to_requests() {
+        assert_eq!(
+            parse_args(&args("deny")).unwrap(),
+            Command::Send {
+                request: Request::Approve { yes: false },
+                verbose: false
+            }
+        );
+        assert_eq!(
+            parse_args(&args("listen")).unwrap(),
+            Command::Send {
+                request: Request::Listen {
+                    mode: ListenMode::Toggle
+                },
+                verbose: false
+            }
+        );
+    }
+
+    #[test]
+    fn meetings_captions_and_translation_are_one_command_each() {
+        let hear = |line: &str| match parse_args(&args(line)) {
+            Ok(Command::Send {
+                request: Request::Hear { control },
+                ..
+            }) => Some(control),
+            _ => None,
+        };
+        assert_eq!(hear("meeting on"), Some(Control::Meeting(true)));
+        assert_eq!(
+            hear("mode coding"),
+            Some(Control::Mode(wishes::Mode::Coding))
+        );
+        assert_eq!(
+            hear("mode rapat"),
+            Some(Control::Mode(wishes::Mode::Meeting))
+        );
+        assert_eq!(hear("mode"), None);
+        assert_eq!(hear("mode party"), None);
+        assert_eq!(hear("meeting stop"), Some(Control::Meeting(false)));
+        assert_eq!(hear("captions on"), Some(Control::Captions(true)));
+        assert_eq!(hear("hear off"), Some(Control::HearComputer(false)));
+        assert_eq!(
+            hear("translate Bahasa Indonesia"),
+            Some(Control::Translate("Bahasa Indonesia".into()))
+        );
+        assert_eq!(
+            hear("translate off"),
+            Some(Control::Translate(String::new()))
+        );
+        assert_eq!(hear("meeting"), None);
+        assert_eq!(hear("translate"), None);
+    }
+}

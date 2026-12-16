@@ -1,0 +1,985 @@
+//! Configuration: `~/.config/gesit/config.toml`. Every key has a default, so
+//! a config with only a provider is complete.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+pub const EXAMPLE: &str = include_str!("../config.example.toml");
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Name of the `[providers.<name>]` table that drives the agent.
+    pub provider: String,
+    /// Name of the `[providers.<name>]` table for what has to be quick and
+    /// needs no screen: translating, wording a reply in a meeting, notes.
+    /// Left out: the same as `provider`.
+    #[serde(default)]
+    pub quick_provider: Option<String>,
+    #[serde(default)]
+    pub providers: BTreeMap<String, ProviderConfig>,
+    #[serde(default)]
+    pub screen: Screen,
+    #[serde(default)]
+    pub agent: Agent,
+    #[serde(default)]
+    pub voice: Voice,
+    #[serde(default)]
+    pub camera: Camera,
+    #[serde(default)]
+    pub app: App,
+    #[serde(default)]
+    pub hearing: Hearing,
+    #[serde(default)]
+    pub memory: Remembering,
+    /// Write what was heard, what the model wrote and every action to the
+    /// log. For finding out why a request went wrong; off otherwise, because
+    /// the log is then a record of what the user said.
+    #[serde(default)]
+    pub debug: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum ProviderConfig {
+    /// The Claude API (Messages).
+    Anthropic {
+        #[serde(default = "default_anthropic_url")]
+        base_url: String,
+        model: String,
+        #[serde(default = "default_anthropic_key_env")]
+        api_key_env: String,
+        /// `low`, `medium`, `high`, `xhigh` or `max`. Lower is faster.
+        #[serde(default)]
+        effort: Option<String>,
+        /// `fast` for fast mode on models that have it (costs more).
+        #[serde(default)]
+        speed: Option<String>,
+        #[serde(default = "default_max_tokens")]
+        max_tokens: u32,
+        /// Let the API retry a declined request on another model.
+        #[serde(default = "yes")]
+        refusal_fallback: bool,
+    },
+    /// Any OpenAI-compatible chat completions endpoint: hosted or local.
+    Openai {
+        base_url: String,
+        model: String,
+        #[serde(default)]
+        api_key_env: Option<String>,
+        /// Extra request fields, merged into the body as they are.
+        #[serde(default)]
+        extra: BTreeMap<String, toml::Value>,
+    },
+    /// A persistent Claude Code session (uses your Claude Code sign-in).
+    ClaudeCode {
+        #[serde(default = "default_claude_bin")]
+        bin: String,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
+        #[serde(default)]
+        extra_args: Vec<String>,
+    },
+    /// Any command that reads a prompt and prints the reply. One process per
+    /// turn, so this is the slowest kind.
+    Command {
+        /// Program and arguments. `{prompt}` is replaced by the prompt and
+        /// `{image}` by the path of the newest screenshot. Without `{prompt}`
+        /// the prompt is written to the command's standard input.
+        command: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Screen {
+    /// False to never look at or control the screen: requests are answered
+    /// from text, files and the camera only.
+    pub enabled: bool,
+    /// Long edge of the screenshots the model sees, in pixels. Smaller is
+    /// faster; larger reads small text better.
+    pub max_edge: u32,
+    pub jpeg_quality: u8,
+}
+
+impl Default for Screen {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_edge: 1280,
+            jpeg_quality: 70,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Agent {
+    /// Model turns allowed per task.
+    pub max_steps: u32,
+    /// `ask` pauses on actions the model marks risky; `auto` runs them.
+    pub autonomy: Autonomy,
+    /// Screenshots kept in the conversation. Older ones are dropped.
+    pub history_frames: usize,
+    /// The screen counts as settled after this long without a change.
+    pub settle_quiet_ms: u64,
+    /// Stop waiting for a settled screen after this long.
+    pub settle_max_ms: u64,
+    /// Pause between typed characters.
+    pub type_delay_ms: u64,
+    /// How long an approval request waits before it counts as denied.
+    pub confirm_timeout_s: u64,
+}
+
+impl Default for Agent {
+    fn default() -> Self {
+        Self {
+            max_steps: 30,
+            autonomy: Autonomy::Ask,
+            history_frames: 4,
+            settle_quiet_ms: 150,
+            settle_max_ms: 1500,
+            type_delay_ms: 2,
+            confirm_timeout_s: 60,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Autonomy {
+    Ask,
+    Auto,
+}
+
+/// Which speech-to-text engine `voice.engine` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EngineChoice {
+    /// The endpoint when `stt_base_url` is set, whisper.cpp otherwise. This
+    /// is what configs written before there was a choice mean.
+    #[default]
+    Auto,
+    Whisper,
+    Qwen,
+    Parakeet,
+    Endpoint,
+}
+
+/// Which Qwen3-ASR model runs when that engine is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+pub enum QwenSize {
+    /// 0.6B: a gigabyte, and quick enough to talk to.
+    #[default]
+    #[serde(rename = "0.6b", alias = "0.6B", alias = "0.6")]
+    Small,
+    /// 1.7B: more accurate, about twice the wait and 3 GB of memory.
+    #[serde(rename = "1.7b", alias = "1.7B", alias = "1.7")]
+    Large,
+}
+
+impl QwenSize {
+    pub const ALL: [QwenSize; 2] = [QwenSize::Small, QwenSize::Large];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            QwenSize::Small => "0.6b",
+            QwenSize::Large => "1.7b",
+        }
+    }
+}
+
+/// The speech-to-text engine in use, once `auto` is resolved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Engine {
+    /// whisper.cpp, in this process.
+    Whisper,
+    /// Qwen3-ASR, through a llama.cpp server Gesit runs on this machine.
+    Qwen,
+    /// Parakeet Unified English, through a CrispASR server Gesit runs on
+    /// this machine.
+    Parakeet,
+    /// An OpenAI-compatible speech-to-text endpoint.
+    Endpoint,
+}
+
+impl Engine {
+    pub fn key(self) -> &'static str {
+        match self {
+            Engine::Whisper => "whisper",
+            Engine::Qwen => "qwen",
+            Engine::Parakeet => "parakeet",
+            Engine::Endpoint => "endpoint",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Voice {
+    /// Listen from the moment Gesit starts.
+    pub listen_on_start: bool,
+    /// `whisper`, `qwen`, `parakeet` or `endpoint`. Left out: see
+    /// [`EngineChoice::Auto`].
+    pub engine: EngineChoice,
+    /// The whisper.cpp model that turns speech into text on this machine: a
+    /// model name such as `base-q5_1` (downloaded once) or the path of a
+    /// `.bin` file. Not used when `stt_base_url` is set.
+    pub model: String,
+    /// Which Qwen3-ASR model the `qwen` engine runs: `0.6b` or `1.7b`.
+    pub qwen_model: QwenSize,
+    /// A word every request must open with, e.g. `computer`. Empty: act on
+    /// everything that is said.
+    pub wake_word: String,
+    /// Names and terms the speech model should expect, on top of the names
+    /// of the installed applications: people, projects, commands.
+    pub vocabulary: String,
+    /// Send speech to an OpenAI-compatible speech-to-text endpoint instead
+    /// of transcribing it here, e.g. `https://api.openai.com/v1`.
+    pub stt_base_url: Option<String>,
+    pub stt_model: String,
+    pub stt_api_key_env: Option<String>,
+    /// The languages the user speaks, as ISO 639-1 codes separated by
+    /// commas: `"en"`, or `"en,id"`. One is used as it is, several limit
+    /// what the model may detect, none lets it detect any language.
+    /// Whisper and Qwen3-ASR keep to them.
+    pub language: String,
+    /// Silence that ends an utterance.
+    pub silence_ms: u64,
+    /// Silence after which transcription and the model start speculatively,
+    /// before the utterance is known to be over.
+    pub speculate_ms: u64,
+    pub speculate: bool,
+    /// Microphone level, 0 to 1, above which sound counts as speech.
+    pub threshold: f32,
+    /// Which microphone to listen to, by the name the system gives it.
+    /// Empty: whatever the system's default input is, also when that
+    /// changes.
+    pub microphone: String,
+    /// Run the speech model on the graphics card where the engine can:
+    /// Qwen3-ASR and Parakeet through their servers' Vulkan build (Metal on
+    /// a Mac), Whisper when Gesit was built for it.
+    pub gpu: bool,
+    /// Which graphics card, counted from 0, when there are several. Whisper
+    /// and Parakeet take it; Qwen3-ASR's server chooses for itself.
+    pub gpu_device: u32,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self {
+            listen_on_start: true,
+            engine: EngineChoice::Auto,
+            model: "base-q5_1".into(),
+            qwen_model: QwenSize::Small,
+            wake_word: String::new(),
+            vocabulary: String::new(),
+            stt_base_url: None,
+            stt_model: "whisper-1".into(),
+            stt_api_key_env: None,
+            language: String::new(),
+            silence_ms: 700,
+            speculate_ms: 250,
+            speculate: true,
+            threshold: 0.015,
+            microphone: String::new(),
+            gpu: false,
+            gpu_device: 0,
+        }
+    }
+}
+
+impl Voice {
+    pub fn engine(&self) -> Engine {
+        match self.engine {
+            EngineChoice::Whisper => Engine::Whisper,
+            EngineChoice::Qwen => Engine::Qwen,
+            EngineChoice::Parakeet => Engine::Parakeet,
+            EngineChoice::Endpoint => Engine::Endpoint,
+            EngineChoice::Auto if self.stt_base_url.is_some() => Engine::Endpoint,
+            EngineChoice::Auto => Engine::Whisper,
+        }
+    }
+
+    /// The languages in `language`, in the order written.
+    pub fn languages(&self) -> Vec<String> {
+        languages(&self.language)
+    }
+
+    /// The language to name to an engine that takes one or none: the one
+    /// in the settings, or nothing when there are none or several.
+    pub fn one_language(&self) -> String {
+        let mut all = self.languages();
+        if all.len() == 1 {
+            all.remove(0)
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// Splits a list of language codes written with commas or spaces, lower
+/// case, each code once.
+pub fn languages(list: &str) -> Vec<String> {
+    let mut codes: Vec<String> = Vec::new();
+    for code in list.split([',', ' ', ';']) {
+        let code = code.trim().to_ascii_lowercase();
+        if !code.is_empty() && !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
+    codes
+}
+
+/// Where the on-screen bar sits.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    #[default]
+    Bottom,
+    Top,
+}
+
+/// How the on-screen bar looks.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// A plain dark capsule with one small light: nothing glows.
+    #[default]
+    Quiet,
+    /// The same, light, for a light desktop.
+    Paper,
+    /// Flowing colour and a glow around the bar.
+    Aurora,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 3] = [Theme::Quiet, Theme::Paper, Theme::Aurora];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Theme::Quiet => "quiet",
+            Theme::Paper => "paper",
+            Theme::Aurora => "aurora",
+        }
+    }
+}
+
+/// How Gesit helps the user answer in a meeting.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Replies {
+    /// Words what the user could answer, whenever the talk turns to them,
+    /// and puts what they say in their own language into the meeting's.
+    #[default]
+    Suggest,
+    /// Only puts what the user says or types into the meeting's language.
+    Translate,
+    /// Neither: only what the user types is put into words.
+    Off,
+}
+
+impl Replies {
+    pub const ALL: [Replies; 3] = [Replies::Suggest, Replies::Translate, Replies::Off];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Replies::Suggest => "suggest",
+            Replies::Translate => "translate",
+            Replies::Off => "off",
+        }
+    }
+}
+
+/// What Gesit hears besides requests, and what it does with it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Hearing {
+    /// Also listen to what the computer plays: a call, a video, a meeting.
+    pub computer: bool,
+    /// Show what is heard on the bar, as captions.
+    pub captions: bool,
+    /// Translate captions into this language, written as a name or a code:
+    /// `"English"`, `"id"`. Empty: show what was said as it was said. In a
+    /// meeting it is also the language the user is told what a reply means.
+    pub translate: String,
+    /// The language meetings are held in: replies are worded in it.
+    pub meeting_language: String,
+    /// How Gesit helps the user answer in a meeting.
+    pub reply: Replies,
+    /// Show the conversation in the panel as it goes.
+    pub transcript: bool,
+}
+
+impl Default for Hearing {
+    fn default() -> Self {
+        Self {
+            computer: false,
+            captions: false,
+            translate: String::new(),
+            meeting_language: "English".into(),
+            reply: Replies::Suggest,
+            transcript: true,
+        }
+    }
+}
+
+/// What Gesit keeps between requests.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Remembering {
+    /// Let the model write down what it learns about the user.
+    pub learn: bool,
+    /// Also read what Claude Code, and T3 Code on top of it, remember.
+    /// Left out: only when Claude Code is the provider, since then nothing
+    /// goes to anyone who does not have it already.
+    pub shared: Option<bool>,
+}
+
+impl Default for Remembering {
+    fn default() -> Self {
+        Self {
+            learn: true,
+            shared: None,
+        }
+    }
+}
+
+/// How Gesit shows itself on the desktop.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct App {
+    /// What the assistant is called: the name it gives itself, and the one
+    /// it answers to in a meeting.
+    pub name: String,
+    /// The look of the on-screen bar.
+    pub theme: Theme,
+    /// Closing the settings window leaves Gesit running in the tray. False:
+    /// closing the window quits Gesit.
+    pub close_to_tray: bool,
+    /// Show what Gesit hears and does in a small bar at the edge of the
+    /// screen. False: desktop notifications instead.
+    pub overlay: bool,
+    pub overlay_position: Edge,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self {
+            name: "Gesit".into(),
+            theme: Theme::default(),
+            close_to_tray: true,
+            overlay: true,
+            overlay_position: Edge::Bottom,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Camera {
+    pub device: String,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            device: "/dev/video0".into(),
+        }
+    }
+}
+
+fn default_anthropic_url() -> String {
+    "https://api.anthropic.com".into()
+}
+fn default_anthropic_key_env() -> String {
+    "ANTHROPIC_API_KEY".into()
+}
+fn default_claude_bin() -> String {
+    "claude".into()
+}
+fn default_max_tokens() -> u32 {
+    16000
+}
+fn yes() -> bool {
+    true
+}
+
+/// The user's home directory.
+pub fn home() -> PathBuf {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    PathBuf::from(std::env::var_os(name).unwrap_or_default())
+}
+
+/// The user's login name, for things that are one per user.
+pub fn user() -> String {
+    let name = if cfg!(windows) { "USERNAME" } else { "USER" };
+    let user: String = std::env::var(name)
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    if user.is_empty() { "user".into() } else { user }
+}
+
+/// A directory of the user's: the one `var` names, else the system's own
+/// place for it. Linux and macOS share the XDG layout (`~/.config`,
+/// `~/.local/share`); Windows keeps settings under `%APPDATA%` and the rest
+/// under `%LOCALAPPDATA%`.
+fn env_dir(var: &str, fallback: &str) -> PathBuf {
+    if let Some(dir) = std::env::var_os(var).filter(|dir| !dir.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    if cfg!(windows) {
+        let own = if var == "XDG_CONFIG_HOME" {
+            "APPDATA"
+        } else {
+            "LOCALAPPDATA"
+        };
+        if let Some(dir) = std::env::var_os(own).filter(|dir| !dir.is_empty()) {
+            return PathBuf::from(dir);
+        }
+    }
+    home().join(fallback)
+}
+
+pub fn config_path() -> PathBuf {
+    env_dir("XDG_CONFIG_HOME", ".config").join("gesit/config.toml")
+}
+
+/// Keys for a Gesit that was not started from a shell: see [`env_var`].
+pub fn env_path() -> PathBuf {
+    env_dir("XDG_CONFIG_HOME", ".config").join("gesit/env")
+}
+
+/// Where the speech model and the icon are kept.
+pub fn data_dir() -> PathBuf {
+    env_dir("XDG_DATA_HOME", ".local/share").join("gesit")
+}
+
+/// The `applications`, `icons`... directories of the user's desktop.
+pub fn desktop_data_dir() -> PathBuf {
+    env_dir("XDG_DATA_HOME", ".local/share")
+}
+
+pub fn config_home() -> PathBuf {
+    env_dir("XDG_CONFIG_HOME", ".config")
+}
+
+/// Reads `NAME=value` lines; `#` comments, `export` and quotes are allowed.
+pub fn parse_env(text: &str) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        if line.starts_with('#') {
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        let unquoted = ['"', '\'']
+            .iter()
+            .find_map(|&q| value.strip_prefix(q)?.strip_suffix(q))
+            .unwrap_or(value);
+        if !name.trim().is_empty() && !unquoted.is_empty() {
+            values.insert(name.trim().to_string(), unquoted.to_string());
+        }
+    }
+    values
+}
+
+/// A setting such as an API key: from the environment, or else from
+/// `~/.config/gesit/env`. A Gesit started from the application menu does not
+/// see what a shell profile exports, so that file is where its keys go.
+pub fn env_var(name: &str) -> Option<String> {
+    if let Ok(value) = std::env::var(name)
+        && !value.trim().is_empty()
+    {
+        return Some(value.trim().to_string());
+    }
+    static FILE: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    FILE.get_or_init(|| parse_env(&std::fs::read_to_string(env_path()).unwrap_or_default()))
+        .get(name)
+        .cloned()
+}
+
+/// Where the portal permission token is remembered.
+pub fn state_dir() -> PathBuf {
+    env_dir("XDG_STATE_HOME", ".local/state").join("gesit")
+}
+
+/// Socket and scratch files; cleared by the system on logout.
+pub fn runtime_dir() -> PathBuf {
+    match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir).join("gesit"),
+        _ => std::env::temp_dir().join(format!("gesit-{}", user())),
+    }
+}
+
+#[cfg(unix)]
+pub fn socket_path() -> PathBuf {
+    runtime_dir().join("gesit.sock")
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Result<Self> {
+        let config: Config = toml::from_str(text)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn load() -> Result<Self> {
+        let path = config_path();
+        let text = std::fs::read_to_string(&path).with_context(|| {
+            format!(
+                "no config at {} (run `gesit setup` to create one)",
+                path.display()
+            )
+        })?;
+        Self::parse(&text).with_context(|| format!("in {}", path.display()))
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !self.providers.contains_key(&self.provider) {
+            let known: Vec<&str> = self.providers.keys().map(String::as_str).collect();
+            bail!(
+                "provider \"{}\" has no [providers.{}] table (defined: {})",
+                self.provider,
+                self.provider,
+                if known.is_empty() {
+                    "none".to_string()
+                } else {
+                    known.join(", ")
+                }
+            );
+        }
+        if self.screen.max_edge < 320 {
+            bail!("screen.max_edge must be at least 320");
+        }
+        if self.agent.history_frames == 0 {
+            bail!("agent.history_frames must be at least 1");
+        }
+        if self.voice.speculate_ms >= self.voice.silence_ms {
+            bail!("voice.speculate_ms must be shorter than voice.silence_ms");
+        }
+        crate::stt::model(&self.voice.model)?;
+        for code in self.voice.languages() {
+            if !(2..=3).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_lowercase()) {
+                bail!(
+                    "voice.language: \"{code}\" is not a language code; write codes such as \"en\", or several as \"en,id\""
+                );
+            }
+        }
+        if self.voice.engine == EngineChoice::Endpoint && self.voice.stt_base_url.is_none() {
+            bail!("voice.engine is \"endpoint\" but voice.stt_base_url is not set");
+        }
+        if let Some(ProviderConfig::Command { command }) = self.providers.get(&self.provider)
+            && command.is_empty()
+        {
+            bail!("providers.{}.command is empty", self.provider);
+        }
+        if let Some(quick) = &self.quick_provider
+            && !self.providers.contains_key(quick)
+        {
+            bail!("quick_provider \"{quick}\" has no [providers.{quick}] table");
+        }
+        Ok(())
+    }
+
+    pub fn active_provider(&self) -> &ProviderConfig {
+        &self.providers[&self.provider]
+    }
+
+    /// The provider for what has to be quick: the one named for it, or the
+    /// one that does everything.
+    pub fn quick_provider(&self) -> &ProviderConfig {
+        self.quick_provider
+            .as_ref()
+            .and_then(|name| self.providers.get(name))
+            .unwrap_or_else(|| self.active_provider())
+    }
+
+    /// Whether what other assistants remember is read as well.
+    pub fn shares_memory(&self) -> bool {
+        self.memory.shared.unwrap_or(matches!(
+            self.active_provider(),
+            ProviderConfig::ClaudeCode { .. }
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shipped_example_is_valid() {
+        let config = Config::parse(EXAMPLE).unwrap();
+        assert!(config.providers.contains_key(&config.provider));
+    }
+
+    #[test]
+    fn a_quick_model_is_a_provider_of_its_own_or_the_one_that_does_everything() {
+        let base = r#"
+            provider = "main"
+            [providers.main]
+            kind = "claude-code"
+            model = "claude-opus-5-5"
+            [providers.quick]
+            kind = "claude-code"
+            model = "claude-haiku-5-5"
+            "#;
+        let model = |config: &Config| match config.quick_provider() {
+            ProviderConfig::ClaudeCode { model, .. } => model.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
+        let same = Config::parse(base).unwrap();
+        assert_eq!(model(&same), "claude-opus-5-5");
+        let quick = Config::parse(&format!("quick_provider = \"quick\"\n{base}")).unwrap();
+        assert_eq!(model(&quick), "claude-haiku-5-5");
+        let error = Config::parse(&format!("quick_provider = \"fast\"\n{base}"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("[providers.fast]"), "{error}");
+        // Meetings are helped from the start, in English, with the talk shown.
+        assert_eq!(same.hearing.meeting_language, "English");
+        assert_eq!(same.hearing.reply, Replies::Suggest);
+        assert!(same.hearing.transcript);
+        let off = Config::parse(&format!(
+            "{base}\n[hearing]\nreply = \"off\"\ntranscript = false\n"
+        ))
+        .unwrap();
+        assert_eq!(off.hearing.reply, Replies::Off);
+        assert!(!off.hearing.transcript);
+    }
+
+    #[test]
+    fn a_minimal_config_gets_defaults() {
+        let config = Config::parse(
+            r#"
+            provider = "local"
+            [providers.local]
+            kind = "openai"
+            base_url = "http://127.0.0.1:11434/v1"
+            model = "some-vision-model"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.screen.max_edge, 1280);
+        assert_eq!(config.agent.autonomy, Autonomy::Ask);
+        assert!(config.voice.speculate);
+        // Voice works with nothing configured: on from the start, on this machine.
+        assert!(config.voice.listen_on_start);
+        assert_eq!(config.voice.model, "base-q5_1");
+        assert!(config.voice.wake_word.is_empty());
+        assert!(config.voice.stt_base_url.is_none());
+        assert_eq!(config.voice.engine(), Engine::Whisper);
+        // The settings window closes to the tray and the bar is on.
+        assert!(config.app.close_to_tray);
+        assert!(config.app.overlay);
+        assert_eq!(config.app.overlay_position, Edge::Bottom);
+    }
+
+    fn with_voice(voice: &str) -> Result<Config> {
+        Config::parse(&format!(
+            "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n[voice]\n{voice}\n"
+        ))
+    }
+
+    #[test]
+    fn the_graphics_card_is_off_until_asked_for() {
+        let voice = with_voice("language = \"\"").unwrap().voice;
+        assert!(!voice.gpu);
+        assert_eq!(voice.gpu_device, 0);
+        let voice = with_voice("gpu = true\ngpu_device = 1").unwrap().voice;
+        assert!(voice.gpu);
+        assert_eq!(voice.gpu_device, 1);
+        assert!(with_voice("gpu_device = -1").is_err());
+    }
+
+    #[test]
+    fn the_languages_are_a_list_of_codes() {
+        assert!(languages("").is_empty());
+        assert_eq!(languages("id"), ["id"]);
+        assert_eq!(languages("en, ID ,en"), ["en", "id"]);
+        assert_eq!(languages("en id;yue"), ["en", "id", "yue"]);
+
+        let none = with_voice("language = \"\"").unwrap().voice;
+        assert_eq!(none.one_language(), "");
+        let one = with_voice("language = \"ID\"").unwrap().voice;
+        assert_eq!(one.one_language(), "id");
+        let several = with_voice("language = \"en,id\"").unwrap().voice;
+        assert_eq!(several.languages(), ["en", "id"]);
+        assert_eq!(several.one_language(), "");
+
+        for wrong in ["english", "e", "en-US", "e1"] {
+            let error = with_voice(&format!("language = \"{wrong}\"")).unwrap_err();
+            assert!(
+                error.to_string().contains("voice.language"),
+                "{wrong}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_speech_engine_follows_the_endpoint_unless_one_is_named() {
+        let endpoint = "stt_base_url = \"http://127.0.0.1:9000/v1\"";
+        assert_eq!(
+            with_voice(endpoint).unwrap().voice.engine(),
+            Engine::Endpoint
+        );
+        let named = format!("engine = \"whisper\"\n{endpoint}");
+        assert_eq!(with_voice(&named).unwrap().voice.engine(), Engine::Whisper);
+        assert_eq!(
+            with_voice("engine = \"qwen\"").unwrap().voice.engine(),
+            Engine::Qwen
+        );
+        assert_eq!(
+            with_voice("engine = \"qwen\"").unwrap().voice.qwen_model,
+            QwenSize::Small
+        );
+        for size in QwenSize::ALL {
+            let voice = with_voice(&format!("qwen_model = \"{}\"", size.key()))
+                .unwrap()
+                .voice;
+            assert_eq!(voice.qwen_model, size);
+        }
+        assert!(with_voice("qwen_model = \"7b\"").is_err());
+    }
+
+    #[test]
+    fn the_endpoint_engine_needs_an_endpoint() {
+        let error = format!("{:#}", with_voice("engine = \"endpoint\"").unwrap_err());
+        assert!(error.contains("stt_base_url"), "{error}");
+    }
+
+    #[test]
+    fn a_config_written_before_voice_was_built_in_still_loads() {
+        let config = Config::parse(
+            r#"
+            provider = "c"
+            [providers.c]
+            kind = "claude-code"
+            [voice]
+            stt_model = "whisper-1"
+            language = ""
+            silence_ms = 700
+            "#,
+        )
+        .unwrap();
+        assert!(config.voice.listen_on_start);
+    }
+
+    #[test]
+    fn a_model_that_is_neither_a_name_nor_a_file_is_rejected() {
+        let error = Config::parse(
+            r#"
+            provider = "c"
+            [providers.c]
+            kind = "claude-code"
+            [voice]
+            model = "base q5"
+            "#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("voice.model"), "{error}");
+    }
+
+    #[test]
+    fn the_env_file_takes_plain_exported_and_quoted_lines() {
+        let values = parse_env(
+            "# keys\nOPENAI_API_KEY=sk-1\nexport GROQ_API_KEY=\"gsk 2\"\n\nEMPTY=\nnot a line\n X = 'y' \n",
+        );
+        assert_eq!(values["OPENAI_API_KEY"], "sk-1");
+        assert_eq!(values["GROQ_API_KEY"], "gsk 2");
+        assert_eq!(values["X"], "y");
+        assert_eq!(values.len(), 3);
+    }
+
+    #[test]
+    fn an_undefined_provider_is_rejected() {
+        let error = Config::parse("provider = \"ghost\"")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("ghost"), "{error}");
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected() {
+        let error = Config::parse(
+            r#"
+            provider = "c"
+            [providers.c]
+            kind = "claude-code"
+            [agent]
+            max_stepz = 3
+            "#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("max_stepz"), "{error}");
+    }
+
+    #[test]
+    fn speculation_must_start_before_the_utterance_ends() {
+        let error = Config::parse(
+            r#"
+            provider = "c"
+            [providers.c]
+            kind = "claude-code"
+            [voice]
+            speculate_ms = 900
+            "#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("speculate_ms"), "{error}");
+    }
+
+    #[test]
+    fn every_provider_kind_parses() {
+        let config = Config::parse(
+            r#"
+            provider = "a"
+            [providers.a]
+            kind = "anthropic"
+            model = "claude-opus-5-5"
+            effort = "low"
+            [providers.b]
+            kind = "openai"
+            base_url = "https://example.test/v1"
+            model = "m"
+            api_key_env = "SOME_KEY"
+            extra = { temperature = 0.2 }
+            [providers.c]
+            kind = "claude-code"
+            model = "haiku"
+            [providers.d]
+            kind = "command"
+            command = ["my-agent", "--image", "{image}", "{prompt}"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.providers.len(), 4);
+        match config.active_provider() {
+            ProviderConfig::Anthropic {
+                max_tokens,
+                refusal_fallback,
+                ..
+            } => {
+                assert_eq!(*max_tokens, 16000);
+                assert!(*refusal_fallback);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}

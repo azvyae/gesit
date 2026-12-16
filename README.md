@@ -1,0 +1,451 @@
+# Gesit
+
+Open Gesit from your application menu. It sits in the system tray, sees your screen and listens. Say what you want, and it does it with the pointer and keyboard. A small bar at the edge of the screen shows what it heard and what it is doing.
+
+It knows the computer it runs on and the person it works for: which applications are installed, where your files are, and what it learned from earlier requests, such as a name the speech engine keeps getting wrong. In a meeting it listens to the call as well, shows captions, translates them, answers when you call it by name and writes the notes at the end.
+
+An open source desktop agent that works with the model you already have: the Claude API, a Claude Code sign-in, any OpenAI-compatible endpoint (hosted or local), or any agent CLI. One small Rust binary. Your voice is turned into text on your own machine. It is made on and for Linux; the same source also builds for macOS and Windows, see [Build](#build).
+
+*Gesit* is Indonesian for nimble.
+
+> **Status: early, and working.** Run on one real desktop so far (Ubuntu 26.04, GNOME 50 on Wayland, with Claude Code as the model): it shared the screen, opened an application, typed, clicked with the pointer, and carried out a spoken request. The settings window and the on-screen bar have been run there too; the Qwen3-ASR engine is written but not yet run. Other desktops, the other providers against their real services, and the camera are not yet tried. See [What is verified](#what-is-verified).
+
+## Install
+
+Needs a GNOME or KDE desktop on Wayland and, to build, a Rust toolchain ([rustup.rs](https://rustup.rs)), `cmake` and a C++ compiler (`sudo apt install cmake g++`).
+
+```sh
+git clone https://github.com/azvyae/gesit && cd gesit
+./install.sh
+```
+
+That builds the binary, puts it in `~/.local/bin`, writes `~/.config/gesit/config.toml`, adds **Gesit** to your application menu and downloads the speech model (60 MB, once). No root, no system libraries, no udev rules. `gesit doctor` tells you if a runtime tool is missing.
+
+## Download
+
+The [latest release](https://github.com/azvyae/gesit/releases/latest) has a Linux build (`gesit-linux-x64.tar.gz`, x86_64, Whisper built in) and a Windows build (`gesit-windows-x64.zip`, no Whisper, never run on Windows yet), each with a short README.txt and a `SHA256SUMS` file. They are built by `.github/workflows/release.yml` when a tag such as `v0.1.0` is pushed. macOS has no download: build it from source.
+
+## Build
+
+Gesit can be built on the system it will run on. Every system needs Rust 1.88 or newer from [rustup.rs](https://rustup.rs). The Windows build of the release is the one cross-compiled exception, described under Windows below.
+
+### Linux
+
+```sh
+sudo apt install cmake g++          # Fedora: sudo dnf install cmake gcc-c++   Arch: sudo pacman -S cmake gcc
+git clone https://github.com/azvyae/gesit && cd gesit
+./install.sh                        # builds, installs to ~/.local/bin, runs `gesit setup`
+```
+
+By hand it is `cargo build --release --locked`, then `./target/release/gesit setup`. `GESIT_NO_LOCAL_STT=1 ./install.sh` (or `cargo build --release --no-default-features`) leaves Whisper out and with it the need for cmake and a C++ compiler.
+
+To let Whisper use the [graphics card](#voice), build it for one:
+
+```sh
+sudo apt install libvulkan-dev glslc   # Fedora: vulkan-loader-devel vulkan-headers glslc   Arch: vulkan-headers vulkan-icd-loader shaderc
+GESIT_GPU=vulkan ./install.sh          # any graphics card. By hand: cargo build --release --locked --features vulkan
+GESIT_GPU=cuda ./install.sh            # NVIDIA, with the CUDA toolkit installed
+```
+
+The Vulkan build of Gesit is 49 MB instead of 11 MB (whisper.cpp carries its graphics programs inside) and needs the system's `libvulkan.so.1`, which a desktop with working graphics has. Qwen3-ASR and Parakeet need none of this: Gesit downloads the Vulkan build of their server when you turn the graphics card on.
+
+### macOS
+
+```sh
+xcode-select --install              # Apple's compiler and linker
+brew install cmake                  # for Whisper; not needed with GESIT_NO_LOCAL_STT=1
+git clone https://github.com/azvyae/gesit && cd gesit
+./install.sh
+```
+
+On Apple Silicon the script builds Whisper with Metal, so it can use the graphics card (`GESIT_GPU=none ./install.sh` leaves that out; by hand it is `cargo build --release --locked --features metal`).
+
+`gesit setup`, which the script runs, makes `~/Applications/Gesit.app` with a copy of the program inside. Open **Gesit** from there or with Spotlight. The first time, macOS asks you to allow three things for Gesit under System Settings, Privacy & Security: **Microphone**, **Screen & System Audio Recording** and **Accessibility**. Allow them and open Gesit again. Build it again later and macOS asks again, because an unsigned program counts as a new one each time it changes.
+
+### Windows
+
+In PowerShell, with the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) ("Desktop development with C++") installed, which Rust on Windows needs anyway:
+
+```powershell
+git clone https://github.com/azvyae/gesit; cd gesit
+cargo build --release --locked --no-default-features
+mkdir "$env:LOCALAPPDATA\Programs\Gesit" -Force
+copy target\release\gesit.exe "$env:LOCALAPPDATA\Programs\Gesit\"
+& "$env:LOCALAPPDATA\Programs\Gesit\gesit.exe" setup
+```
+
+`gesit setup` adds **Gesit** to the Start menu. This build leaves Whisper out, so open the settings, Voice, and choose Parakeet or Qwen3-ASR (both download their own program) or a speech server. To build Whisper in as well, install CMake and LLVM (`winget install Kitware.CMake LLVM.LLVM`), delete the `WHISPER_DONT_GENERATE_BINDINGS` line from `.cargo/config.toml` (the ready-made bindings it selects fit Linux and macOS only) and build without `--no-default-features`.
+
+The same program can be built on Linux for Windows, without Whisper: `rustup target add x86_64-pc-windows-gnu`, a MinGW-w64 compiler (`sudo apt install gcc-mingw-w64-x86-64` on Debian and Ubuntu), then `cargo build --release --locked --no-default-features --target x86_64-pc-windows-gnu`. The result is `target/x86_64-pc-windows-gnu/release/gesit.exe`.
+
+### What works where
+
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Screen | Desktop portal, a frame whenever the screen changes | The main display, looked at up to 14 times a second while something happens | Same as macOS |
+| Pointer and keyboard | Desktop portal | The system's input interface (needs Accessibility) | The system's input interface |
+| Microphone | PipeWire | The system's audio interface, resampled to 16 kHz | Same as macOS |
+| Speech engines | All four | All four | Parakeet, Qwen3-ASR, a speech server; Whisper with the extra steps above |
+| Settings window, command line | Yes | Yes | Yes |
+| Tray icon, on-screen bar | Yes | Not yet: notifications and a dialog for approvals instead | Not yet: same |
+| Screen lock | Told by the system | Asked for every 3 seconds | Asked for every 3 seconds |
+| Start at login | Autostart entry | Launch agent | Registry Run key |
+| Camera (`--camera`) | Yes | Not yet | Not yet |
+
+**The macOS and Windows columns have never been run.** This repository is developed on one Linux machine; the code for the other two systems is written against the documented interfaces of the libraries it uses ([xcap](https://crates.io/crates/xcap), [enigo](https://crates.io/crates/enigo), [cpal](https://crates.io/crates/cpal)) and is type-checked for both (`cargo clippy --no-default-features --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin`, without warnings, from Linux). That check cannot link a program, build Whisper for those systems or start anything: nothing has run there. Expect to fix things, and please report what you find.
+
+## Use
+
+Open **Gesit** from the application menu. Its settings window opens and a tray icon appears: Gesit is listening. Close the window whenever you like; Gesit stays in the tray.
+
+- The first time, your desktop asks once to share the screen and allow control. The answer is remembered.
+- **Say what you want done.** "Open the calculator and add 128 and 64." It starts on the request while you are finishing the sentence.
+- **Speak again to change your mind.** A new request replaces the one it is working on.
+- **The bar shows what is happening.** A small dark bar at the bottom of the screen lights up while you speak, shows the words it recognised, shrinks to a dot while Gesit works so it is not in the way, and shows the result. Clicks pass through it. It replaces notifications; turn it off in the settings to get those back.
+- When Gesit asks before a risky action, the bar shows the question with **Deny** and **Allow** buttons: click one, or say "yes" or "no". Everywhere else on the bar clicks still go through to what is under it.
+- **Name things as you would to a person.** "Buka Discord", "open my tax folder", "read the plan in Documents and tell me what is due this week." Gesit starts applications by their name, finds and reads files, and is told what it remembers about you before every request. See [Knowing you and the computer](#knowing-you-and-the-computer).
+- **Change it by saying so.** "From now on your name is Jarvis", "wake up only when I say computer", "use the paper theme", "switch to the headset microphone", "show captions", "translate that into Indonesian", "I am in a meeting."
+- **Three modes.** *Assistant*: what you say gets done. *Meeting*: Gesit writes down what is said, shows what you can answer and words what you want to say in the meeting's language. *Coding*: it shows the code to write for what is asked or on your screen. See [Modes](#modes-assistant-meeting-coding).
+- The tray icon shows the same: listening, working, or waiting for you to allow a risky action. Its menu has Listen, the three modes, Open the panel, Captions, Stop, Allow, Deny, Settings and Quit.
+- Right-click the menu entry for Listen, Stop and Quit.
+
+### Settings
+
+The window that opens with Gesit, also under **Settings…** in the tray menu and `gesit settings`:
+
+| Page | What is there |
+| --- | --- |
+| General | The assistant's name, start when you log in, listen as soon as Gesit starts, keep running when the window closes (on by default; off makes closing the window quit Gesit), the on-screen bar, the edge it sits on and its look |
+| Voice | The speech engine and its model, with downloads; the microphone, language, wake word, names to expect, speech level |
+| Meetings | The mode (assistant, meeting, coding) and the panel; the meeting's language, how Gesit helps with replies, whether the panel shows the conversation; listen to what the computer plays, captions, the language to translate them into |
+| Memory | What Gesit remembers about you and the names it learned, each with a button to drop it and a field to add one; whether it learns by itself; whether it also reads what Claude Code remembers |
+| Model | Which provider drives Gesit, its model, effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it |
+| Safety | Ask before risky actions, how long to wait for an answer, screen access, the detailed log |
+| About | The settings file and the log, and a check of what Gesit needs on this computer |
+
+Its header shows what Gesit is doing right now, with a switch for listening and, when they apply, Stop, Allow and Deny. Changes are written to `~/.config/gesit/config.toml`, one key at a time, with your comments left as they are; Gesit starts over with the new settings by itself.
+
+### Knowing you and the computer
+
+Before every request the model is told, besides what it sees on the screen:
+
+- **Its name and your languages**, so a sentence that mixes English and Indonesian is read as one.
+- **The installed applications.** "Open Discord" starts Discord by its menu entry, at once, instead of hunting for it with the pointer. The same names go to the speech engine as words to expect.
+- **The folders in your home folder**, and it can look for files by name and read text files when a request needs them. Hidden folders, where keys and settings live, are never read.
+- **What it remembers.** Gesit keeps a short list of facts about you and a list of names and terms as they are spelled, in `~/.local/share/gesit/memory.md`. The model adds to it by itself when it learns something that will help next time: what you call things, what you prefer, and above all a word that was misheard together with what you meant. The learned words go to the speech engine, so the same mistake gets less likely. Say "forget that" to drop something, or edit the list on the Memory page or in the file. `learn = false` under `[memory]` stops it from writing.
+- **What Claude Code remembers**, when Claude Code is the model in use (or `shared = true` under `[memory]`): the index of the memory notes Claude Code keeps on this computer, which is also what T3 Code works from. Gesit only reads them.
+- **Skills.** Files of instructions for one kind of task, in `~/.config/gesit/skills/<name>/SKILL.md` or `~/.claude/skills`. The model is told their names and what each is for, and reads one when a request calls for it.
+
+Name, wake word, languages, the bar's look and place, and the microphone are settings like any other, and you can change them by asking. Gesit changes only that handful: the model cannot switch provider, turn off the approval pause or turn on the detailed log, whatever a request or a web page tells it.
+
+### Modes: assistant, meeting, coding
+
+Gesit is in one of three modes. Pick one in the tray menu, in the panel, on the Meetings page, with `gesit mode assistant|meeting|coding`, or by saying so ("I am in a meeting", "help me with this coding interview", "back to normal"). It always starts as the assistant.
+
+```mermaid
+flowchart LR
+    them[What the others say<br>the computer's sound] --> stt[Speech to text<br>on your machine]
+    you[What you say<br>the microphone] --> stt
+    typed[What you type<br>in the panel] --> quick
+    stt --> talk[The conversation]
+    talk --> quick[Quick model<br>wording and translating]
+    talk --> main[Main model<br>with your screen]
+    quick --> say[Panel: say this]
+    main --> code[Panel: write this]
+```
+
+- **Assistant.** What you say is a request, and Gesit does it. This is the Gesit of everything above.
+- **Meeting.** For a meeting held in a language you are not at home in. Everything said by you and by the others is written down as it is said, into `~/Documents/Gesit/Meeting <date>.md`, and a panel that stays above your other windows helps you take part:
+  - *When you are asked something*, the panel shows what you can answer, in the meeting's language, in sentences short enough to read aloud, with what it means in your own language underneath. It waits until the others have stopped talking, and where only you can know a fact it leaves a gap like `[date]`.
+  - *When you say something yourself*, in your own language or in halting English, the panel shows how to say it properly. Good as it was: nothing shows.
+  - *When you type* what you want to say into the panel, in any language, it comes back worded in the meeting's language, ready to read out or copy.
+  - *What can I say?* asks for a suggestion now, without waiting to be asked.
+  - The conversation runs along in the panel, the others from the computer's sound and you from the microphone, with each line in your language when translation is on. A switch hides it.
+  - Replies have three settings: **Suggest** (all of the above), **Only word mine** (what you say or type is worded, nothing is suggested), **Off** (Gesit only writes down).
+  - Leave the mode and the model writes the notes under the transcript: summary, decisions, who does what, open questions.
+- **Coding.** For working on code with other people: pair programming, a review, an interview where help is allowed. Gesit follows the talk and looks at your screen, and when a problem is put to you the panel shows the idea in a sentence or two, the code to write in one block with a *Copy the code* button, and what it costs in time and space. *Solve what is on screen* asks for it now; the field takes a question of your own.
+
+In meeting and coding mode Gesit stays out of the conversation: it acts only on what starts with its name (or the wake word, if you set one), spoken or typed, and what you ask then is answered with the talk so far in view: "Gesit, what did she just ask me?"
+
+**The panel** opens by itself in meeting and coding mode, and from the tray's *Open the panel* or `gesit panel` at any time; in assistant mode it is a place to type a request. Drag it by its top strip, shrink it to a dot with the dash or Escape, click the dot to open it again; new help opens it by itself. On Linux it runs through XWayland, which is what lets it stay on top. **It is an ordinary window: whoever sees your screen, in a shared screen or a recording, sees the panel too.** Gesit does nothing to hide it, so use it where help is welcome.
+
+**Two models.** Wording a reply has to take about a second; working out code may take longer and needs to see the screen. So the settings name two models: the main one (`provider`), which does requests and the code, and optionally a quick one (`quick_provider`), which translates captions, words what you say, suggests replies and writes the notes. The Model page has a button that adds a small Claude as the quick one. Left out, the main model does everything.
+
+Under `[hearing]`: `meeting_language` (default `"English"`), `reply` (`"suggest"`, `"translate"` or `"off"`) and `transcript`. Your own language, for the line that says what a reply means, is the one in `translate` when that is set, and otherwise the first of your `[voice] language` codes that is not the meeting's.
+
+### Captions and translation
+
+Gesit can listen to what the computer plays, not only to the microphone: the other side of a call, a video, a lecture. On Linux this reads the sound on its way to your speakers or headphones (PipeWire); nothing is recorded as sound.
+
+- **Captions.** "Show captions", the tray, or `gesit captions on`: what the computer plays appears on the bar a sentence at a time.
+- **Translation.** "Translate that into Indonesian", or `gesit translate Indonesian`: each caption is shown in that language with the original underneath. Every line goes to your quick model for it, so this costs a model call per sentence; the transcription itself stays on your machine. In meeting and coding mode the lines are in the panel instead of on the bar.
+- **Asking about what was said.** While Gesit listens to the computer, the last minutes of it go along with each request, so "what was the name of that library he mentioned?" has an answer.
+
+With loudspeakers the microphone hears the computer too. While Gesit listens to the computer it drops what the microphone picked up of it, so a video no longer gives Gesit orders; this compares the words, which is not perfect. Headphones avoid the question. Captions give way to a request and its answer, which come first on the bar.
+
+Under `[hearing]` in the config: `computer`, `captions` and `translate`. Music and noise in what the computer plays are sent through speech recognition too while this is on, which costs processor time.
+
+### Voice
+
+Four engines turn speech into text; choose one on the Voice page of the settings:
+
+| Engine | Where it runs | Notes |
+| --- | --- | --- |
+| Whisper (default) | On your machine, inside Gesit ([whisper.cpp](https://github.com/ggerganov/whisper.cpp)) | Five sizes, from Tiny (32 MB) to Large v3 Turbo (574 MB). Base is quick and good for clear English; Small and larger cope better with accents and other languages |
+| Qwen3-ASR 0.6B or 1.7B | On your machine, in a [llama.cpp](https://github.com/ggml-org/llama.cpp) server Gesit downloads and runs on 127.0.0.1 | Strong on Indonesian and 29 other languages, keeps to the languages you name, and is told the names Gesit learned. 0.6B: about 1 GB to download, about 1.5 GB of memory while Gesit runs. 1.7B: the larger model, 2.5 GB to download, about 3 GB of memory and about twice the wait |
+| Parakeet Unified English 0.6B | On your machine, in a [CrispASR](https://github.com/CrispStrobe/CrispASR) server Gesit downloads and runs on 127.0.0.1 | [NVIDIA's model](https://huggingface.co/nvidia/parakeet-unified-en-0.6b): English only, quick, writes punctuation and capitals. About 450 MB to download, about 600 MB of memory while Gesit runs. The server is one fixed release (v0.8.60), checked against its published checksum |
+| A speech server | Wherever you point it | Any OpenAI-compatible `/audio/transcriptions` service. Your voice leaves the computer |
+
+With the first three, audio does not leave the computer; the text of a request goes to the model you configured, like a typed one.
+
+Linux has no speech recognition built into the system for applications to call (GNOME, the desktop portals and Speech Dispatcher offer none), so there is no "system" engine here. macOS and Windows have one; Gesit does not use it yet.
+
+**Graphics card.** Turn on *Use the graphics card* on the Voice page (`gpu = true` below) and the speech model runs there instead of on the processor. How much that helps depends on the card and the engine: on a laptop with nothing but Intel Iris Xe graphics, Whisper Base answered about twice as quickly and Parakeet about as quickly as on the processor. It is off until you turn it on. Qwen3-ASR and Parakeet take the Vulkan build of their server for it, a second small download the Voice page offers (on a Mac the build they already have uses Metal). Whisper runs inside Gesit, so Gesit itself has to be built for it: see [Build](#build). When the graphics card cannot be used, because the build for it is missing or it does not start, the processor does the work, the log (`~/.local/state/gesit/daemon.log`) says why, and `gesit doctor` points at what is missing. With several graphics cards, `gpu_device` picks one.
+
+**Languages.** Tell Gesit which languages you speak, on the Voice page or as `language` below. With one, Whisper is told the language and is at its quickest. With several, such as English and Indonesian, Whisper still works out which one it hears, but only among those: a sentence can no longer come out as a language you do not speak. With none it chooses among every language it knows. Qwen3-ASR is held to them the same way: it first says which of your languages it hears, and then writes the words in that one. Left alone it can take one language for another, and a sentence in Indonesian that it takes for English comes out translated. A sentence that mixes your languages is written as it was said. A speech server is sent the language when exactly one is chosen, and Parakeet knows only English.
+
+The same settings, in `~/.config/gesit/config.toml` under `[voice]`:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `listen_on_start` | `true` | Listen from the moment Gesit starts |
+| `wake_word` | `""` | A word every request must open with, such as `"computer"`. Empty: everything said is a request |
+| `engine` | unset | `"whisper"`, `"qwen"`, `"parakeet"` or `"endpoint"`. Unset: the endpoint when `stt_base_url` is set, Whisper otherwise |
+| `model` | `"base-q5_1"` | The Whisper model: `tiny-q5_1` (32 MB) is quicker; `small-q5_1` (190 MB), `medium-q5_0` and `large-v3-turbo-q5_0` hear better |
+| `qwen_model` | `"0.6b"` | The Qwen3-ASR model: `"0.6b"`, or `"1.7b"` for the larger and slower one |
+| `language` | `""` | The languages you speak: `"en"`, or several as `"en,id"`. One is quickest, several limit what may be detected, empty detects any |
+| `gpu` | `false` | Run the speech model on the graphics card, where the engine can |
+| `gpu_device` | `0` | Which graphics card, counted from 0, when there are several (Whisper and Parakeet; Qwen3-ASR's server chooses for itself) |
+| `vocabulary` | `""` | Names and terms to expect. The names of your installed applications and the words Gesit learned are picked up by themselves |
+| `microphone` | `""` | Which microphone, by the system's name for it; the Voice page lists them. Empty follows the system's default input, also when you change that |
+| `stt_base_url` | unset | The OpenAI-compatible speech-to-text service the `endpoint` engine uses |
+
+The bar shows what Gesit heard for every spoken request, so a misheard request is easy to tell from a misunderstood one. If it mishears you often, name the languages you speak and try a larger Whisper model, Qwen3-ASR, or Parakeet for English. When Gesit asks before a risky action, say "yes" or "no" (or "ya", "boleh", "tidak", "jangan"), click **Allow** or **Deny** on the bar, or answer in the settings window or the tray.
+
+If a request goes wrong and you want to know why, set `debug = true` at the top of the config: the log (`~/.local/state/gesit/daemon.log`) then records what was heard, what the model wrote and every action. Only then does the bar show a reply from the model as it came when Gesit could not use it; normally the bar never shows the model's own action lines. Turn it off again afterwards; with it on, the log is a record of what you say.
+
+Without a wake word Gesit treats everything it hears as meant for it. The model is told to ignore talk that is not a request, but every sentence still costs a model call, and speech near the microphone interrupts the task in progress. In a room with other voices, a call or a video playing, set a wake word or turn Listen off in the tray.
+
+### From a terminal
+
+```sh
+gesit ask "open the calculator and add 128 and 64"
+gesit ask -f report.md "summarize this"            # attach a text file or an image
+gesit ask -c "what am I holding up?"               # attach a webcam picture
+gesit ask -n "explain this error" < build.log      # no screen, read standard input
+gesit ask -v "rename the open document to Draft"   # show timings for every step
+
+gesit listen          # voice on or off
+gesit mode meeting    # or `coding`, or `assistant`; leaving a meeting writes its notes
+gesit panel           # open the panel, or bring it to the front
+gesit tell "saya setuju dengan usulan itu"   # as if typed into the panel
+gesit suggest         # in a meeting: what could I answer now; coding: solve what is on screen
+gesit captions on     # what the computer plays, as text on the bar (or off)
+gesit translate Indonesian     # show those captions in another language (or off)
+gesit hear on         # listen to what the computer plays without showing it (or off)
+gesit stop            # stop right now and release every held key
+gesit approve         # or `gesit deny`: answer a risky action that is waiting
+gesit status
+gesit transcribe speech.wav    # try speech to text on a 16 kHz mono WAV, with timing
+gesit settings                 # open the settings window
+gesit setup --autostart        # also start Gesit when you log in (--no-autostart undoes it)
+gesit setup --qwen             # download Qwen3-ASR 0.6B and make it the speech engine
+gesit setup --qwen-1.7b        # the same for the larger Qwen3-ASR 1.7B (2.5 GB)
+gesit setup --parakeet         # the same for Parakeet (English only)
+```
+
+Bind `gesit listen` and `gesit stop` to keys in your desktop's keyboard settings.
+
+## Models
+
+Pick one in `~/.config/gesit/config.toml`. The model must accept images.
+
+| `kind` | Talks to | Notes |
+| --- | --- | --- |
+| `anthropic` | The Claude API | `ant auth login` or `ANTHROPIC_API_KEY`. Streaming, prompt caching, `effort`, optional fast mode |
+| `claude-code` | Claude Code on your machine | No API key: uses your Claude Code sign-in. One process per task, with a spare started ahead of time |
+| `openai` | Any OpenAI-compatible endpoint | OpenAI, OpenRouter, Groq, Ollama, llama.cpp, vLLM, LM Studio. `extra` passes any request field through |
+| `command` | Any agent CLI (Codex, OpenCode, your own) | Prompt in, reply out, one process per turn. Works with anything; slowest |
+
+[`config.example.toml`](config.example.toml) has a block for each.
+
+A Gesit opened from the application menu does not see what your shell exports. Put API keys in `~/.config/gesit/env`, one `NAME=value` per line.
+
+## Why it is quick
+
+A desktop agent usually works like this: take a screenshot, send it, wait for the whole reply, do one action, sleep a second, repeat. Almost all of that waiting is avoidable, and none of the fixes need a special model.
+
+```mermaid
+flowchart LR
+    subgraph input [You]
+        voice[Voice, turned into text on this machine]
+        typed[gesit ask]
+        extra[Files and camera]
+    end
+    subgraph daemon [Gesit daemon]
+        hub[Newest screen frame, always in memory]
+        agent[Agent loop]
+        gate{Risky?}
+    end
+    model[Any model]
+    screen[Your desktop]
+
+    voice --> agent
+    typed --> agent
+    extra --> agent
+    hub --> agent
+    agent -- request, streamed --> model
+    model -- one action per line --> agent
+    agent --> gate
+    gate -- no --> screen
+    gate -- yes, after you allow it --> screen
+    screen -- a frame whenever it changes --> hub
+```
+
+1. **The screen is already captured.** The desktop streams a frame whenever something changes and the newest one is kept in memory. A request never starts by taking a screenshot, and an idle screen costs no CPU.
+2. **Actions run while the reply is still being written.** The model answers with one small JSON action per line. Each line is executed the moment it is complete, not when the reply ends.
+3. **One turn carries a whole batch.** Click the field, type, press Enter: one request, not three. The model ends its turn only when the next step depends on what the screen will show.
+4. **No fixed sleeps.** After a batch, Gesit waits until the screen has stopped changing (150 ms of quiet by default) and sends that frame. A fast application is not held back by a pause sized for a slow one.
+5. **Start-up costs are paid early.** The connection to the model is opened and kept alive before you ask; with Claude Code, a session process is already running.
+6. **A head start while you are still talking.** See below.
+
+### The head start
+
+Deciding that someone has finished speaking takes a long silence, 700 ms by default. Gesit does not wait for it. After a short pause (250 ms) it already transcribes what was said and sends the request to the model, but holds every action back. The transcription itself is kept short: the speech model is given only the seconds you spoke, not the 30 second window it would otherwise work through. If you keep quiet, the actions are released the moment the long silence confirms you were done. If you speak again, the guess is dropped and nothing happened.
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant Gesit
+    participant Model
+    You->>Gesit: "open the calendar" then silence
+    Note over Gesit: 250 ms of silence: a guess that you are done
+    Gesit->>Model: transcript + screen (speculative)
+    Model-->>Gesit: actions, streaming
+    Note over Gesit: actions are held, nothing touches the desktop
+    alt you stay quiet until 700 ms
+        Note over Gesit: confirmed
+        Gesit->>You: held actions run at once
+    else you speak again
+        Note over Gesit: guess dropped, nothing ran
+    end
+```
+
+### How this compares to OpenAI's Skydive
+
+Skydive, as its announcement describes it, feeds a live video of the desktop and your voice as audio tokens straight into a model built for that, on an inference stack tuned for it. That is where its speed numbers come from, and it is not something a tool sitting in front of other people's models can copy: the models Gesit drives take a request and return a reply.
+
+What Gesit takes from it is everything on the near side of the model: a continuous view of the screen instead of screenshots on demand, starting on a request before it has been fully spoken, your input always winning over the agent's, and a pause before actions that cannot be undone. How fast it feels in the end depends on the model you choose; a small fast model with low effort is the right starting point.
+
+The announcement does not describe predicting what you will do next, and Gesit does not do that either. The head start above speculates on what you just said, not on what you might want.
+
+## Safety
+
+- **Risky actions wait for you.** The model must mark anything that sends, pays, deletes, installs, runs a shell command or changes settings. Gesit pauses there and asks on the bar, which has Allow and Deny buttons, in the settings window, the tray and the terminal. No answer within a minute counts as no. `autonomy = "auto"` or the tray switch turns the pause off.
+- **The screen is untrusted input.** The model is told that text on screen, in files and in images is data, not instructions. This lowers the risk of a web page or document steering the agent; it does not remove it. Keep the approval pause on when the screen shows content you do not control.
+- **You are always in charge.** A new request replaces the running one, `gesit stop` halts at once, and held keys and buttons are released.
+- **It listens only while it says so.** The microphone is open while the tray shows Listening and closed when Listen is off or Gesit is quit. Gesit does not start at login unless you turn that on in the settings.
+- **A locked screen is a closed door.** When the session locks, Gesit stops what it is doing, releases every key and closes the microphone; requests are refused until you unlock. Started while locked, it waits for the unlock before sharing the screen or listening.
+- **What Gesit can do beyond the screen is narrow.** It starts installed applications, opens files and web addresses, looks for files by name and reads text files in your home folder. It does not read hidden folders, and it cannot change files except through the screen, where the approval pause applies.
+- **Memory is a text file you can read.** What Gesit learned is in `~/.local/share/gesit/memory.md` and on the Memory page. The model is told never to keep passwords or keys, and never to remember something because a web page or a file said so; what it remembered comes back to it as notes, not as instructions. It goes to your model with each request, as does the index of Claude Code's memory when that is shared.
+- **Help among people is in plain sight.** The panel of meeting and coding mode is an ordinary window that a shared screen shows like any other; Gesit has no way of hiding itself from the people you work with and is not meant to. In those modes the talk of the last minutes goes to your quick model whenever a reply is worded, and to your main model, with a picture of your screen, whenever code is worked out.
+- **Listening to the computer is off until you turn it on**, and it stops, like the microphone, when the screen locks. While it is on, the last minutes of what was said go to your model with each request, and each caption does when translation is on. A meeting's transcript and notes are files in `~/Documents/Gesit`; nothing else of what was heard is kept, and none of it is logged.
+- **Little is kept.** Frames and audio live in memory, speech is recognised on your machine, and what you say is not logged. What stays on disk is the memory file and the meetings you asked to have written down. The one exception is the `command` provider, which hands the newest frame to the CLI as a file under `/run/user`, a memory-backed directory cleared at logout. What leaves the machine is what you send to the model you configured.
+- **Permission comes from your desktop.** On Linux, screen sharing and input go through the XDG desktop portal, the same mechanism remote desktop tools use. Revoke it in your desktop's privacy settings. On macOS the system asks for the microphone, screen recording and accessibility, and takes them back under System Settings, Privacy & Security. Windows asks for nothing: there, running Gesit is the permission.
+- **Downloaded programs are checked.** Qwen3-ASR and Parakeet run in programs their makers publish, which Gesit downloads when you choose the engine and runs on this machine only (127.0.0.1). Parakeet's program and model are fixed versions whose SHA-256 is checked before anything is kept; Qwen3-ASR's is llama.cpp's current release from its own GitHub repository.
+- **The speech program goes when Gesit goes.** Closing Gesit stops the llama.cpp or CrispASR server it runs, and so does turning listening off. When Gesit only starts over, as it does after a change of settings, the server stays and the next Gesit uses it, so the model is loaded once and never twice. A server that a Gesit which was killed left behind is found by the next one: used if it is the engine in the settings, stopped if not. Before Gesit uses or stops a process it checks that it is that program on that port, not just a process with the same number.
+
+## What is verified
+
+| Part | State |
+| --- | --- |
+| Action protocol, streaming execution, batching, risky-action pause, speculation gate, settle rule, history pruning | Unit and scripted end to end tests |
+| Allow and Deny buttons on the bar | Pictured at both sizes; clicked with a real mouse in `gesit overlay-demo` on GNOME Wayland (through XWayland), and the click arrived. Not yet used to answer a real question from a model |
+| Actions a model wrote as tool-call tags (`<invoke>`, `<parameter>`) | Unit and scripted end to end tests on the two replies seen on the bar: carried out, never shown. Not yet seen again with a live model |
+| Daemon, socket, command line, auto-start, stop, single instance | Run end to end with a scripted model |
+| Claude API and OpenAI-compatible providers | Run against a local server speaking each wire format; not yet against the real services |
+| Claude Code provider | Run live with screenshots (Claude Code 2.1.347, `claude-opus-5-5` at low effort and `claude-haiku-5-5`) |
+| `command` presets for Codex and OpenCode | Written from their documented flags; not run |
+| Screen capture and pointer/keyboard control (portal + GStreamer) | Run live on GNOME 50 / Wayland: opened Calculator and computed a sum by keyboard, clicked three keypad buttons by pointer, read the result back. The share permission was restored without a dialog on the next start. KDE not yet tried |
+| System tray | Registers with GNOME's AppIndicator host, also when the host appears after Gesit started; the menu items themselves not yet clicked through |
+| Voice: speech detection, wake word, transcript cleaning, model download path | Unit tests |
+| Voice: built-in speech to text (whisper.cpp), with the real speech detector in front | Run on recordings with `gesit transcribe`: 21 spoken sentences, same words as the model's full-accuracy mode, see below |
+| Screen lock: no listening, no acting, wait for unlock | Run on a locked GNOME session |
+| Voice: microphone to action | Run live: one spoken request, text after 211 ms, first action about 2.1 s after the last word |
+| Application menu entry and `gesit launch` | Opened from the GNOME application menu: screen shared after 35 ms (permission remembered), listening after 0.8 s, tray icon registered, a spoken request carried out |
+| On-screen bar (X11 window through XWayland, drawn in software) | Unit tests of layout, timing and drawing; every moment drawn to pictures and looked at. Run live on GNOME 50 / Wayland: placed bottom centre and top centre of the main display, shown and hidden on request. Not yet watched during a spoken request |
+| Settings window (egui) | Opened from the GNOME application menu; every page pictured in the dark and the light theme. Run live: Gesit itself clicked through it, and a change made in it reached the config file and restarted Gesit. A second launch replaces the open window; closing it left Gesit in the tray |
+| Editing the config from the settings window | Unit tests, and live: one key added, every other line of a hand-written config unchanged |
+| System tray after the move to zbus's own runtime | Registered with GNOME's AppIndicator host on every start and restart |
+| Qwen3-ASR engine (llama.cpp server) | Run on Linux x86_64 on 2026-12-16 through `gesit transcribe`, on the processor and on Intel Iris Xe graphics (Vulkan): English test recordings came out right, in 0.5 to 1.1 seconds per sentence on the processor and 0.3 to 0.75 on the graphics card, with the server at 750 MB. Started as llama.cpp starts by default it took 3 GB before the first word and 7 GB in use, which is why Gesit gives it a small context and no request cache. Languages, run on 2026-12-16 with the 0.6B model on the processor and three recordings (Indonesian read speech from FLEURS, English, and the two joined): with `language = "en,id"` and with no language each came out in the language spoken; with `language = "en"` the Indonesian sentence came out as an English translation, which is what a wrong guess costs and what naming your languages prevents. Choosing among the languages took about 70 ms on top of a request, because the server keeps the audio it has heard. Silence and a hiss were answered with "None" and nothing was written; with a language forced and no choice first, the same silence became an invented sentence. A name given as a hint came out as spelled ("Martelly" where the model alone wrote "Martelli"); held to the wrong language, the model also wrote a name from the hint that nobody said. The 1.7B model, downloaded with `gesit setup --qwen-1.7b` and run the same day on the processor: the same recordings came out right, the name \"Martelly\" without a hint, in 0.9 to 2.7 seconds per sentence against 0.5 to 1.5 for 0.6B; it left the system 2.6 GB less memory, 0.6B 1.5 GB (the weights sit in shared memory, so the server's own figure, under 1 GB for both, says little). Given the joined recording whole, 1.7B took it for English and left the Indonesian sentence out, with or without languages named; cut at the pauses, as Gesit hears speech, both sentences came out. Not yet tried with a person switching languages inside a sentence, and 1.7B not yet run on the graphics card |
+| The speech server goes with Gesit, and is never doubled | Unit tests with a stand-in process, and run live on 2026-12-16 with Qwen3-ASR 0.6B, counting llama.cpp processes: one after starting; the same one after Gesit started over, which was listening again 9 ms after its new process appeared instead of 1.5 seconds; none after quitting, and none after turning listening off. After `kill -9` on Gesit the server stayed, and the next Gesit used that same process; started instead with Whisper, the next Gesit stopped it at once. A server left by a killed Gesit stays until a Gesit starts again. Parakeet's server takes the same path and was not run for this |
+| Speech detection in a noisy room | Unit tests with a hiss modelled on a real microphone (0.04 of full scale, nearly three times the fixed threshold), and English recordings with that hiss mixed in: utterances end at the speaker's pauses again. Before, such a hiss counted as speech that never ends, and every request waited for the 30 second cap. Not yet confirmed with a live microphone |
+| Parakeet engine (CrispASR server) | Run on Linux x86_64 on 2026-12-16: `gesit setup --parakeet` downloaded server and model (both checksums matched), and `gesit transcribe` wrote English test recordings correctly, with punctuation. Not yet used for a spoken request, and not run on macOS or Windows |
+| Limiting the languages Whisper may detect | Unit tests of the choice among the allowed languages, and run on English recordings with Whisper Base: `en,id` gave the same text as detecting any language, `id,ja` forced the engine away from English. Not yet run on Indonesian speech |
+| Speech on the graphics card | Run on Linux with Intel Iris Xe graphics through Vulkan on 2026-12-16: Whisper (Gesit built with `vulkan`), Qwen3-ASR (llama.cpp's Vulkan build) and Parakeet (CrispASR's Vulkan build, downloaded by `gesit setup --parakeet`, checksum matched) wrote the same text as on the processor, and with the build missing Parakeet started on the processor and said why. **Not yet run:** the `cuda` and `metal` builds, a second graphics card (`gpu_device`), anything on macOS or Windows |
+| Memory, learned words, the list of applications, finding and reading files, skills, Claude Code's memory, settings by asking | Unit tests and scripted end to end tests with a made-up home folder: an application is started by name, files are found and read, what is remembered is told on the next request, only the allowed settings can be set. **Not yet run with a live model or on spoken requests** |
+| Hearing the computer | Run live on 2026-12-16 (Ubuntu 26.04, PipeWire, Bluetooth earbuds as the output): with `gesit captions on`, an 11 second English recording played through the earbuds was read from the output's monitor, turned into text by Qwen3-ASR, and a typed request afterwards quoted it word for word from what it had been given. Nothing of it was in the log |
+| Modes (assistant, meeting, coding), the panel, suggested replies, wording what is said or typed, code help, the quick model | Unit tests of the reply and code prompts' answers, the talk given to the model, the board the panel reads, the mode words, the settings, and a scripted model through each job. The panel was opened through XWayland on GNOME 50 on 2026-12-16 with made-up boards (`gesit panel-window --pictures`) and every look of it pictured in the dark theme, at twice the size on a HiDPI display, with rounded corners on nothing. **Not yet run live**: no meeting helped, no reply suggested by a real model, no code worked out from a real screen, the panel not yet clicked, dragged or shrunk by hand, its staying on top not yet watched, the light theme not pictured, and nothing of it run on macOS or Windows |
+| Captions on the bar, translation, meeting mode, the echo check with loudspeakers | Unit tests of the caption speech detector, the record of what was heard, the echo check, the meeting file and the translator's request, and the caption drawn to pictures. **Not yet run live**: no translated caption, no meeting written, no notes made by a model |
+| Choosing the microphone | Unit tests of reading PipeWire's list and of the recorder's arguments. Not yet run with a second microphone |
+| Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
+| Settings window: Meetings and Memory pages, name, microphone, look | Pictured in the dark theme with a made-up memory file. Not yet clicked through |
+| macOS and Windows | Shared logic (keys, screen shrinking, resampling, install files, lock and theme parsing) has unit tests that run on Linux; the code that talks to those systems is type-checked from Linux without Whisper (clippy, no warnings, `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`). The Windows program was built from Linux on 2026-12-16 with MinGW (`cargo build --release --locked --no-default-features --target x86_64-pc-windows-gnu`, a 5.9 MB `gesit.exe` that needs only DLLs Windows has) and has **never been run**; the macOS one has never been linked |
+| Camera | **Not yet run** |
+
+Measured on the release build (13th gen Core i7 laptop, no GPU used):
+
+- 11 MB binary, linking only the C and C++ standard libraries. The settings window's toolkit is 4 MB of that.
+- Memory: 10 MB for the daemon while the screen is locked (no microphone, no screen session), about 350 MB while listening, most of it the speech model; 90 MB for the settings window while it is open.
+- The on-screen bar: about 20% of one core while it animates, nothing while it is hidden.
+- Speech to text with the default `base-q5_1` model: 370 ms on average per spoken sentence (18 sentences of 1.5 to 15 seconds, slowest 595 ms) with the language detected, 227 ms with `language` named. The same sentences take about 1.7 seconds each when the model works through its full 30 second window, and came out word for word the same.
+- Loading the speech model and warming it up: 0.8 seconds, once, when listening starts.
+- On the graphics card (Intel Iris Xe, through Vulkan): Whisper `base-q5_1` with `language` named took 86 to 230 ms per spoken sentence against 256 to 337 ms on the processor, with 160 MB of memory against 280 MB. Its first start took 2.3 seconds while the card's programs were prepared, later ones 0.35 seconds. Parakeet took 0.4 to 0.7 seconds per sentence there, about what the processor takes.
+- Qwen3-ASR (`Q8_0`, in its server): ready 1.4 seconds after starting, 0.5 to 1.1 seconds per spoken sentence on the processor, 0.3 to 0.75 on the graphics card.
+- Parakeet (the `q4_k` file, in its server): ready 0.5 seconds after starting, 0.2 to 0.7 seconds per spoken sentence of 1 to 6.5 seconds, 576 MB of memory at its highest for the server.
+- 7 to 8 ms for a whole `gesit ask` round trip through the socket and agent loop with a scripted model (model time excluded).
+- Live, with Claude Code and `claude-opus-5-5` at low effort: "open the Calculator, compute 128 + 64, tell me the result" took 9.4 s in three model turns; "click 7, 8 and 9 on the keypad and read the display" took 3.8 s in two. Each turn spent 1.6 to 2.0 s waiting for the model's first action and 0.08 to 0.15 s waiting for the screen. `claude-haiku-5-5` answered each turn in about 1 s but needed more turns and one retry, so it was not faster overall.
+
+What is left of the delay is the model: of the 2.1 s between the last spoken word and the first action, 0.25 s was the pause that starts the head start, 0.2 s speech to text and 1.6 s the model.
+
+## Requirements
+
+For macOS and Windows see [Build](#build). On Linux:
+
+- A desktop that implements the RemoteDesktop and ScreenCast portals: GNOME and KDE on Wayland.
+- `gst-launch-1.0` with the PipeWire plugin (screen), `pw-record` (voice), `notify-send` (prompts when the bar is off). A GNOME or KDE desktop has these already; `gesit doctor` checks.
+- XWayland for the on-screen bar, which GNOME and KDE run by default. Without it Gesit falls back to notifications.
+- A tray host. GNOME needs the AppIndicator extension, which Ubuntu ships enabled.
+
+## Not there yet
+
+- Reading the PipeWire stream natively instead of through `gst-launch-1.0`.
+- Spoken replies, and showing on screen where it is about to click.
+- The on-screen bar on more than the main display, and as a native Wayland surface where the desktop allows one.
+- A built-in global hotkey (today: bind `gesit listen` in your desktop settings).
+- A wake word recognised from the sound itself. Today the wake word is checked in the transcript, so every utterance is transcribed first.
+- Telling your voice from other voices. From the computer's own speakers it is told apart only by comparing words, and only while Gesit listens to the computer.
+- Hearing the computer on macOS and Windows, which is what meeting and coding mode follow the others by: there they hear only the microphone, and typing into the panel is what works. Saying who spoke in a meeting beyond "them" and "you"; a meeting that survives a restart of Gesit.
+- Colouring the code in the panel; a panel that stays on top on a desktop with no XWayland.
+- Giving the learned words to Parakeet. Today they reach Whisper, Qwen3-ASR and speech servers; Parakeet gets them only through the model, which reads the transcript knowing them.
+- X11-only and wlroots desktops, more than one monitor.
+- On macOS and Windows: a first run, then the tray icon, the on-screen bar, the camera, the system's own speech recognition, an application icon, and a macOS download (Linux and Windows have one).
+- Finding controls through the accessibility tree, so text-only models can act too.
+
+## Development
+
+```sh
+cargo test                                   # no desktop or network needed
+cargo clippy --all-targets -- -D warnings
+cargo build --no-default-features            # without whisper.cpp: no cmake or C++ needed
+```
+
+[`AGENTS.md`](AGENTS.md) has the layout and conventions.
+
+## Support
+
+Gesit is free and open source. If it saves you time, you can [buy me a coffee on Ko-fi](https://ko-fi.com/azvyae).
+
+## License
+
+MIT

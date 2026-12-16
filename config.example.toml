@@ -1,0 +1,195 @@
+# Gesit configuration. Lives at ~/.config/gesit/config.toml.
+# The settings window (open Gesit from the application menu) changes the
+# common settings here and leaves your comments alone. After editing by hand,
+# `gesit doctor` checks the file; quit Gesit and open it again to use it.
+#
+# API keys: a Gesit opened from the application menu does not see what your
+# shell exports. Put keys in ~/.config/gesit/env, one NAME=value per line.
+
+# When a request goes wrong, set this and look at ~/.local/state/gesit/daemon.log:
+# it then records what was heard, what the model wrote and every action.
+# Leave it off otherwise; the log becomes a record of what you say.
+# debug = true
+
+# Which [providers.<name>] table drives the agent.
+provider = "claude"
+
+# A second model for what has to be quick: translating captions, wording what
+# you say in a meeting, the notes. Name a [providers.<name>] table with a small,
+# fast model. Left out: the provider above does that too.
+# quick_provider = "quick"
+
+# --- Providers: define as many as you like, pick one above. ------------------
+
+# The Claude API. Sign in once with `ant auth login`, or export ANTHROPIC_API_KEY.
+[providers.claude]
+kind = "anthropic"
+model = "claude-opus-5-5"
+# Lower effort answers sooner. low | medium | high | xhigh | max
+effort = "low"
+# speed = "fast"          # fast mode on models that have it; costs more
+
+# A persistent Claude Code session: no API key, uses your Claude Code sign-in.
+[providers.claude-code]
+kind = "claude-code"
+model = "claude-opus-5-5"
+effort = "low"
+
+# A small, fast model for quick_provider above.
+# [providers.quick]
+# kind = "claude-code"
+# model = "claude-haiku-5-5"
+
+# Any OpenAI-compatible endpoint. The model must accept images.
+# [providers.openai]
+# kind = "openai"
+# base_url = "https://api.openai.com/v1"
+# model = "your-model"
+# api_key_env = "OPENAI_API_KEY"
+# extra = { reasoning_effort = "low" }   # merged into the request as is
+
+# A local model server (Ollama, llama.cpp, vLLM, LM Studio): no key needed.
+# [providers.local]
+# kind = "openai"
+# base_url = "http://127.0.0.1:11434/v1"
+# model = "your-vision-model"
+
+# Any other agent CLI. {prompt} is the prompt, {image} the newest screenshot.
+# One process per turn, so this is the slowest way to drive Gesit.
+# [providers.codex]
+# kind = "command"
+# command = ["codex", "exec", "--skip-git-repo-check", "-i", "{image}", "{prompt}"]
+#
+# [providers.opencode]
+# kind = "command"
+# command = ["opencode", "run", "-f", "{image}", "{prompt}"]
+
+# --- Everything below is optional; these are the defaults. -------------------
+
+[screen]
+enabled = true         # false: never look at or control the screen
+max_edge = 1280        # long edge of what the model sees; smaller is faster
+jpeg_quality = 70
+
+[agent]
+max_steps = 30         # model turns per task
+autonomy = "ask"       # "ask" pauses on risky actions, "auto" runs them
+history_frames = 4     # screenshots kept in the conversation
+settle_quiet_ms = 150  # screen counts as settled after this long unchanged
+settle_max_ms = 1500   # stop waiting for a settled screen after this long
+type_delay_ms = 2
+confirm_timeout_s = 60
+
+[voice]
+listen_on_start = true # listen from the moment Gesit starts
+# What turns speech into text:
+#   "whisper"   whisper.cpp, on this machine (the default)
+#   "qwen"      Qwen3-ASR, on this machine: strong on Indonesian and 29
+#               other languages, and kept to the languages named below.
+#               About 1 GB to download (the settings window or
+#               `gesit setup --qwen` does it) and 1.5 GB of memory; see
+#               qwen_model for the larger one.
+#   "parakeet"  NVIDIA Parakeet Unified English 0.6B, on this machine:
+#               English only, quick, with punctuation and capitals. About
+#               450 MB to download (the settings window or
+#               `gesit setup --parakeet` does it) and 600 MB of memory.
+#   "endpoint"  the OpenAI-compatible service at stt_base_url
+# Left out: "endpoint" when stt_base_url is set, "whisper" otherwise.
+# engine = "whisper"
+# Run the speech model on the graphics card. How much quicker that is
+# depends on the card and the engine: try it and compare.
+# Qwen3-ASR and Parakeet take another copy of their server for it (Vulkan;
+# the settings window downloads it); Whisper needs a Gesit built for it, see
+# Build in the README. Where it cannot be used the processor does the work.
+gpu = false
+# gpu_device = 0       # which card, counted from 0, when there are several
+#                      # (Whisper and Parakeet; Qwen3-ASR's server chooses)
+# The whisper.cpp model: a name from
+# https://huggingface.co/ggerganov/whisper.cpp (downloaded once) or the path
+# of a .bin file. Bigger hears better and answers later: tiny-q5_1 (32 MB),
+# base-q5_1 (60 MB), small-q5_1 (190 MB), medium-q5_0 (539 MB),
+# large-v3-turbo-q5_0 (574 MB).
+model = "base-q5_1"
+# The Qwen3-ASR model: "0.6b", or "1.7b" for the larger one, which is
+# 2.5 GB to download (`gesit setup --qwen-1.7b`), takes about twice as long
+# and about 3 GB of memory.
+# qwen_model = "0.6b"
+language = ""          # the languages you speak: "en", or several as "en,id".
+                       # One is quickest; several limit what may be detected;
+                       # empty detects any language. Whisper and Qwen3-ASR
+                       # keep to them
+# A word every request must open with, e.g. "computer": then only
+# "computer, open the browser" is acted on. Empty acts on everything said.
+wake_word = ""
+# Names and terms to expect, besides the installed applications' names
+# and the words Gesit learned (see [memory]): people, projects, commands.
+vocabulary = ""
+# Which microphone to use, by the name the system knows it by (the Voice
+# page lists them). Empty follows the system's default input, also when
+# that changes.
+microphone = ""
+# For engine = "endpoint": any OpenAI-compatible /audio/transcriptions service.
+# stt_base_url = "https://api.openai.com/v1"
+# stt_api_key_env = "OPENAI_API_KEY"
+stt_model = "whisper-1"  # the model that service is asked for
+silence_ms = 700       # silence that ends what you said
+speculate = true       # start working during the pause, before you are done
+speculate_ms = 250     # silence after which that head start begins
+threshold = 0.015      # the quietest microphone level that can count as
+                       # speech, 0 to 1. A steady noise in the room, also a
+                       # louder one, is learned and left out by itself
+
+# What Gesit hears besides your requests. All off until you turn it on,
+# here, on the Meetings page, or by saying so ("show captions",
+# "translate that into Indonesian", "I am in a meeting").
+#
+# Gesit has three modes, chosen in the tray, the panel, the Meetings page, with
+# `gesit mode assistant|meeting|coding` or by saying so. It always starts as
+# the assistant.
+#   assistant  what you say is a request, and gets done
+#   meeting    what is said is written down; a panel that stays on top shows
+#              what you can answer and words what you say or type in the
+#              meeting's language; Gesit acts only when called by name
+#   coding     the panel shows the code to write for what is asked or on your
+#              screen; Gesit acts only when called by name
+[hearing]
+computer = false       # listen to what the computer plays: a call, a video.
+                       # The last minutes go along with each request, so you
+                       # can ask about what was said. Linux only so far
+captions = false       # show it as text on the bar, a sentence at a time
+translate = ""         # a language, such as "Indonesian": captions are shown
+                       # in it, and in a meeting you are told in it what a
+                       # suggested reply means. Each line goes to your quick
+                       # model to be translated
+meeting_language = "English"   # the language meetings are held in: what you
+                       # can say is worded in it
+reply = "suggest"      # help with answers in a meeting. "suggest": when you
+                       # are asked something, show what you can answer, and
+                       # word what you say yourself. "translate": only word
+                       # what you say or type. "off": only write down
+transcript = true      # show the conversation in the panel as it goes
+
+# What Gesit keeps between requests, in ~/.local/share/gesit/memory.md: a
+# text file you can read and edit.
+[memory]
+learn = true           # let it write down what helps next time: your name,
+                       # what you prefer, words it misheard. Never passwords
+# Also give it the memory notes Claude Code keeps on this computer, which
+# T3 Code uses too. Unset: yes when the provider is Claude Code, which
+# reads them anyway; no for every other model.
+# shared = true
+
+[app]
+name = "Gesit"         # what the assistant is called. In a meeting, and when
+                       # no wake word is set, this is the word to call it by
+theme = "quiet"        # how the bar looks: "quiet" (plain, dark), "paper"
+                       # (plain, light) or "aurora" (flowing colour, a glow)
+close_to_tray = true   # closing the settings window leaves Gesit in the tray;
+                       # false: closing the window quits Gesit
+# What Gesit hears and does shows in a small bar at the edge of the screen,
+# which clicks pass through. false: desktop notifications instead.
+overlay = true
+overlay_position = "bottom"   # or "top"
+
+[camera]
+device = "/dev/video0"
