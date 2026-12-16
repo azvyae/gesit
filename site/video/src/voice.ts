@@ -2,6 +2,9 @@
 import type { Tongue } from "./script";
 import heard from "./sounds.json";
 
+/** The web films' recordings and the X film's. */
+export type Recording = Tongue | "x";
+
 export interface Mouth {
     /** 0 is closed, 1 is a wide "a". */
     open: number;
@@ -54,7 +57,7 @@ interface Sound {
     to: number;
     name: string;
 }
-const read = (tongue: Tongue): Sound[] =>
+const read = (tongue: Recording): Sound[] =>
     heard[tongue].sounds.map(([name, at, last], n, all) => {
         const next = Number(all[n + 1]?.[1] ?? Number(at) + 0.3);
         // A vowel is held until the next sound; a word's end lets go sooner.
@@ -65,12 +68,12 @@ const read = (tongue: Tongue): Sound[] =>
             to: Math.min(next - 0.03, Number(at) + held + (last ? 0.04 : 0)),
         };
     });
-const sounds = { en: read("en"), id: read("id") };
+const sounds = { en: read("en"), id: read("id"), x: read("x") };
 
 const around = [-0.06, -0.045, -0.03, -0.015, 0, 0.015, 0.03, 0.045, 0.06];
 
 /** The mouth at a second of the recording. Neighbouring sounds blend, but lips that must meet do meet. */
-export const mouthAt = (tongue: Tongue, at: number): Mouth => {
+export const mouthAt = (tongue: Recording, at: number): Mouth => {
     const sum = { open: 0, teeth: 0, tongue: 0, wide: 0 };
     let weights = 0;
     for (const d of around) {
@@ -96,5 +99,5 @@ export const mouthAt = (tongue: Tongue, at: number): Mouth => {
 };
 
 /** 0 to 1, every 30 ms of the recording. */
-export const loudness = (tongue: Tongue, at: number) =>
+export const loudness = (tongue: Recording, at: number) =>
     heard[tongue].loud[Math.round(at / 0.03)] ?? 0;

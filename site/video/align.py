@@ -14,25 +14,49 @@ import torchaudio
 
 here = Path(__file__).parent
 
-# Start and end in the recording (as in src/script.ts), and the line spelled as it sounds.
+# Start and end in the recording (as in src/script.ts and, for "x", src/quick.tsx), and the line spelled as it sounds.
 LINES = {
 "en":[
- (0.8,5.5,"samtaims wan smol thing on yor kampyuter teiks a dazen kliks and thri difrent eps"),
- (5.6,8.85,"wel nau ther iz gesit yu jast sei it"),
- (10.22,14.95,"sei yu ask it tu open the kalkyuleiter and ed wan twenti eit and siksti for"),
- (15.38,20.6,"gesit luks at yor skrin opens thi ep and taips for yu thi anser iz wan nainti tu"),
- (20.86,27.0,"wen a step iz riski laik deliting failz gesit stops and asks ferst yu meik the kol"),
- (27.31,31.9,"yor vois bikamz tekst on yor oun kampyuter and yu chuz thi ei ai model bihaind it"),
- (32.22,39.5,"gesit iz fri and open sors for windouz mek and linuks daunloud it nau at gesit dot azvya dot dev"),
+ (0.09,4.49,"samtaims wan smol thing on yor kampyuter teiks a dazen kliks and thri difrent eps"),
+ (4.78,7.74,"wel nau ther iz gesit yu jast sei it"),
+ (8.11,11.29,"sei yu ask it tu open the kalkyuleiter and ed wan twenti eit and siksti for"),
+ (11.63,16.0,"gesit luks at yor skrin opens thi ep and taips for yu thi anser wan nainti tu"),
+ (16.66,21.84,"wen a step iz riski laik deliting failz gesit stops and asks ferst yu meik the kol"),
+ (22.32,26.13,"yor vois bikamz tekst on yor oun kampyuter and yu chuz thi ei ai model bihaind it"),
+ (26.45,29.78,"and gesit iz fri and open sors for windouz mek and linuks"),
 ],
 "id":[
- (0,5.83,"buat satu hal kecil di leptop kadang kamu harus klik belasan kali dan pindah pindah aplikasi"),
- (5.87,9.2,"nah sekarang ada gesit kamu tinggal ngomong"),
- (9.33,16.15,"misalnya kamu minta dia buka kalkulator terus tambahin seratus dua puluh delapan sama enam puluh empat"),
- (16.36,22.3,"gesit lihat layarmu buka aplikasinya lalu ngetik sendiri hasilnya seratus sembilan puluh dua"),
- (22.6,28.7,"kalau langkahnya berisiko misalnya hapus fail gesit berhenti dan nanya dulu kamu yang mutusin"),
- (28.75,34.05,"suaramu diubah jadi teks di komputermu sendiri dan model ei ai nya bebas kamu pilih"),
- (34.25,41.7,"gesit gratis dan open sors buat windous mek dan linuks unduh sekarang di gesit titik azvya titik dev"),
+ (0.04,4.35,"buat satu hal kecil di leptop kadang kamu harus klik belasan kali dan pindah pindah aplikasi"),
+ (4.63,7.53,"nah sekarang ada gesit kamu tinggal ngomong"),
+ (7.75,12.04,"misalnya kamu minta dia buka kalkulator terus tambahin seratus dua puluh delapan sama enam puluh empat"),
+ (12.4,17.0,"gesit lihat layarmu buka aplikasinya lalu ngetik sendiri hasilnya seratus sembilan puluh dua"),
+ (17.43,21.93,"kalau langkahnya berisiko misalnya hapus fail gesit berhenti dan nanya dulu kamu yang mutusin"),
+ (22.36,26.33,"suaramu diubah jadi teks di komputermu sendiri dan model ei ai nya bebas kamu pilih"),
+ (26.65,30.38,"dan gesit gratis open sors buat windous mek dan linuks"),
+],
+"x":[
+ (0.15,6.33,"open a folder skrol serch kopi peist seiv as ug hu has taim for that"),
+ (6.68,8.22,"there iz an izier wei"),
+ (8.55,10.68,"mit gesit yu jast sei it"),
+ (11.02,13.35,"open the kalkyuleiter and ed wan twenti eit and siksti for"),
+ (13.63,14.77,"bum wan nainti tu"),
+ (15.29,16.11,"rineim failz"),
+ (16.22,17.01,"swich tu dark moud"),
+ (17.18,17.81,"open yor nouts"),
+ (17.95,18.67,"plei sam myuzik"),
+ (18.88,19.65,"faind that resipi"),
+ (20.01,21.45,"iven rait a thenk yu nout"),
+ (21.79,23.45,"iz it riski it asks yu ferst"),
+ (23.77,25.78,"and it werks with thi ei ai yu olredi hev"),
+ (26.01,26.67,"klod koud"),
+ (26.71,27.3,"koudeks"),
+ (27.34,27.97,"open koud"),
+ (27.99,28.75,"antigreviti"),
+ (28.8,29.73,"an ei pi ai ki"),
+ (29.8,30.95,"iven a loukal model"),
+ (31.21,32.67,"windouz mek and linuks"),
+ (32.88,33.97,"fri and open sors"),
+ (34.3,35.5,"vizit this link for informeishen"),
 ]}
 
 bundle = torchaudio.pipelines.MMS_FA

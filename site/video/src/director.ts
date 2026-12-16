@@ -66,7 +66,7 @@ const parts: Record<Name, readonly (readonly [number, Pose])[]> = {
             },
         ],
         [
-            0.5,
+            0.62,
             {
                 ...calm,
                 brow: 0.5,
@@ -118,7 +118,7 @@ const parts: Record<Name, readonly (readonly [number, Pose])[]> = {
             },
         ],
         [
-            0.62,
+            0.72,
             {
                 ...calm,
                 brow: 1,
@@ -143,7 +143,7 @@ const parts: Record<Name, readonly (readonly [number, Pose])[]> = {
             },
         ],
         [
-            0.4,
+            0.46,
             {
                 ...calm,
                 brow: 0.2,
@@ -194,7 +194,7 @@ const parts: Record<Name, readonly (readonly [number, Pose])[]> = {
             },
         ],
         [
-            0.52,
+            0.38,
             {
                 ...calm,
                 brow: 0.5,
@@ -207,7 +207,7 @@ const parts: Record<Name, readonly (readonly [number, Pose])[]> = {
             },
         ],
         [
-            0.8,
+            0.74,
             {
                 ...calm,
                 brow: 0.8,

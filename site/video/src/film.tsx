@@ -9,6 +9,7 @@ import {
     staticFile,
     useCurrentFrame,
 } from "remotion";
+import { icons } from "../../src/icons";
 import { director } from "./director";
 import { Host } from "./host";
 import { fps, type Name, scenes, seconds, type Tongue, words } from "./script";
@@ -331,7 +332,7 @@ export const Mark = ({ size, frame }: { size: number; frame: number }) => (
 
 const Named = ({ tongue, length }: Scene) => {
     const frame = useCurrentFrame();
-    const second = Math.round(length * 0.5);
+    const second = Math.round(length * 0.64);
     return (
         <Centre style={{ background: court, gap: 40 }}>
             <div
@@ -416,9 +417,9 @@ const keys = "789+456-123x0.C=".split("");
 const Work = ({ tongue, length }: Scene) => {
     const frame = useCurrentFrame();
     const w = words[tongue];
-    const open = Math.round(length * 0.2);
-    const typing = Math.round(length * 0.36);
-    const answer = Math.round(length * 0.62);
+    const open = Math.round(length * 0.24);
+    const typing = Math.round(length * 0.42);
+    const answer = Math.round(length * 0.75);
     const typed = "128+64".split("");
     const gap = (answer - typing - 16) / typed.length;
     const at = (n: number) => typing + n * gap;
@@ -521,8 +522,8 @@ const Work = ({ tongue, length }: Scene) => {
 const Asks = ({ tongue, length }: Scene) => {
     const frame = useCurrentFrame();
     const w = words[tongue];
-    const pick = Math.round(length * 0.16);
-    const ask = Math.round(length * 0.42);
+    const pick = Math.round(length * 0.22);
+    const ask = Math.round(length * 0.47);
     const deny = Math.round(length * 0.82);
     const done = frame >= deny;
     const button: CSSProperties = {
@@ -779,77 +780,81 @@ const Own = ({ tongue, length }: Scene) => {
 
 const End = ({ tongue, length }: Scene) => {
     const frame = useCurrentFrame();
-    const w = words[tongue];
     const systems = [
-        ["Windows", ".exe"],
-        ["Mac", ".dmg"],
-        ["Linux", ".deb .rpm .AppImage"],
+        ["Windows", ".exe", icons.windows],
+        ["Mac", ".dmg", icons.apple],
+        ["Linux", ".deb .rpm .AppImage", icons.linux],
     ] as const;
-    const address = Math.round(length * 0.55);
     return (
         <AbsoluteFill
             style={{ background: court, padding: "110px 110px 110px 170px" }}
         >
-            <div style={{ alignItems: "center", display: "flex", gap: 40 }}>
-                <Mark frame={frame} size={150} />
-                <span style={{ ...heavy, fontSize: 130 }}>Gesit</span>
+            <div
+                style={{
+                    alignItems: "center",
+                    display: "flex",
+                    gap: 40,
+                    transform: `translateY(${(1 - land(frame, Math.round(length * 0.35), true)) * 330}px)`,
+                }}
+            >
+                <Mark frame={frame} size={170} />
+                <span style={{ ...heavy, fontSize: 150 }}>Gesit</span>
                 <span
                     style={{
                         ...heavy,
                         color: held,
-                        fontSize: 62,
+                        fontSize: 56,
                         marginLeft: "auto",
+                        transform: `scale(${land(frame, Math.round(length * 0.14))})`,
+                        transformOrigin: "100% 50%",
+                        whiteSpace: "nowrap",
                     }}
                 >
-                    {w.free}
+                    {words[tongue].free}
                 </span>
             </div>
             <div
                 style={{
                     display: "grid",
                     gap: 34,
-                    gridTemplateColumns: "1fr 1fr 1.35fr",
-                    marginTop: 80,
+                    gridTemplateColumns: "1fr 1fr 1.2fr",
+                    marginTop: 90,
                 }}
             >
-                {systems.map(([name, files], n) => (
+                {systems.map(([name, files, path], n) => (
                     <div
                         key={name}
                         style={{
                             background: line,
                             borderRadius: 12,
                             color: ink,
-                            padding: "40px 42px",
-                            transform: `translateY(${(1 - land(frame, Math.round(length * 0.2) + n * 9)) * 900}px)`,
+                            height: 560,
+                            padding: "64px 42px",
+                            transform: `translateY(${(1 - land(frame, Math.round(length * 0.38) + n * 14)) * 900}px)`,
                         }}
                     >
-                        <div style={{ ...heavy, fontSize: 74 }}>{name}</div>
+                        <svg
+                            aria-hidden="true"
+                            height={210}
+                            viewBox="0 0 24 24"
+                        >
+                            <path d={path} fill={ink} />
+                        </svg>
+                        <div style={{ ...heavy, fontSize: 84, marginTop: 40 }}>
+                            {name}
+                        </div>
                         <div
                             style={{
-                                fontSize: 44,
+                                fontSize: 42,
                                 fontWeight: 600,
-                                marginTop: 22,
+                                marginTop: 18,
+                                whiteSpace: "nowrap",
                             }}
                         >
                             {files}
                         </div>
                     </div>
                 ))}
-            </div>
-            <div
-                style={{
-                    ...heavy,
-                    background: ink,
-                    border: `8px solid ${line}`,
-                    borderRadius: 12,
-                    fontSize: 128,
-                    marginTop: 70,
-                    padding: "36px 0 44px",
-                    textAlign: "center",
-                    transform: `translateY(${(1 - land(frame, address)) * 900}px)`,
-                }}
-            >
-                gesit.azvya.dev
             </div>
         </AbsoluteFill>
     );
@@ -991,7 +996,7 @@ export const Film = ({ tongue }: { tongue: Tongue }) => {
                     interpolate(
                         frame,
                         [0, 12, total - 60, total - 25, total - 1],
-                        [0, 0.085, 0.085, 0.16, 0],
+                        [0, 0.28, 0.28, 0.5, 0],
                         clamp,
                     )
                 }
