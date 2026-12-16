@@ -1,0 +1,25 @@
+/** One page that answers one search. It exists in one language only. */
+export interface Guide {
+    slug: string;
+    /** Short name for links. */
+    label: string;
+    title: string;
+    description: string;
+    h1: string;
+    lead: string;
+    /** Which of the three moving pictures stands beside the heading. */
+    demo: "say" | "ask" | "local";
+    sections: readonly {
+        h2: string;
+        p: readonly string[];
+        steps?: readonly string[];
+        table?: {
+            head: readonly string[];
+            rows: readonly (readonly string[])[];
+        };
+    }[];
+    faq: readonly { q: string; a: string }[];
+    sources?: readonly { name: string; url: string }[];
+    /** Slugs of pages to read next, in the same language. */
+    next: readonly string[];
+}

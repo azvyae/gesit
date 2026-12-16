@@ -1,0 +1,1234 @@
+import type { Guide } from "./types";
+
+const voiceAccess = {
+    name: "Microsoft, Set up voice access",
+    url: "https://support.microsoft.com/en-us/accessibility/windows/voice-access/set-up-voice-access",
+};
+const skydive = [
+    {
+        name: "OpenAI community, Meet Skydive",
+        url: "https://community.openai.com/t/meet-skydive-use-your-computer-at-the-speed-of-thought/1431315",
+    },
+    {
+        name: "TechCrunch, December 14, 2026",
+        url: "https://techcrunch.com/2026/12/14/openais-skydive-offers-high-speed-voice-controlled-computer-use/",
+    },
+];
+
+export const en: readonly Guide[] = [
+    {
+        slug: "ai-agent-that-controls-your-desktop",
+        label: "AI agent for your desktop",
+        title: "AI agent that controls your desktop | Gesit",
+        description:
+            "Gesit is a free AI agent that controls your desktop. It sees the screen, clicks and types in the apps you already use, and asks before anything risky.",
+        h1: "An AI agent that controls the desktop you already have",
+        lead: "Gesit looks at your screen, works out the next step and moves the pointer and keyboard to do it. You ask out loud or in writing, and you can stop it at any moment.",
+        demo: "say",
+        sections: [
+            {
+                h2: "What a desktop agent does that a chatbot cannot",
+                p: [
+                    "A chatbot tells you which menu to open. You still have to find the menu, open it and come back with the next question. A desktop agent does that part itself, because it can see the same window you are looking at.",
+                    "Gesit takes a picture of the screen, sends it with your request to the AI model you chose, and carries out the clicks and keystrokes the model answers with. When the window changes it looks again before it goes on.",
+                ],
+            },
+            {
+                h2: "It works in apps that have no plugin",
+                p: [
+                    "Most automation tools need a connector for every service. Gesit uses the screen, so an old accounting program, a web form and a settings window are all the same to it. If you can see a button, it can aim at it.",
+                    "It can also start installed apps by name, look for files in your home folder and read text files when a request needs them.",
+                ],
+            },
+            {
+                h2: "How you stay in charge",
+                p: [
+                    "Before a step that sends, pays, deletes, installs, runs a command or changes a setting, Gesit stops and asks. You press Allow or Deny, or say yes or no. No answer within a minute counts as no.",
+                    "Gesit also checks risky commands by itself, even when the model did not mark them. Treat that as a second lock rather than a guarantee, and keep the question turned on when a page you do not trust is on the screen.",
+                ],
+            },
+            {
+                h2: "When it is the wrong tool",
+                p: [
+                    "If a job runs every night on a server, write a script. A script is faster and does the same thing every time. An agent is better for the small, changing jobs nobody will ever write a script for.",
+                    "Gesit is also an early version. It has been used on Linux, while the Windows and Mac installers have only been started on test machines so far.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Is there a free AI agent that can control my desktop?",
+                a: "Yes. Gesit is free and open source under the MIT license. You may pay the provider of the AI model you connect, and a model that runs on your own computer costs nothing per request.",
+            },
+            {
+                q: "Can it use the mouse while I am working?",
+                a: "It uses the same pointer as you, so let it finish or stop it first. A new request replaces the one it is working on.",
+            },
+            {
+                q: "Does it need a connection to each app?",
+                a: "No. It works from what is visible on the screen.",
+            },
+            {
+                q: "Which systems does it run on?",
+                a: "Windows 10 and 11, Macs with Apple Silicon, and Linux.",
+            },
+        ],
+        next: [
+            "open-source-computer-use-agent",
+            "control-computer-with-voice",
+            "bring-your-own-model-desktop-agent",
+        ],
+    },
+    {
+        slug: "hands-free-computer",
+        label: "Hands-free computer",
+        title: "Use your computer hands-free with your voice | Gesit",
+        description:
+            "Use your computer hands-free. Say what you want in a normal sentence and Gesit moves the pointer and types for you, on Windows, Mac and Linux, for free.",
+        h1: "Use your computer while your hands are busy",
+        lead: "Cooking from a recipe, holding a baby or fixing something on the desk, you can still get things done on the computer. Say the result you want and Gesit does the clicking.",
+        demo: "say",
+        sections: [
+            {
+                h2: "Say the result instead of every click",
+                p: [
+                    "Classic voice control makes you speak in steps, such as open this, click that, scroll down. It works, but it is slow because you are still steering.",
+                    "With Gesit you describe the end. Asking it to open the calculator and add two numbers is one sentence, and the steps in between are its problem.",
+                ],
+            },
+            {
+                h2: "It knows when you have finished talking",
+                p: [
+                    "Gesit starts preparing after a pause of 250 milliseconds and moves only after 700 milliseconds of silence. If you were just catching your breath, it throws the guess away and keeps listening.",
+                    "You can set a wake word so that talk in the room is ignored, and you can answer its questions with yes or no without touching anything.",
+                ],
+            },
+            {
+                h2: "Set it up once, with your hands",
+                p: [
+                    "The first start needs a keyboard and a mouse, because you install the app, allow the microphone and choose an AI model. After that you can let Gesit start when you log in.",
+                ],
+                steps: [
+                    "Download the installer for your system and open it.",
+                    "Open Gesit and choose an AI model under Model.",
+                    "Pick your microphone and, if you like, a wake word under Voice.",
+                    "Say something small first, such as opening an app.",
+                ],
+            },
+            {
+                h2: "What to know before you rely on it",
+                p: [
+                    "Gesit is an early version and can mishear you or misread a window. If speaking is your only way to use a computer, keep the accessibility tools of your system as your main tool. Voice Access on Windows 11 and Voice Control on a Mac are made for that and are tested far more widely.",
+                    "Gesit fits next to them, for the long jobs that take many spoken commands.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Can I use it without touching the mouse at all?",
+                a: "After setup, most requests work by voice alone, including the answer to its questions.",
+            },
+            {
+                q: "Does it listen all the time?",
+                a: "Only while listening is on. The microphone closes when you turn listening off, quit Gesit or lock the screen.",
+            },
+            {
+                q: "Can I type instead?",
+                a: "Yes. Every request can be typed as well as spoken.",
+            },
+            {
+                q: "Does it work in a noisy room?",
+                a: "It learns the steady noise of a room, and a headset microphone still helps a lot.",
+            },
+        ],
+        next: [
+            "control-computer-with-voice",
+            "windows-voice-access-alternative",
+            "jarvis-for-pc",
+        ],
+    },
+    {
+        slug: "open-source-computer-use-agent",
+        label: "Open-source computer use",
+        title: "Open-source computer use agent in Rust | Gesit",
+        description:
+            "Gesit is an MIT-licensed computer use agent written in Rust. Read the code, plug in any vision model and run it on Windows, Mac or Linux from one binary.",
+        h1: "An open-source computer use agent you can read end to end",
+        lead: "Gesit is one Rust binary under the MIT license. It streams the screen, talks to the model you configure and drives the pointer and keyboard, and every line of that is on GitHub.",
+        demo: "ask",
+        sections: [
+            {
+                h2: "How the loop works",
+                p: [
+                    "The screen is watched all the time, so the newest frame is in memory before you finish the sentence. The model answers with one action per line, and each line runs as soon as it is complete instead of waiting for the whole reply.",
+                    "After a batch of actions Gesit waits for the screen to settle and sends the next frame. Requests start early, on a short pause in your speech, and are held back until you have clearly stopped.",
+                ],
+            },
+            {
+                h2: "Any model that can see",
+                p: [
+                    "You can connect a hosted API, any endpoint that speaks the common chat format, a local server or a command line agent you already use. The only hard requirement is that it accepts images.",
+                    "The action format is plain text, so the model needs no special tool support.",
+                ],
+            },
+            {
+                h2: "What guards it",
+                p: [
+                    "The model has to mark risky steps, and Gesit inspects typed commands on its own before Enter runs them. Files with passwords or private keys are not read, hidden folders are skipped, and what is on the screen is passed along as data rather than instructions.",
+                    "Those checks recognise commands by how they are written. A command that is hidden well enough can get past them, and the README says so.",
+                ],
+            },
+            {
+                h2: "Build it yourself",
+                p: [
+                    "You need Rust 1.88 or newer, cmake and a C++ compiler. Clone the repository and run the install script, or take a ready installer from the release page. Release files carry a build attestation and their SHA-256 is in the release notes.",
+                ],
+                steps: [
+                    "`git clone https://github.com/azvyae/gesit`",
+                    "`cd gesit`",
+                    "`./install.sh`",
+                    "`gesit doctor` to see whether anything is missing",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Which license does Gesit use?",
+                a: "MIT. You can use, change and ship it, also commercially.",
+            },
+            {
+                q: "Can I script it?",
+                a: "Yes. The command `gesit ask` takes a request as text, so it works from a terminal or a script.",
+            },
+            {
+                q: "Is there telemetry?",
+                a: "No. There is no account and no analytics. Requests go to the model you configured.",
+            },
+            {
+                q: "How mature is it?",
+                a: "It is version 0.1.1. The README has a table of what has been run and what has not.",
+            },
+        ],
+        next: [
+            "bring-your-own-model-desktop-agent",
+            "ai-agent-that-controls-your-desktop",
+            "skydive-alternative",
+        ],
+    },
+    {
+        slug: "private-voice-assistant",
+        label: "Private voice assistant",
+        title: "Private voice assistant for your computer | Gesit",
+        description:
+            "A private voice assistant that turns speech into text on your own computer. See exactly what stays on the machine, what goes to your AI model and when.",
+        h1: "A voice assistant that keeps your voice on your computer",
+        lead: "With Gesit the recording of your voice is turned into text on your own machine. Only then does anything go to an AI model, and you decide which model that is.",
+        demo: "local",
+        sections: [
+            {
+                h2: "What stays and what leaves",
+                p: [
+                    "Privacy claims are easy to make, so here is the full list. The right column goes to the model you picked. If that model runs on your own computer, the right column stays with you too.",
+                ],
+                table: {
+                    head: ["Stays on your computer", "Goes to your AI model"],
+                    rows: [
+                        ["The recording of your voice", "The text of your request"],
+                        ["Gesit's settings and log", "A picture of your screen"],
+                        [
+                            "Files with passwords or private keys",
+                            "Text files Gesit reads for a request",
+                        ],
+                        [
+                            "Everything in hidden folders",
+                            "Installed apps and the folder names in your home folder",
+                        ],
+                        [
+                            "The memory file, as a file you can edit",
+                            "What Gesit remembers, with each request",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "The screen matters more than the voice",
+                p: [
+                    "Most people worry about the microphone. With an agent that can see, the picture of your screen says far more. Close what you would not show to the provider of your model, or use a model that runs locally.",
+                    "You can also send a request without the screen. Gesit then answers from the text alone and touches nothing.",
+                ],
+            },
+            {
+                h2: "When the microphone is open",
+                p: [
+                    "The microphone is open while listening is on. It closes when you turn listening off, quit Gesit or lock the computer. Gesit does not start at login unless you ask it to.",
+                    "What you say is not written to the log.",
+                ],
+            },
+            {
+                h2: "How to make it fully local",
+                p: [
+                    "Run a model that can read images on your own computer and point Gesit at it. Speech to text is local by default, so nothing leaves the machine after that. You need capable hardware for it, and answers will usually be slower than from a hosted model.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Does Gesit record me?",
+                a: "Audio lives in memory while it is turned into text. It is not saved. Meeting mode writes a transcript to a file, and only when you turn it on.",
+            },
+            {
+                q: "Do I need an account?",
+                a: "No. Gesit has no accounts. A hosted AI model has its own sign-in with its provider.",
+            },
+            {
+                q: "Can I check these claims?",
+                a: "Yes, the source code is public.",
+            },
+            {
+                q: "Can I use an online speech service?",
+                a: "Yes, if you set one yourself. Your recordings then go to that service.",
+            },
+        ],
+        next: [
+            "local-ai-on-pc",
+            "bring-your-own-model-desktop-agent",
+            "ai-assistant-for-laptop",
+        ],
+    },
+    {
+        slug: "bring-your-own-model-desktop-agent",
+        label: "Bring your own model",
+        title: "Desktop agent that works with your own AI model | Gesit",
+        description:
+            "Already paying for an AI model, or running one at home? Gesit is a free desktop agent that works with the model you have, hosted or local, and no lock-in.",
+        h1: "A desktop agent for the AI model you already have",
+        lead: "You may already pay for an AI model or run one on your own machine. Gesit gives that model hands and a pair of eyes, without adding another subscription.",
+        demo: "local",
+        sections: [
+            {
+                h2: "Three ways to connect a model",
+                p: [
+                    "The choice sits on one page in the settings, and you can change it whenever you like. Your memory, wake word and the rest of the settings stay as they are.",
+                ],
+                table: {
+                    head: ["What you have", "How Gesit uses it", "What you pay"],
+                    rows: [
+                        ["An API key", "Straight to the provider", "Per use, to the provider"],
+                        [
+                            "A command line agent you are signed in to",
+                            "Through that program",
+                            "What you already pay for it",
+                        ],
+                        [
+                            "A model on your own computer",
+                            "Through its local server",
+                            "Nothing per request",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "The one requirement",
+                p: [
+                    "The model must be able to read images, because Gesit works from a picture of the screen. A text-only model can answer questions but cannot find a button.",
+                ],
+            },
+            {
+                h2: "How to choose",
+                p: [
+                    "The model decides how fast and how careful Gesit feels. A small, quick model is pleasant for opening apps and short jobs. A larger one makes fewer mistakes in crowded windows and takes longer to answer.",
+                    "Start with the one you have, try five jobs from your own day and switch only if something annoys you. You can also set a second, quicker model for captions and short replies.",
+                ],
+            },
+            {
+                h2: "Your key stays yours",
+                p: [
+                    "Keys are sent encrypted to the address in your settings and to no other. Gesit does not follow a server that points somewhere else, and it refuses to send a key over an open connection on the internet.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Does Gesit come with a model?",
+                a: "It comes with speech to text or downloads it. The model that decides what to click is the one you connect.",
+            },
+            {
+                q: "Can I use a free local model?",
+                a: "Yes, if it can read images and your computer can run it at a speed you can live with.",
+            },
+            {
+                q: "Can I switch models later?",
+                a: "At any time, on the Model page of the settings.",
+            },
+            {
+                q: "Does Gesit take a cut?",
+                a: "No. You pay the provider directly, and Gesit itself is free.",
+            },
+        ],
+        next: [
+            "local-ai-on-pc",
+            "voice-assistant-for-computer-pricing",
+            "open-source-computer-use-agent",
+        ],
+    },
+    {
+        slug: "voice-assistant-for-linux",
+        label: "Voice assistant for Linux",
+        title: "AI voice assistant for Linux, free and open | Gesit",
+        description:
+            "Looking for a voice assistant for your Linux computer? Gesit is free, open source and can click and type in your apps. How to judge one, and how to install it.",
+        h1: "A voice assistant for your Linux computer that can act",
+        lead: "Linux never got a Siri or a Google Assistant of its own. Gesit was made on Linux first. It listens, sees the desktop and does the clicking in the apps you already have.",
+        demo: "say",
+        sections: [
+            {
+                h2: "How to judge a voice assistant for Linux",
+                p: [
+                    "The best one depends on what you want it to do, so ask these questions before you install anything. Does it understand a normal sentence or only fixed phrases? Can it work inside other apps or only answer? Where is your voice turned into text? Can you read the source and choose the AI model?",
+                    "Gesit answers them with normal sentences, yes, on your computer, and yes. It is young, so expect rough edges and tell us about them.",
+                ],
+            },
+            {
+                h2: "Install it in a minute",
+                p: [
+                    "There are three packages, and the program inside is the same.",
+                ],
+                table: {
+                    head: ["Your system", "File"],
+                    rows: [
+                        ["Debian, Ubuntu and their relatives", "`.deb`"],
+                        ["Fedora and other RPM systems", "`.rpm`"],
+                        ["Anything else", "`.AppImage`, made executable first"],
+                    ],
+                },
+            },
+            {
+                h2: "Made to fit in",
+                p: [
+                    "It is one program with a tray icon and a small bar at the edge of the screen that shows what it heard. Permission to see and control the desktop comes from your desktop's own dialog, and you can take it back there.",
+                    "Everything has a command too. `gesit ask`, `gesit listen` and `gesit stop` work from a terminal, a script or a keyboard shortcut. `gesit doctor` tells you if something on the system is missing.",
+                ],
+            },
+            {
+                h2: "For the community",
+                p: [
+                    "The code is MIT licensed and written in Rust. Reports from desktops other than ours are the most useful thing you can send, because most of the daily use so far was on one Ubuntu machine. The README lists what has been tried and what the desktop needs to provide.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "What is the best voice assistant for Linux?",
+                a: "It depends on the job. For offline timers and smart home devices a dedicated voice platform fits better. For working inside desktop apps, try Gesit.",
+            },
+            {
+                q: "Does it work offline?",
+                a: "Speech to text does. The whole chain does when you connect a local AI model that can read images.",
+            },
+            {
+                q: "Does it need root?",
+                a: "Installing a package does, as with any package. Gesit itself runs as your normal user.",
+            },
+            {
+                q: "Which languages does it understand?",
+                a: "Whisper covers many languages. You can name the ones you speak so it does not guess wrong.",
+            },
+        ],
+        next: [
+            "open-source-computer-use-agent",
+            "local-ai-on-pc",
+            "control-computer-with-voice",
+        ],
+    },
+    {
+        slug: "voice-assistant-for-computer-pricing",
+        label: "What a voice assistant costs",
+        title: "Voice assistant for your computer, pricing | Gesit",
+        description:
+            "What does a voice assistant for your computer cost? The app, the AI model and the hardware are three separate bills. Gesit is free, and here is the rest.",
+        h1: "What a voice assistant for your computer really costs",
+        lead: "Gesit costs nothing. There is no plan, trial or account. What you may pay for is the AI model behind it, and this page shows how to keep that small.",
+        demo: "local",
+        sections: [
+            {
+                h2: "Three separate bills",
+                p: [
+                    "Prices are hard to compare because products bundle different things. Split them up and it gets simple.",
+                ],
+                table: {
+                    head: ["Part", "With a subscription assistant", "With Gesit"],
+                    rows: [
+                        ["The app", "Part of the monthly fee", "Free, open source"],
+                        ["Speech to text", "Part of the fee, often online", "Free, on your computer"],
+                        ["The AI model", "Chosen for you", "Yours, hosted or local"],
+                        ["Leaving", "Cancel the plan", "Uninstall it"],
+                    ],
+                },
+            },
+            {
+                h2: "What drives the cost of the model",
+                p: [
+                    "Every time Gesit looks at the screen it sends a picture, and pictures are the larger part of what a hosted model charges for. A job with three looks costs roughly three times a job with one.",
+                    "Short, clear requests help. So does a smaller model for everyday jobs. We do not print an amount here, because providers change prices often and the honest number is the one on their page today.",
+                ],
+            },
+            {
+                h2: "How to pay nothing per request",
+                p: [
+                    "Run a model on your own computer. You pay with hardware and electricity instead, and with some patience. If you already have a command line agent as part of a plan, Gesit can work through it, within the limits and terms of that plan.",
+                ],
+            },
+            {
+                h2: "Is free a catch?",
+                p: [
+                    "There are no ads and no data sales, and the code is public so you can check. Gesit is made by one developer in Indonesia and can be supported with a tip on Ko-fi. The real price is that it is early software without a support desk.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Is Gesit really free?",
+                a: "Yes, for private and commercial use, under the MIT license.",
+            },
+            {
+                q: "Will there be a paid version?",
+                a: "There is none today and nothing in the app is locked.",
+            },
+            {
+                q: "Are the built-in assistants free?",
+                a: "Voice Access in Windows 11 and Voice Control on a Mac come with the system at no extra cost. They follow commands and do not plan steps for you.",
+            },
+            {
+                q: "How do I limit spending on a hosted model?",
+                a: "Set a limit in your account at the provider, and use a smaller model for simple jobs.",
+            },
+        ],
+        next: [
+            "bring-your-own-model-desktop-agent",
+            "local-ai-on-pc",
+            "ai-assistant-for-laptop",
+        ],
+    },
+    {
+        slug: "control-computer-with-voice",
+        label: "Control a computer by voice",
+        title: "How to control your computer with your voice | Gesit",
+        description:
+            "How to control your computer with your voice on Windows, Mac and Linux. Compare built-in voice commands with an AI tool that understands whole requests.",
+        h1: "How to control your computer with your voice",
+        lead: "There are two kinds of tools. Built-in voice control follows exact commands. An agent such as Gesit takes a whole request and works out the steps. Most people need one of each.",
+        demo: "say",
+        sections: [
+            {
+                h2: "Commands or requests",
+                p: [
+                    "With commands you say click Save, scroll down, press Enter. It is precise and quick for a single action, and you stay the driver.",
+                    "With requests you say what should be true at the end. It is slower for one click and much quicker for ten.",
+                ],
+                table: {
+                    head: ["", "Voice commands", "Voice agent"],
+                    rows: [
+                        ["You say", "Each step", "The result"],
+                        ["Good for", "Single clicks, dictation", "Jobs over several steps or apps"],
+                        ["Needs an AI model", "No", "Yes"],
+                        ["Examples", "Voice Access, Voice Control", "Gesit"],
+                    ],
+                },
+            },
+            {
+                h2: "The tool your computer already has",
+                p: [
+                    "On Windows 11 look for Voice access under Settings, Accessibility, Speech. On a Mac open System Settings, Accessibility, Voice Control. Both are free and well made. Try them first if you want to click and dictate.",
+                    "Linux desktops have no common tool for this, which is one reason Gesit exists.",
+                ],
+            },
+            {
+                h2: "Set up Gesit",
+                p: ["Plan ten minutes for the first time."],
+                steps: [
+                    "Download the installer for Windows, Mac or Linux and open it.",
+                    "Connect an AI model that can read images.",
+                    "Allow the microphone and the screen when your system asks.",
+                    "Say a first request, such as opening the calculator and adding two numbers.",
+                ],
+            },
+            {
+                h2: "Requests that work well",
+                p: [
+                    "Name the app and the result, as you would to a colleague. Ask it to open the tax folder, to read the plan in Documents and say what is due this week, or to turn on dark mode.",
+                    "Avoid asking for five unrelated things at once. If it goes the wrong way, just speak again, because a new request replaces the old one.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "What is the easiest tool to control a computer by voice?",
+                a: "The one built into Windows 11 or macOS, because it is already there. Gesit is easier when a job takes many steps.",
+            },
+            {
+                q: "Can it click anything?",
+                a: "Anything visible on the screen. Windows that run as administrator on Windows are off limits unless Gesit runs as administrator too.",
+            },
+            {
+                q: "Will it delete something by accident?",
+                a: "It asks before deleting, sending, paying and installing. Keep that question on.",
+            },
+            {
+                q: "Is there voice control software for PC that is free?",
+                a: "Yes. The built-in tools are free and so is Gesit.",
+            },
+        ],
+        sources: [voiceAccess],
+        next: [
+            "control-pc-with-voice-windows",
+            "hands-free-computer",
+            "voice-assistant-for-computer-pricing",
+        ],
+    },
+    {
+        slug: "skydive-alternative",
+        label: "Skydive alternative",
+        title: "Skydive alternative, open source and free | Gesit",
+        description:
+            "A Skydive alternative for Windows, Mac and Linux. Gesit is free, open source and works with any AI model that can see. A fair comparison, with sources.",
+        h1: "An open-source alternative to Skydive",
+        lead: "OpenAI's Skydive lets you run a computer by talking to it. If you are on Windows or Linux, want another model or want to read the code, Gesit covers the same idea for free.",
+        demo: "ask",
+        sections: [
+            {
+                h2: "Side by side",
+                p: [
+                    "The facts about Skydive come from OpenAI's announcement and the press in December 2026. It is brand new, so check its own page before you decide.",
+                ],
+                table: {
+                    head: ["", "Skydive", "Gesit"],
+                    rows: [
+                        [
+                            "Where it runs",
+                            "ChatGPT desktop app for macOS, and Codex",
+                            "Windows, Mac and Linux",
+                        ],
+                        ["Who gets it", "Rolling out to Pro and Business Premium", "Everyone"],
+                        ["AI model", "OpenAI's own", "Any model that reads images"],
+                        ["How it sees", "Live video of the desktop", "Newest frame, sent each turn"],
+                        ["Source code", "Closed", "Open, MIT license"],
+                        ["Price of the app", "Part of a paid plan", "Free"],
+                    ],
+                },
+            },
+            {
+                h2: "Where Skydive is ahead",
+                p: [
+                    "Speed. Skydive streams video and voice into a model built for it. Gesit sits in front of models made by others, which take a request and return a reply, so most of the waiting is the model thinking.",
+                    "Skydive also has a large team behind it. If you are on a Mac, have the right plan and want the quickest experience, use Skydive.",
+                ],
+            },
+            {
+                h2: "Where Gesit makes sense",
+                p: [
+                    "Use Gesit on a system Skydive does not cover, with a model of your choice, or when the screen must not leave your own computer. It starts working during a short pause in your sentence and holds every action until you have stopped talking, which hides part of the waiting.",
+                    "It asks before risky steps, and the code that does the asking is open.",
+                ],
+            },
+            {
+                h2: "Honest about the gaps",
+                p: [
+                    "Gesit is version 0.1.1. On Windows and Mac the installers have been started on test machines, and nobody has reported daily use yet. The tray icon and the bar on the screen are Linux only for now.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Is there a Skydive for Windows or Linux?",
+                a: "We found only macOS and Codex in the December 2026 announcements. Gesit runs on Windows, Mac and Linux.",
+            },
+            {
+                q: "Can Gesit use OpenAI models?",
+                a: "Yes, through an API key, like any other provider with a compatible endpoint.",
+            },
+            {
+                q: "Is Gesit as fast as Skydive?",
+                a: "No. Its speed depends on the model you connect. A small, quick model narrows the gap.",
+            },
+            {
+                q: "Is Gesit related to OpenAI?",
+                a: "No. Gesit is independent. Skydive, ChatGPT and Codex are products of OpenAI.",
+            },
+        ],
+        sources: skydive,
+        next: [
+            "ai-agent-that-controls-your-desktop",
+            "open-source-computer-use-agent",
+            "jarvis-for-mac",
+        ],
+    },
+    {
+        slug: "jarvis-for-pc",
+        label: "Jarvis for PC",
+        title: "Jarvis for PC and laptop, free on Windows 11 | Gesit",
+        description:
+            "Want a Jarvis for your PC or laptop? Name Gesit Jarvis, set the wake word and talk to your computer. Free on Windows 11 and 10, Linux and Mac. What is real.",
+        h1: "Your own Jarvis for a PC or laptop",
+        lead: "You want to talk to your computer and have it answer by doing the thing. Gesit can carry the name, wake up when you say Jarvis and work in the apps on your screen.",
+        demo: "say",
+        sections: [
+            {
+                h2: "Name it Jarvis in one sentence",
+                p: [
+                    "Tell it that from now on its name is Jarvis, or write the name in the settings. Set the wake word to Jarvis as well and it ignores everything that does not begin with that.",
+                    "It remembers what you call things, so after you have explained once which folder is the client folder, you can just say it.",
+                ],
+            },
+            {
+                h2: "What works today and what is still film",
+                p: ["A fair look, so you are not disappointed on the first evening."],
+                table: {
+                    head: ["In the film", "On your PC with Gesit"],
+                    rows: [
+                        ["Understands normal speech", "Yes, also two languages mixed"],
+                        ["Operates any screen", "Clicks and types in visible apps"],
+                        ["Talks back with a voice", "No, it answers in text on the screen"],
+                        ["Acts before you ask", "No, it waits for a request"],
+                        ["Never gets it wrong", "It does, so it asks before risky steps"],
+                    ],
+                },
+            },
+            {
+                h2: "Set it up on a Windows 11 laptop",
+                p: [
+                    "The installer works on Windows 10 as well. Windows warns that it does not know the maker, because the file is not signed with a paid certificate.",
+                ],
+                steps: [
+                    "Download the `.exe`, open it, and choose More info and Run anyway if Windows asks.",
+                    "In Settings under Voice, pick Parakeet for English or Qwen3-ASR for other languages.",
+                    "Under Model, connect an AI model that can read images.",
+                    "Set the name and the wake word to Jarvis and say your first request.",
+                ],
+            },
+            {
+                h2: "Will an ordinary laptop do?",
+                p: [
+                    "Yes, if the thinking happens in a hosted model. The laptop then only has to turn speech into text and move the pointer. To keep the model on the laptop too you need much more memory and, ideally, a good graphics card.",
+                    "On Windows the app is fresh. Its installer has been started on test machines, and it shows notifications in place of a bar on the screen.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Is there a real AI assistant like Jarvis?",
+                a: "Nothing matches the film. Tools such as Gesit cover the part where you speak and the computer does it.",
+            },
+            {
+                q: "Is it free?",
+                a: "Gesit is. A hosted AI model may charge for use.",
+            },
+            {
+                q: "Can it control lights and my house?",
+                a: "Not directly. It can operate a smart home app or page that is open on the screen.",
+            },
+            {
+                q: "Is this an official Jarvis?",
+                a: "No. Jarvis is a character from Marvel, and Gesit has nothing to do with Marvel. It only lets you choose a name.",
+            },
+        ],
+        next: ["jarvis-for-mac", "google-assistant-for-pc", "siri-for-windows"],
+    },
+    {
+        slug: "jarvis-for-mac",
+        label: "Jarvis for Mac",
+        title: "Jarvis for Mac, a free open-source assistant | Gesit",
+        description:
+            "A Jarvis for Mac that clicks and types for you. Gesit is free and open source for Apple Silicon. How to install it, what to allow and how Siri differs.",
+        h1: "A Jarvis for your Mac that does the clicking",
+        lead: "Siri on a Mac is good at timers and quick answers. For work inside your apps you want something that sees the window. Gesit does that on Macs with Apple Silicon.",
+        demo: "say",
+        sections: [
+            {
+                h2: "Siri, Voice Control and Gesit",
+                p: [
+                    "The three do different jobs and get along fine.",
+                ],
+                table: {
+                    head: ["", "Made for"],
+                    rows: [
+                        ["Siri", "Questions, reminders, Apple's own features"],
+                        ["Voice Control", "Clicking and dictating with spoken commands"],
+                        ["Gesit", "Whole requests in any visible app, with your AI model"],
+                    ],
+                },
+            },
+            {
+                h2: "Install it on your Mac",
+                p: [
+                    "You need macOS 13 or newer and an Apple Silicon chip. Intel Macs have no ready download.",
+                ],
+                steps: [
+                    "Open the `.dmg` and drag Gesit to Applications.",
+                    "Open Gesit once. macOS stops it because the maker is not registered with Apple.",
+                    "Go to System Settings, Privacy & Security, and choose Open Anyway.",
+                    "Allow Microphone, Screen & System Audio Recording, and Accessibility, then open Gesit again.",
+                ],
+            },
+            {
+                h2: "Why it needs three permissions",
+                p: [
+                    "The microphone hears you, screen recording lets the model see the window, and accessibility lets Gesit move the pointer and type. Take any of them back in the same place and that ability is gone.",
+                    "Think about whether you want to give these to an app by a small developer. The source code is public so that you, or someone you trust, can look.",
+                ],
+            },
+            {
+                h2: "Give it the name",
+                p: [
+                    "Say that it is called Jarvis from now on and make that the wake word. Speech to text is built in on the Mac. It downloads a 60 MB model once and then works without a connection.",
+                    "The Mac version is young. The installer has been started on a test Mac, and there is no menu bar icon yet, so the settings window holds the controls.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Does it run on an Intel Mac?",
+                a: "There is no ready download for Intel. You can try to build it from the source.",
+            },
+            {
+                q: "Why does macOS say it cannot check the app?",
+                a: "The app is not notarised, which takes a paid Apple developer account. Download it only from the official release page.",
+            },
+            {
+                q: "Can it replace Siri?",
+                a: "Not for calls, reminders and Apple devices. Use it for work in windows.",
+            },
+            {
+                q: "Is it made by Apple or Marvel?",
+                a: "By neither. Gesit is an independent open-source project.",
+            },
+        ],
+        next: ["jarvis-for-pc", "skydive-alternative", "private-voice-assistant"],
+    },
+    {
+        slug: "local-ai-on-pc",
+        label: "Local AI on a PC",
+        title: "Local AI on your PC that can use your apps | Gesit",
+        description:
+            "Run AI locally on your PC and let it use your apps. What can stay on your machine, what hardware helps and how to connect a local model to Gesit for free.",
+        h1: "Local AI on your PC that does more than chat",
+        lead: "Running a model on your own PC keeps your data at home. Usually you end up with a chat window. Connect the same model to Gesit and it can open apps, click and type.",
+        demo: "local",
+        sections: [
+            {
+                h2: "Two parts can be local",
+                p: [
+                    "The first is speech to text. It is local in Gesit from the start and runs well on an ordinary processor. The second is the model that looks at the screen and decides what to do, and that one is demanding.",
+                    "You can begin with local speech and a hosted model, and move the second part home when your hardware allows it.",
+                ],
+            },
+            {
+                h2: "What your PC needs",
+                p: [
+                    "The size of the model decides it. It has to fit in the memory of the graphics card to be quick, or in normal memory if you can wait. Models that read images need more than models that only write.",
+                    "Try it in your local model program first. Give it a screenshot and ask where a button is. If the answer is wrong or takes a minute, it will not make a pleasant assistant.",
+                ],
+            },
+            {
+                h2: "Connect it",
+                p: [
+                    "Most programs that run local models offer a server in the common chat format.",
+                ],
+                steps: [
+                    "Start the server of your local model program and load a model that reads images.",
+                    "In Gesit open Settings, Model, and add its address, which usually begins with `http://127.0.0.1`.",
+                    "Write the model's name and save.",
+                    "Try a small request and watch how long the first action takes.",
+                ],
+            },
+            {
+                h2: "What you give up",
+                p: [
+                    "Small local models misread crowded windows more often than large hosted ones. Keep the question before risky steps turned on, and give short requests.",
+                    "In return nothing on your screen leaves the house, and there is no bill for use.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Can I run AI on my PC without internet?",
+                a: "Yes, once the models are downloaded. Gesit works offline with a local model and local speech to text.",
+            },
+            {
+                q: "Do I need a graphics card?",
+                a: "For speech to text, no. For a model that reads the screen at a comfortable speed, usually yes.",
+            },
+            {
+                q: "Which local model should I use?",
+                a: "Take the largest one that reads images and fits your memory, then test it with your own screenshots.",
+            },
+            {
+                q: "Is Gesit itself a model?",
+                a: "No. It is the program between your voice, your screen and the model.",
+            },
+        ],
+        next: [
+            "private-voice-assistant",
+            "bring-your-own-model-desktop-agent",
+            "voice-assistant-for-linux",
+        ],
+    },
+    {
+        slug: "ai-assistant-for-laptop",
+        label: "AI assistant for laptops",
+        title: "AI assistant for your laptop, a voice app | Gesit",
+        description:
+            "A free AI assistant app for your laptop that listens and then does the work on screen. What it can do in a normal day, what it needs and where it falls short.",
+        h1: "An AI assistant for your laptop that does the work",
+        lead: "Most assistant apps end with an answer you have to act on. Gesit takes the step after that. You say it, and the laptop does it in front of you.",
+        demo: "say",
+        sections: [
+            {
+                h2: "A normal day with it",
+                p: [
+                    "In the morning you ask for the document you closed yesterday. Between two calls you have it find the invoice from March and open it. In the evening you tell it to turn the brightness down while you eat.",
+                    "None of these is hard. Each one is a small interruption, and together they eat the day.",
+                ],
+            },
+            {
+                h2: "Pick the right kind of assistant",
+                p: ["The word covers three different things."],
+                table: {
+                    head: ["Kind", "What you get", "Choose it for"],
+                    rows: [
+                        ["Chat app", "Text and ideas", "Writing, questions"],
+                        ["Built-in assistant", "System features", "Timers, settings, search"],
+                        ["Desktop agent", "Clicks and typing in your apps", "Chores over several steps"],
+                    ],
+                },
+            },
+            {
+                h2: "What your laptop needs",
+                p: [
+                    "Windows 10 or 11, a Mac with Apple Silicon or Linux, plus a working microphone. The AI model can run online, so the laptop does not have to be new.",
+                    "Turning speech into text uses the processor for a moment after each sentence. On battery you can turn listening off and type instead.",
+                ],
+            },
+            {
+                h2: "Where it falls short",
+                p: [
+                    "It can misread a small or crowded window. It does not speak its answers. And it shares your pointer, so you cannot both work at the same time.",
+                    "It is version 0.1.1. If you need something proven for a whole office, wait a little.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "What is the best AI assistant for a laptop?",
+                a: "Take a chat app for writing and an agent for chores. Try both on your own tasks, because that tells you more than a ranking.",
+            },
+            {
+                q: "Is there a voice assistant app for laptops?",
+                a: "Yes. Gesit is one, for Windows, Mac and Linux.",
+            },
+            {
+                q: "Does it slow down the laptop?",
+                a: "It uses memory for the speech model while it listens, and very little when listening is off.",
+            },
+            {
+                q: "Can it read my files?",
+                a: "Text files in your home folder, when a request needs them. It skips hidden folders and files with passwords or keys.",
+            },
+        ],
+        next: [
+            "jarvis-for-pc",
+            "voice-assistant-for-computer-pricing",
+            "private-voice-assistant",
+        ],
+    },
+    {
+        slug: "google-assistant-for-pc",
+        label: "Google Assistant for PC",
+        title: "Google Assistant for PC, Windows 11 and 10 | Gesit",
+        description:
+            "Can you say Ok Google to a Windows 11 or Windows 10 laptop? What Google offers on PC in 2026, and a free voice assistant that can click and type for you.",
+        h1: "Google Assistant for PC, and what to use on Windows",
+        lead: "We found no Google Assistant app for Windows. Google's app for PC is Gemini. If you want to say something to a laptop and have it done, Gesit is a free way to get there.",
+        demo: "say",
+        sections: [
+            {
+                h2: "What Google offers on a PC",
+                p: [
+                    "Google released a Gemini app for Windows 10 and later in September 2026. It is free to download and opens over your work with Alt and Space. It is made for asking and writing.",
+                    "Older guides describe ways to bring the phone version of Google Assistant to Windows through an emulator or an unofficial program. Those need your Google sign-in inside software Google did not make, so think twice.",
+                ],
+            },
+            {
+                h2: "What people mean by Ok Google for a laptop",
+                p: [
+                    "Usually it is the feeling of the phone. You say a word, the device wakes up and does it. Gesit has that word, and you choose it yourself. It can be computer, Jarvis or any name you like.",
+                    "After the wake word you speak normally. It opens apps, finds files and works inside windows.",
+                ],
+            },
+            {
+                h2: "Which one for what",
+                p: ["They do not exclude each other."],
+                table: {
+                    head: ["You want to", "Use"],
+                    rows: [
+                        ["Ask a question or draft a text", "The Gemini app or any chat app"],
+                        ["Control speakers and lights at home", "Google's app on your phone"],
+                        ["Have something done in a Windows app", "Gesit"],
+                        ["Click and dictate by command", "Voice access in Windows 11"],
+                    ],
+                },
+            },
+            {
+                h2: "Set up a wake word on Windows 11 or 10",
+                p: ["It is the same on both."],
+                steps: [
+                    "Download the `.exe` and open it. Choose More info and Run anyway if Windows warns you.",
+                    "Under Voice, choose Parakeet or Qwen3-ASR and let it download.",
+                    "Under Model, connect an AI model that can read images.",
+                    "Write your wake word under Voice and say it with a first request.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Does Ok Google work on Windows 11?",
+                a: "We found no official way to wake a Windows PC with it. Gesit lets you set a wake word of your own.",
+            },
+            {
+                q: "Can I use Ok Google as the wake word in Gesit?",
+                a: "You could, and your phone would answer too. Another word works better.",
+            },
+            {
+                q: "Does Gesit know my Google account?",
+                a: "No. It can use a Google page that is open in your browser, the way you would.",
+            },
+            {
+                q: "Is Gesit made by Google?",
+                a: "No. It is an independent open-source project. Google Assistant and Gemini are products of Google.",
+            },
+        ],
+        sources: [
+            {
+                name: "Yahoo Tech, Google puts Gemini on Windows",
+                url: "https://tech.yahoo.com/ai/gemini/articles/google-just-put-gemini-windows-183010411.html",
+            },
+            voiceAccess,
+        ],
+        next: ["siri-for-windows", "jarvis-for-pc", "control-pc-with-voice-windows"],
+    },
+    {
+        slug: "siri-for-windows",
+        label: "Something like Siri for Windows",
+        title: "Something like Siri on a Windows 10 PC | Gesit",
+        description:
+            "Siri is made for Apple devices. For something like Siri on a Windows 10 or 11 PC, try Gesit, a free assistant that listens and works inside your apps.",
+        h1: "Something like Siri for your Windows 10 PC",
+        lead: "Apple makes Siri for its own devices. On a Windows PC you can still talk to the computer, and with Gesit it can do more in your apps than answer a question.",
+        demo: "say",
+        sections: [
+            {
+                h2: "What you would miss from Siri",
+                p: [
+                    "Calls, messages and reminders that follow you across your Apple devices. No Windows program can offer those, because they live in Apple's system.",
+                    "What you can have on Windows is the other half. You speak, and something happens on the screen.",
+                ],
+            },
+            {
+                h2: "What Gesit adds",
+                p: [
+                    "Siri knows a list of things it can do. Gesit looks at the window, so it can also work in a program nobody prepared for it. Ask for the invoice folder, a setting you cannot find or a sum in the calculator.",
+                    "Before it deletes, sends or installs anything, it asks you.",
+                ],
+            },
+            {
+                h2: "Windows 10 in particular",
+                p: [
+                    "The newer Voice access is part of Windows 11, so Windows 10 has fewer choices. Gesit runs on Windows 10, 64-bit. Please keep in mind that Microsoft ended regular support for Windows 10 in October 2025, so look into its extended updates or an upgrade as well.",
+                ],
+                steps: [
+                    "Download the `.exe` and open it.",
+                    "Choose More info and Run anyway if Windows does not know the maker.",
+                    "Pick a speech engine under Voice. It downloads once.",
+                    "Connect an AI model under Model and say what you want.",
+                ],
+            },
+            {
+                h2: "How it looks while it listens",
+                p: [
+                    "On Linux a small bar with the words it heard appears at the edge of the screen. Windows shows notifications instead for now. The app has been installed and started on test machines with Windows, and you would be among the first to use it daily.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Can I install Siri on Windows 10?",
+                a: "Apple does not offer Siri for Windows. Be careful with downloads that claim otherwise.",
+            },
+            {
+                q: "Does it answer with a voice?",
+                a: "No. It shows text and does the work on the screen.",
+            },
+            {
+                q: "Can I talk to it in my language?",
+                a: "Very likely. Qwen3-ASR understands a range of languages, and Parakeet is for English.",
+            },
+            {
+                q: "Is Gesit connected to Apple?",
+                a: "No. Siri is a product of Apple, and Gesit is an independent project.",
+            },
+        ],
+        next: [
+            "google-assistant-for-pc",
+            "windows-voice-access-alternative",
+            "jarvis-for-pc",
+        ],
+    },
+    {
+        slug: "windows-voice-access-alternative",
+        label: "Windows Voice Access",
+        title: "Windows Voice Access, and when to use an agent | Gesit",
+        description:
+            "How to turn on Voice Access in Windows 11, what it does well and where it stops. Plus a free alternative that takes whole requests instead of commands.",
+        h1: "Windows Voice Access, and what to add when it stops",
+        lead: "Voice access is built into Windows 11 and lets you click, scroll and dictate by voice. For many people it is all they need. This page shows how to turn it on and when to add an agent.",
+        demo: "ask",
+        sections: [
+            {
+                h2: "Turn on Voice access in Windows 11",
+                p: [
+                    "You need Windows 11 version 22H2 or later, a microphone and an internet connection for the first setup.",
+                ],
+                steps: [
+                    "Open Settings, then Accessibility, then Speech.",
+                    "Turn on Voice access and let it download the language files.",
+                    "Choose your microphone in the bar at the top of the screen.",
+                    "Say open followed by an app's name to try it.",
+                ],
+            },
+            {
+                h2: "What it does well",
+                p: [
+                    "It reacts at once, recognises speech on the device and can put numbers on everything you can click. It is made for people who cannot use a mouse or keyboard, and it shows. For that purpose we would choose it over Gesit.",
+                    "Microsoft lists English, Spanish, German, French and a few more languages. If yours is missing, it will not help you.",
+                ],
+            },
+            {
+                h2: "Where an agent helps",
+                p: ["Voice access follows. It does not plan. That is the line between the two."],
+                table: {
+                    head: ["", "Voice access", "Gesit"],
+                    rows: [
+                        ["You say", "One command at a time", "The whole request"],
+                        ["Finds its way in an unknown window", "You tell it where", "It looks for itself"],
+                        ["AI model needed", "No", "Yes, your choice"],
+                        ["Systems", "Windows 11", "Windows 10 and 11, Mac, Linux"],
+                        ["Maturity", "Part of Windows", "Early version"],
+                    ],
+                },
+            },
+            {
+                h2: "Use both",
+                p: [
+                    "Keep Voice access for dictation and single clicks and turn on listening in Gesit when a job is longer. Do not let both listen at the same time, or each of them will act on your sentence.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Is Voice access free?",
+                a: "Yes, it is part of Windows 11.",
+            },
+            {
+                q: "Does Windows 10 have Voice access?",
+                a: "No. Windows 10 has the older Windows Speech Recognition.",
+            },
+            {
+                q: "Does Voice access work offline?",
+                a: "Microsoft asks for a connection for the first setup. After that, recognition runs on the device.",
+            },
+            {
+                q: "Is Gesit an accessibility tool?",
+                a: "It can help, but it is not tested as one. Keep Voice access as your main tool if you depend on it.",
+            },
+        ],
+        sources: [voiceAccess],
+        next: [
+            "control-pc-with-voice-windows",
+            "hands-free-computer",
+            "control-computer-with-voice",
+        ],
+    },
+    {
+        slug: "control-pc-with-voice-windows",
+        label: "Control a Windows PC by voice",
+        title: "Control your PC by voice, Windows 11 and 10 | Gesit",
+        description:
+            "Step by step ways to control a PC with your voice on Windows 11 and Windows 10, from the built-in tools to a free AI agent that handles whole tasks.",
+        h1: "Control your PC by voice on Windows 11 and Windows 10",
+        lead: "Which way is right depends on your version of Windows. Windows 11 has Voice access, Windows 10 has the older Speech Recognition, and Gesit runs on both.",
+        demo: "say",
+        sections: [
+            {
+                h2: "First, see which Windows you have",
+                p: [
+                    "Press the Windows key and R, type `winver` and press Enter. A small window names the version. On Windows 11 you want 22H2 or later.",
+                ],
+            },
+            {
+                h2: "On Windows 11",
+                p: [
+                    "Open Settings, Accessibility, Speech and turn on Voice access. Good first commands are open Edge, scroll down, click followed by a button's name, and show numbers.",
+                    "To only write by voice, press the Windows key and H in any text field.",
+                ],
+            },
+            {
+                h2: "On Windows 10",
+                p: [
+                    "Search for Windows Speech Recognition in the Start menu and follow the setup. It understands a fixed set of commands and wants a quiet room. Dictation with the Windows key and H works here as well.",
+                ],
+            },
+            {
+                h2: "On both, with Gesit",
+                p: [
+                    "Use this when you would rather say the result. It needs an AI model that can read images, which the built-in tools do not.",
+                ],
+                steps: [
+                    "Download the `.exe` from this site and open it. No administrator password is needed.",
+                    "Choose More info and Run anyway if Windows does not recognise the maker.",
+                    "Pick a speech engine under Voice and connect your model under Model.",
+                    "Ask for something harmless first, such as opening the calculator.",
+                ],
+            },
+            {
+                h2: "If it does not react",
+                p: [
+                    "Look at the microphone first. In Settings under Privacy, desktop apps must be allowed to use it. Then see whether the right microphone is chosen in Gesit.",
+                    "If Gesit hears you and nothing moves, the window may be running as administrator. Windows does not let a normal program control those.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "What is the easiest way to control Windows 11 by voice?",
+                a: "Voice access, because it is already installed.",
+            },
+            {
+                q: "Can I control a Windows 10 PC with my voice for free?",
+                a: "Yes, with Windows Speech Recognition or with Gesit. Gesit needs an AI model, which may cost money if it is hosted.",
+            },
+            {
+                q: "Can I shut down the PC by voice?",
+                a: "Voice tools can open the power menu. Gesit asks before it shuts anything down.",
+            },
+            {
+                q: "Do I need a headset?",
+                a: "No, though it makes recognition better in a loud room.",
+            },
+        ],
+        sources: [voiceAccess],
+        next: [
+            "windows-voice-access-alternative",
+            "google-assistant-for-pc",
+            "jarvis-for-pc",
+        ],
+    },
+];
