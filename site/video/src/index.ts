@@ -1,4 +1,4 @@
 import { registerRoot } from "remotion";
-import { Root } from "./film";
+import { Root } from "./root";
 
 registerRoot(Root);

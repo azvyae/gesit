@@ -45,7 +45,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Kapan belum cocok",
                 p: [
-                    "Gesit masih versi 0.1.1. Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
+                    "Gesit masih versi 0.1.2. Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
                     "Pemakaian harian sejauh ini baru di Linux. Di Windows dan Mac installernya baru dites sampai nyala di mesin tes.",
                 ],
             },

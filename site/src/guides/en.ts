@@ -206,7 +206,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "How mature is it?",
-                a: "It is version 0.1.1. The README has a table of what has been run and what has not.",
+                a: "It is version 0.1.2. The README has a table of what has been run and what has not.",
             },
         ],
         next: [
@@ -679,7 +679,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "Honest about the gaps",
                 p: [
-                    "Gesit is version 0.1.1. On Windows and Mac the installers have been started on test machines, and nobody has reported daily use yet. The tray icon and the bar on the screen are Linux only for now.",
+                    "Gesit is version 0.1.2. On Windows and Mac the installers have been started on test machines, and nobody has reported daily use yet. The tray icon and the bar on the screen are Linux only for now.",
                 ],
             },
         ],
@@ -988,7 +988,7 @@ export const en: readonly Guide[] = [
                 h2: "Where it falls short",
                 p: [
                     "It can misread a small or crowded window. It does not speak its answers. And it shares your pointer, so you cannot both work at the same time.",
-                    "It is version 0.1.1. If you need something proven for a whole office, wait a little.",
+                    "It is version 0.1.2. If you need something proven for a whole office, wait a little.",
                 ],
             },
         ],

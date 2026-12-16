@@ -15,7 +15,7 @@ import {
 } from "./shell";
 import { copy, guidePath, home, type Locale, origin } from "./site";
 
-const section = ({ h2, p, steps, table }: Guide["sections"][number]) =>
+export const section = ({ h2, p, steps, table }: Guide["sections"][number]) =>
     `<section>
 <h2>${inline(h2)}</h2>
 ${p.map((text) => `<p>${inline(text)}</p>`).join("\n")}
@@ -54,7 +54,7 @@ export const renderGuide = (locale: Locale, guide: Guide, assets: Assets) => {
     return `<!doctype html>
 <html lang="${locale}">
 <head>
-${head({ assets, data: [crumbs, questionData(guide.faq)], description: guide.description, locale, path, script: true, title: guide.title })}
+${head({ assets, data: [crumbs, questionData(guide.faq)], description: guide.description, heading: guide.h1, locale, path, script: true, slug: guide.slug, title: guide.title })}
 </head>
 <body class="guide">
 ${top(locale, c, home[locale])}

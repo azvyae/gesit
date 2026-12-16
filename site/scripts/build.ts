@@ -3,10 +3,13 @@ import { cp, mkdir, rm } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { renderGuide } from "../src/guide";
 import { guides } from "../src/guides";
-import { renderHome, renderNotFound } from "../src/page";
+import { legalKeys, legalPath } from "../src/legal";
+import { renderLegal } from "../src/legal-page";
+import { type HeroDownloads, renderHome, renderNotFound } from "../src/page";
 import type { Assets } from "../src/shell";
 import { guidePath, home, type Locale, locales, origin } from "../src/site";
 import { scenes } from "../video/src/script";
+import { svelte, writer } from "./svelte";
 
 const root = join(import.meta.dir, "..");
 const src = join(root, "src");
@@ -31,6 +34,7 @@ const sitemap = (locale: Locale) => `<?xml version="1.0" encoding="UTF-8"?>
 ${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${home[l]}"/>`).join("\n")}
 <xhtml:link rel="alternate" hreflang="x-default" href="${origin}${home.id}"/>
 </url>
+${legalKeys.map((key) => `<url>\n<loc>${origin}${legalPath(locale, key)}</loc>\n${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${legalPath(l, key)}"/>`).join("\n")}\n</url>`).join("\n")}
 ${guides[locale].map(({ slug }) => `<url>\n<loc>${origin}${guidePath(locale, slug)}</loc>\n</url>`).join("\n")}
 </urlset>
 `;
@@ -90,8 +94,11 @@ export const build = async (out = join(root, "build")) => {
         }
         if (path.endsWith(".js")) {
             const bundle = await Bun.build({
+                conditions: ["svelte", "browser"],
+                define: { "process.env.NODE_ENV": '"production"' },
                 entrypoints: [join(src, path)],
                 minify: true,
+                plugins: [svelte("client")],
                 target: "browser",
             });
             content = (await bundle.outputs[0]?.text()) ?? "";
@@ -109,15 +116,26 @@ export const build = async (out = join(root, "build")) => {
     // Files with a fixed address: icons and the share images.
     await cp(join(src, "public"), out, { recursive: true });
 
+    const writeDownloads = await writer<HeroDownloads>("Downloads");
     const pages: Record<string, string> = {
         _headers: headers,
         "robots.txt": robots,
     };
     for (const locale of locales) {
         const folder = home[locale].slice(1);
-        pages[`${folder}index.html`] = renderHome(locale, assets);
+        pages[`${folder}index.html`] = renderHome(
+            locale,
+            assets,
+            writeDownloads,
+        );
         pages[`${folder}404.html`] = renderNotFound(locale, assets);
         pages[`captions-${locale}.vtt`] = captions(locale);
+        for (const key of legalKeys)
+            pages[`${legalPath(locale, key).slice(1)}.html`] = renderLegal(
+                locale,
+                key,
+                assets,
+            );
         for (const guide of guides[locale]) {
             pages[`${guidePath(locale, guide.slug).slice(1)}.html`] =
                 renderGuide(locale, guide, assets);

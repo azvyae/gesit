@@ -1,0 +1,82 @@
+/** The AI apps Gesit works with: where to get each, how to connect one, and who it all belongs to. Names are plain text, never logos. */
+import { escapeHtml, inline } from "./shell";
+import { type Copy, repo } from "./site";
+
+/** Addresses of the makers' own install pages, the same ones the program offers (`../src/providers/harness.rs`). */
+export const known = [
+    {
+        command: "claude",
+        get: "https://code.claude.com/docs/en/setup",
+        key: "claude",
+        maker: "Anthropic",
+        name: "Claude Code",
+    },
+    {
+        command: "codex login",
+        get: "https://github.com/openai/codex",
+        key: "codex",
+        maker: "OpenAI",
+        name: "Codex",
+    },
+    {
+        command: "opencode auth login",
+        get: "https://opencode.ai/docs/",
+        key: "opencode",
+        maker: "Anomaly",
+        name: "OpenCode",
+    },
+    {
+        command: "agy",
+        get: "https://antigravity.google/docs/install/",
+        key: "agy",
+        maker: "Google",
+        name: "Antigravity CLI",
+    },
+] as const;
+
+const sponsors = ["Anthropic", "Google", "OpenCode", "OpenAI"];
+
+export const apps = (c: Copy) => `<section class="apps" id="apps">
+<div class="wrap">
+<div class="apps-head">
+<h2>${escapeHtml(c.apps_h2)}</h2>
+<p class="big">${inline(c.apps_p)}</p>
+</div>
+<ul class="apps-list">
+${known
+    .map(
+        ({ command, get, key, maker, name }) => `<li>
+<h3>${name} <small>${escapeHtml(c.apps_by.replace("{maker}", maker))}</small></h3>
+<p>${inline(c[`apps_${key}_p`])}</p>
+<p>${inline(c.apps_login.replace("{command}", command))}</p>
+<p><a href="${get}" rel="noopener">${escapeHtml(c.apps_get.replace("{name}", name))}</a></p>
+</li>`,
+    )
+    .join("\n")}
+</ul>
+<div class="apps-how">
+<div>
+<h3>${escapeHtml(c.apps_how_h3)}</h3>
+<ol class="steps">
+${([1, 2, 3] as const).map((n) => `<li><b>${escapeHtml(c[`apps_${n}_t`])}</b><br>${inline(c[`apps_${n}_p`])}</li>`).join("\n")}
+</ol>
+</div>
+<div>
+<h3>${escapeHtml(c.apps_safe_h3)}</h3>
+<ul>
+${([1, 2, 3] as const).map((n) => `<li>${inline(c[`apps_safe_${n}`])}</li>`).join("\n")}
+</ul>
+</div>
+</div>
+<p class="note">${escapeHtml(c.apps_more)} <a href="${repo}#models">${escapeHtml(c.apps_more_link)}</a>.</p>
+</div>
+</section>
+<aside class="joke">
+<div class="wrap">
+<h2>${escapeHtml(c.joke_h2)}</h2>
+<ul>
+${sponsors.map((name) => `<li>${name}</li>`).join("\n")}
+</ul>
+<p>${escapeHtml(c.joke_p)}</p>
+</div>
+</aside>`;
