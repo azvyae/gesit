@@ -242,6 +242,14 @@ test("each sitemap lists every page of its own language", async () => {
     }
 });
 
+test("nothing of the feedback form loads before it is asked for", async () => {
+    for (const [address] of listed) {
+        const html = await read(fileOf(address));
+        expect(html).toContain("data-feedback=");
+        expect(html).not.toMatch(/(?:src)="[^"]*pingpolls/);
+    }
+});
+
 test("robots.txt allows search, AI answers and AI training", async () => {
     const robots = await read("robots.txt");
     expect(robots).toContain("Allow: /");
@@ -259,7 +267,7 @@ test("security headers go with every file", async () => {
     expect(all).toContain("max-age=31536000; includeSubDomains");
     expect(all).toContain("X-Content-Type-Options: nosniff");
     expect(all).toContain("X-Frame-Options: DENY");
-    expect(all).toContain("script-src 'self'");
+    expect(all).toContain("script-src 'self' https://pingpolls.com;");
     expect(all).not.toContain("unsafe");
 });
 

@@ -12,7 +12,7 @@ export const renderLegal = (locale: Locale, key: LegalKey, assets: Assets) => {
     return `<!doctype html>
 <html lang="${locale}">
 <head>
-${head({ assets, description: page.description, heading: page.h1, locale, paired, path: paired[locale], slug: page.slug, title: page.title })}
+${head({ assets, description: page.description, heading: page.h1, locale, paired, path: paired[locale], script: true, slug: page.slug, title: page.title })}
 </head>
 <body class="legal">
 ${top(locale, c, home[locale], there)}

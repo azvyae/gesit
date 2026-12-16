@@ -1472,6 +1472,57 @@ footer {
     font-size: 1rem;
     padding: 13px 18px;
 }
+.about p + p:has([data-feedback]) {
+    margin-top: 10px;
+}
+
+/* The feedback form, in a window in the middle of the page. */
+.ask {
+    background: var(--line);
+    border: var(--stroke) solid var(--ink);
+    border-radius: 14px;
+    color: var(--ink);
+    height: min(80dvh, 720px);
+    margin: auto;
+    max-width: none;
+    overflow: hidden;
+    padding: 0;
+    width: max(50vw, min(640px, 100vw - 24px));
+}
+.ask[open] {
+    display: flex;
+    flex-direction: column;
+}
+.ask::backdrop {
+    background: rgb(6 38 27 / 72%);
+}
+.ask-head {
+    --focus: var(--court);
+    align-items: center;
+    border-bottom: 3px solid var(--ink);
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 8px 8px 18px;
+}
+.ask-head h2 {
+    font-size: 1.25rem;
+}
+.ask .button {
+    background: var(--court);
+    border: 0;
+    color: var(--line);
+    font-size: 1rem;
+    padding: 11px 16px;
+}
+.ask .button:hover {
+    background: var(--ink);
+}
+pingpolls-container {
+    background: var(--court);
+    display: block;
+    flex: 1;
+    min-height: 0;
+}
 footer h2 {
     font-size: 1.0625rem;
     font-stretch: 108%;

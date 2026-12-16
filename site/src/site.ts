@@ -6,6 +6,9 @@ export const email = "hi@azvya.dev";
 export const repo = "https://github.com/azvyae/gesit";
 export const kofi = "https://ko-fi.com/azvyae";
 
+/** The feedback form on PingPolls. */
+export const feedbackForm = "XyREJ9";
+
 export type Locale = "id" | "en";
 export type Copy = typeof id;
 
