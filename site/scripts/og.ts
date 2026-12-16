@@ -15,7 +15,7 @@ const src = join(import.meta.dir, "../src");
 const url = (path: string) => Bun.pathToFileURL(join(src, path)).href;
 const work = await mkdtemp(join(tmpdir(), "gesit-og-"));
 
-// A palette keeps 32 pictures small without a visible change.
+// A palette keeps the pictures small without a visible change.
 const palette =
     "split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=none";
 
