@@ -1,4 +1,4 @@
-/** The short film for a timeline, 4:3 and without a voice: every cut and every word lands on a beat of the music. */
+/** The short film for a timeline, 4:3: every cut and every line of the narrator starts on a beat of the music. */
 import type { CSSProperties, ReactNode } from "react";
 import {
     AbsoluteFill,
@@ -27,12 +27,55 @@ import {
 } from "./film";
 import { Host, type Look } from "./host";
 import { fps } from "./script";
-import { mouthAt } from "./voice";
+import { loudness, mouthAt } from "./voice";
 
-/** "Voxel Revolution" runs at 122 beats a minute and `music-x.mp3` starts on the first beat of a bar. */
-const beat = (60 / 122) * fps;
+/** "Mountain Time" runs at 129.16 beats a minute, starts on a beat and gets its drums on beat 16. */
+const beat = (60 / 129.16) * fps;
 const on = (n: number) => Math.round(n * beat);
-export const quickLength = on(60);
+export const quickLength = on(88);
+
+/** The beat each line starts on, and where it is in `voice-x.mp3`, in seconds. */
+const lines: readonly (readonly [at: number, from: number, to: number])[] = [
+    [0.25, 0.15, 6.33], // Open a folder, scroll, search, copy, paste, save as. Ugh, who has time for that?
+    [17, 6.68, 8.22], // There is an easier way.
+    [21, 8.55, 10.68], // Meet Gesit! You just say it!
+    [26, 11.02, 13.35], // Open the calculator and add 128 and 64.
+    [32, 13.63, 14.77], // Boom! 192!
+    [36, 15.29, 16.11], // Rename files.
+    [38, 16.22, 17.01], // Switch to dark mode.
+    [40, 17.18, 17.81], // Open your notes.
+    [42, 17.95, 18.67], // Play some music.
+    [44, 18.88, 19.65], // Find that recipe.
+    [46, 20.01, 21.45], // Even write a thank you note.
+    [50, 21.79, 23.45], // Is it risky? It asks you first.
+    [54, 23.77, 25.78], // And it works with the AI you already have.
+    [59, 26.01, 26.67], // Claude Code.
+    [61, 26.71, 27.3], // Codex.
+    [63, 27.34, 27.97], // OpenCode.
+    [65, 27.99, 28.75], // Antigravity.
+    [67, 28.8, 29.73], // An API key.
+    [69, 29.8, 30.95], // Even a local model.
+    [72, 31.21, 32.67], // Windows, Mac, and Linux.
+    [76, 32.88, 33.97], // Free and open source.
+    [80, 34.3, 35.5], // Visit this link for information.
+];
+/** The second of the recording that is heard in this frame, if she speaks. */
+const heardAt = (frame: number) => {
+    for (const [at, from, to] of lines) {
+        const second = from + (frame - on(at)) / fps;
+        if (second >= from && second < to) return second;
+    }
+    return null;
+};
+
+/** The music steps back while she speaks. Its first bars are quiet by themselves. */
+const under = (frame: number) => (frame < on(13) ? 0.6 : 0.22);
+const around = Array.from({ length: 11 }, (_, n) => n - 5);
+const level = (frame: number) =>
+    around.reduce(
+        (sum, d) => sum + (heardAt(frame + d) === null ? 0.5 : under(frame)),
+        0,
+    ) / around.length;
 
 const blue = "#2b3a8f";
 const coral = "#ff6f5e";
@@ -80,29 +123,33 @@ const Full = ({
     </AbsoluteFill>
 );
 
-const steps = [
-    "Open a folder",
-    "Scroll",
-    "Open another",
-    "Search",
-    "Copy",
-    "Switch apps",
-    "Paste",
-    "Save as",
+/** The windows, and the frame each opens on: first with the words, then on the beats before the drums. */
+const steps: readonly (readonly [title: string, frame: number])[] = [
+    ["Open a folder", 0],
+    ["Scroll", on(0.25) + 33],
+    ["Search", on(0.25) + 56],
+    ["Copy", on(0.25) + 74],
+    ["Paste", on(0.25) + 95],
+    ["Save as", on(0.25) + 113],
+    ["Replace?", on(13.5)],
+    ["Are you sure?", on(14)],
+    ["Switch apps", on(14.5)],
+    ["Start over", on(15)],
 ];
 const Clicks = () => {
     const frame = useCurrentFrame();
-    const count = Math.min(steps.length, Math.floor(frame / beat) + 1);
+    const count = steps.filter(([, at]) => frame >= at).length;
+    const latest = steps[count - 1]?.[1] ?? 0;
     const spot = (n: number) => ({
         left: 500 + ((n * 173) % 330),
         top: 70 + ((n * 127) % 420),
     });
     const now = spot(count - 1);
     const past = spot(Math.max(0, count - 2));
-    const go = interpolate(frame - on(count - 1), [-5, 0], [0, 1], clamp);
+    const go = interpolate(frame - latest, [0, 4], [0, 1], clamp);
     return (
         <Full fill={ink}>
-            {steps.slice(0, count).map((title, n) => (
+            {steps.slice(0, count).map(([title, at], n) => (
                 <Win
                     key={title}
                     style={{
@@ -110,7 +157,7 @@ const Clicks = () => {
                         border: `6px solid ${ink}`,
                         height: 290,
                         position: "absolute",
-                        transform: `scale(${0.7 + land(frame, on(n)) * 0.3})`,
+                        transform: `scale(${0.7 + land(frame, at) * 0.3})`,
                         width: 540,
                     }}
                     title={title}
@@ -133,7 +180,7 @@ const Clicks = () => {
             <Hand
                 press={pressed(
                     frame,
-                    steps.map((_, n) => on(n)),
+                    steps.map(([, at]) => at),
                 )}
                 x={past.left + (now.left - past.left) * go + 260}
                 y={past.top + (now.top - past.top) * go + 150}
@@ -148,7 +195,7 @@ const Clicks = () => {
                     padding: "14px 40px 22px",
                     position: "absolute",
                     right: 70,
-                    transform: `scale(${1 + pressed(frame, [on(count - 1)]) * 0.12})`,
+                    transform: `scale(${1 + pressed(frame, [latest]) * 0.12})`,
                 }}
             >
                 {count} {count === 1 ? "click" : "clicks"}
@@ -162,10 +209,10 @@ const Easier = () => (
         <Hit at={0} size={190}>
             There is
         </Hit>
-        <Hit at={1} size={190}>
+        <Hit at={2.1} size={190}>
             an easier
         </Hit>
-        <Hit at={2} size={190}>
+        <Hit at={3.8} size={190}>
             way.
         </Hit>
     </Full>
@@ -177,11 +224,11 @@ const Say = () => {
     return (
         <Full fill={blue}>
             <Hit
-                at={0}
+                at={frame < on(3) ? 0 : 3}
                 size={160}
                 style={{ textAlign: "center", transformOrigin: "50% 50%" }}
             >
-                Just say it.
+                {frame < on(3) ? "Meet Gesit!" : "Just say it."}
             </Hit>
             <div
                 style={{
@@ -193,32 +240,26 @@ const Say = () => {
                     right: 0,
                 }}
             >
-                <Pill
-                    each={beat / 3}
-                    frame={frame}
-                    start={on(1) - 5}
-                    text={request}
-                />
+                <Pill each={5} frame={frame} start={on(5) - 3} text={request} />
             </div>
         </Full>
     );
 };
 
 const keys = "789+456-123x0.C=".split("");
-const Sum = () => {
+const Sum = ({ done }: { done: boolean }) => {
     const frame = useCurrentFrame();
     const typed = ["1", "2", "8", "+", "6", "4"];
-    const at = (n: number) => on(1 + n / 3);
-    const done = frame >= on(3);
+    const at = (n: number) => on([0.3, 0.9, 1.35, 1.8, 2.1, 2.7][n] ?? 0);
     const shown = typed.filter((_, n) => frame >= at(n)).join("");
     return (
-        <Full fill={ink}>
+        <Full fill={done ? coral : ink}>
             <Win
                 style={{
                     left: 640,
                     position: "absolute",
                     top: 70,
-                    transform: `scale(${0.6 + land(frame, 0) * 0.4})`,
+                    transform: `scale(${done ? 1 : 0.6 + land(frame, 0) * 0.4})`,
                     width: 700,
                 }}
                 title="Calculator"
@@ -245,13 +286,14 @@ const Sum = () => {
                 >
                     {keys.map((key) => {
                         const lit =
-                            typed.some(
-                                (name, n) =>
-                                    name === key &&
-                                    frame >= at(n) &&
-                                    frame < at(n) + 5,
-                            ) ||
-                            (key === "=" && done && frame < on(3) + 8);
+                            (!done &&
+                                typed.some(
+                                    (name, n) =>
+                                        name === key &&
+                                        frame >= at(n) &&
+                                        frame < at(n) + 5,
+                                )) ||
+                            (key === "=" && done && frame < 8);
                         return (
                             <b
                                 key={key}
@@ -274,26 +316,6 @@ const Sum = () => {
         </Full>
     );
 };
-
-const Did = () => (
-    <Full color={ink} fill={sky}>
-        <Hit at={0} size={190}>
-            You said it.
-        </Hit>
-        <Hit
-            at={2}
-            size={190}
-            style={{
-                bottom: 70,
-                position: "absolute",
-                right: 80,
-                transformOrigin: "100% 50%",
-            }}
-        >
-            It did it.
-        </Hit>
-    </Full>
-);
 
 const Row = ({ name, lit = false }: { name: string; lit?: boolean }) => (
     <div
@@ -463,7 +485,7 @@ const jobs: readonly {
                     }}
                 >
                     {done
-                        ? note.slice(0, Math.round((frame - on(1)) * 5.5))
+                        ? note.slice(0, Math.round((frame - on(1)) * 1.7))
                         : ""}
                 </div>
             );
@@ -523,7 +545,7 @@ const Risky = () => {
             <Hit at={0} size={190}>
                 Risky?
             </Hit>
-            <Hit at={1} size={190}>
+            <Hit at={1.8} size={190}>
                 It asks first.
             </Hit>
             {frame >= on(2) ? (
@@ -589,8 +611,8 @@ const works = [
 ];
 const Works = () => {
     const frame = useCurrentFrame();
-    const last = Math.min(works.length - 1, Math.floor(frame / beat) - 1);
-    const all = frame >= on(7);
+    // The whole list comes up first, then each name lights up as she says it.
+    const last = Math.floor((frame / beat - 5) / 2);
     return (
         <Full fill={ink}>
             <Hit at={0} size={68} style={{ color: sky }}>
@@ -600,12 +622,12 @@ const Works = () => {
                 {works.map((name, n) => (
                     <div key={name} style={{ height: 118 }}>
                         <Hit
-                            at={n + 1}
+                            at={1 + n / 2}
                             size={88}
                             style={{
-                                background:
-                                    all || n === last ? held : "transparent",
-                                color: all || n === last ? ink : line,
+                                background: n === last ? held : "transparent",
+                                color: n === last ? ink : line,
+                                opacity: n <= last ? 1 : 0.45,
                                 padding: "2px 26px 14px",
                                 width: "fit-content",
                             }}
@@ -664,7 +686,7 @@ const Systems = () => {
                     </div>
                 ))}
             </div>
-            <Hit at={3} size={120} style={{ marginTop: 80 }}>
+            <Hit at={4} size={120} style={{ marginTop: 80 }}>
                 Free and
                 <br />
                 open source
@@ -673,7 +695,7 @@ const Systems = () => {
     );
 };
 
-const Address = () => {
+const Visit = () => {
     const frame = useCurrentFrame();
     return (
         <Full fill={blue}>
@@ -682,19 +704,20 @@ const Address = () => {
                 <span style={{ ...heavy, fontSize: 220 }}>Gesit</span>
             </div>
             <Hit
-                at={1}
-                size={126}
+                at={0}
+                size={112}
                 style={{
                     background: held,
                     borderRadius: 18,
                     color: ink,
                     marginTop: 50,
-                    padding: "24px 0 36px",
-                    textAlign: "center",
-                    transformOrigin: "50% 50%",
+                    padding: "30px 48px 44px",
+                    whiteSpace: "nowrap",
                 }}
             >
-                gesit.azvya.dev
+                Visit this link
+                <br />
+                for information
             </Hit>
             <div
                 style={{
@@ -705,11 +728,7 @@ const Address = () => {
                     position: "absolute",
                 }}
             >
-                Animated recreation
-                <br />
-                Music: "Voxel Revolution" by
-                <br />
-                Kevin MacLeod (incompetech.com), CC BY 4.0
+                Animated recreation. AI narrator.
             </div>
         </Full>
     );
@@ -748,7 +767,7 @@ const plan: readonly {
         },
     },
     {
-        at: 8,
+        at: 16,
         Picture: Easier,
         place: { scale: 0.86, x: 1120, y: 400 },
         pose: {
@@ -760,14 +779,14 @@ const plan: readonly {
         },
     },
     {
-        at: 12,
+        at: 21,
         Picture: Say,
         place: { scale: 0.62, x: 720, y: 235 },
         pose: { ...calm, brow: 0.5, right: [0.5, 1.1, 1.7], smile: 0.8 },
     },
     {
-        at: 16,
-        Picture: Sum,
+        at: 28,
+        Picture: () => <Sum done={false} />,
         place: { scale: 1, x: 320, y: 60 },
         pose: {
             ...calm,
@@ -780,14 +799,14 @@ const plan: readonly {
         },
     },
     {
-        at: 20,
+        at: 32,
         dance: true,
-        Picture: Did,
-        place: { scale: 0.68, x: 310, y: 250 },
+        Picture: () => <Sum done />,
+        place: { scale: 1, x: 320, y: 60 },
         pose: up,
     },
     ...jobs.map((_, n) => ({
-        at: 24 + n * 2,
+        at: 36 + n * 2,
         dance: true,
         Picture: () => <Job n={n} />,
         place: { scale: 0.4, x: n % 2 ? 170 : 1270, y: 636 },
@@ -798,7 +817,7 @@ const plan: readonly {
         },
     })),
     {
-        at: 36,
+        at: 50,
         Picture: Risky,
         place: { scale: 0.78, x: 1180, y: 10 },
         pose: {
@@ -810,7 +829,7 @@ const plan: readonly {
         },
     },
     {
-        at: 40,
+        at: 54,
         dance: true,
         Picture: Works,
         place: { scale: 0.76, x: 1235, y: 230 },
@@ -825,16 +844,16 @@ const plan: readonly {
         },
     },
     {
-        at: 48,
+        at: 72,
         dance: true,
         Picture: Systems,
         place: { scale: 0.58, x: 1220, y: 460 },
         pose: up,
     },
     {
-        at: 52,
-        Picture: Address,
-        place: { scale: 0.54, x: 1180, y: 510 },
+        at: 80,
+        Picture: Visit,
+        place: { scale: 0.4, x: 1200, y: 635 },
         pose: {
             ...calm,
             brow: 0.8,
@@ -864,7 +883,6 @@ export const Quick = () => {
     const scene = plan[n] ?? plan[0];
     if (!scene) return null;
     const before = plan[n - 1];
-    const since = frame - on(scene.at);
     const settle = land(frame, on(scene.at), true);
     const pose = blend(before?.pose ?? calm, scene.pose, settle);
     const from = before?.place ?? away;
@@ -878,9 +896,9 @@ export const Quick = () => {
     const side = Math.sin(phase * Math.PI);
     const hop = Math.abs(side);
     const strong = scene.dance ? 1 : 0.35;
-    const talking = scene.at === 12;
-    const spoken = 11.45 + (since / fps) * 1.8;
-    const waving = scene.at === 52 ? Math.sin(frame / 2.3) * 0.35 : 0;
+    const spoken = heardAt(frame);
+    const loud = spoken === null ? 0 : loudness("x", spoken);
+    const waving = scene.at === 80 ? Math.sin(frame / 2.3) * 0.35 : 0;
     const { near: _near, turn, ...rest } = pose;
     const look: Look = {
         ...rest,
@@ -892,18 +910,20 @@ export const Quick = () => {
         eyes: pose.eyes * (blink(frame) ?? 1),
         head: [
             pose.head[0],
-            pose.head[1] + (hop - 0.5) * 0.12,
+            pose.head[1] + (hop - 0.5) * 0.12 - loud * 0.06,
             pose.head[2] - side * 0.1 * strong,
         ],
         left: [pose.left[0] + side * 0.3 * strong, pose.left[1], pose.left[2]],
-        mouth: talking
-            ? mouthAt("en", spoken)
-            : {
-                  open: scene.pose.smile > 0.9 ? 0.35 + hop * 0.2 : 0,
-                  teeth: 0.8,
-                  tongue: 0.6,
-                  wide: 1.05,
-              },
+        brow: Math.min(0.9, pose.brow + loud * 0.25),
+        mouth:
+            spoken !== null
+                ? mouthAt("x", spoken)
+                : {
+                      open: scene.pose.smile > 0.9 ? 0.3 : 0,
+                      teeth: 0.8,
+                      tongue: 0.6,
+                      wide: 1.05,
+                  },
         right: [
             pose.right[0] - side * 0.3 * strong,
             pose.right[1],
@@ -937,13 +957,26 @@ export const Quick = () => {
             >
                 <Host height={1080} look={look} width={960} />
             </div>
+            {lines.map(([at, from, to]) => (
+                <Sequence
+                    durationInFrames={Math.round((to - from) * fps)}
+                    from={on(at)}
+                    key={at}
+                >
+                    <Audio
+                        src={staticFile("voice-x.mp3")}
+                        startFrom={Math.round(from * fps)}
+                    />
+                </Sequence>
+            ))}
             <Audio
                 src={staticFile("music-x.mp3")}
                 volume={(f) =>
+                    level(f) *
                     interpolate(
                         f,
                         [quickLength - 40, quickLength - 1],
-                        [0.9, 0],
+                        [1, 0],
                         clamp,
                     )
                 }

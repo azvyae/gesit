@@ -35,13 +35,13 @@ The public website of Gesit at gesit.azvya.dev: a home page per language, guide 
 
 `cd video && bun install && bun run render` writes `out/{id,en}.mp4` and `out/x.mp4`, a 4:3 film for X that is not on the site (local, under a memory limit, needs Chrome; a few minutes). `bun run render id 30,200` draws single frames. Then upload under a **new** file name, because browsers keep the old one for a year, and change the name in `src/site.ts`:
 
-`node node_modules/wrangler/bin/wrangler.js r2 object put gesit-web/gesit-demo-id-4.mp4 --file video/out/id.mp4 --content-type video/mp4 --remote`
+`node node_modules/wrangler/bin/wrangler.js r2 object put gesit-web/gesit-demo-id-5.mp4 --file video/out/id.mp4 --content-type video/mp4 --remote`
 
-The voice comes from AI Studio's speech generation: one speech block with one speaker for the whole text (a second block silently gets a second speaker, and the film is a monologue), cut by the times in `script.ts`. Its WAV files state a wrong byte rate, so cut with `atrim`, not `-ss`. The music is "Wallpaper" by Kevin MacLeod (incompetech.com), CC BY 4.0: the credit in the film and in `vid_note` is required. The posters in `src/img/` are frames of the film.
+The voice comes from AI Studio's speech generation: one speech block with one speaker for the whole text (a second block silently gets a second speaker, and the film is a monologue), cut by the times in `script.ts`. Its WAV files state a wrong byte rate, so cut with `atrim`, not `-ss`. The narrator must sound upbeat and quick: voice "Fola", and in the Style box "Super upbeat, bubbly young woman in a hit social media ad. Fast, snappy pace, big smile in the voice, playful and punchy, no pauses between sentences." The files are then sped up by 8% (`rubberband=tempo=1.08`). In English the name is typed as "Guessit", or she says it with a soft G. The music is "Accralate" by Kevin MacLeod (incompetech.com), CC BY 4.0: the credit in the film and in `vid_note` is required. The web films never tell people to download or name the address, because they play on that page. The posters in `src/img/` are frames of the film.
 
 The narrator (`src/host.tsx`) is drawn with three.js from numbers alone. `src/director.ts` says what she does in each scene, `src/voice.ts` turns the sounds in `src/sounds.json` into mouth shapes. After a new recording, update the times and the spelled lines in `align.py` and run it, or her mouth no longer fits the words.
 
-The X film (`src/quick.tsx`) has no voice: every cut lands on a beat of "Voxel Revolution" by Kevin MacLeod (122 a minute), CC BY 4.0, credited at its end. Its music file starts on the first beat of a bar. The films keep to blue and amber, so they stand out from the green page.
+In the X film (`src/quick.tsx`) every cut and every spoken line starts on a beat of "Mountain Time" by haxhigeaszy (129.16 a minute), and its last card says "Visit this link for information". The song comes from the YouTube Audio Library: no credit needed, but the file may not be handed out on its own, so `video/public/music-x.mp3` is in `.gitignore` and must never be committed. To render on another machine, download it there and save its first 45 seconds under that name. The films keep to blue and amber, so they stand out from the green page.
 
 ## Rules
 
