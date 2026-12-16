@@ -1,6 +1,6 @@
 [package]
 name = "gesit"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 description = "A fast, model-agnostic desktop agent: say or type what you want, it sees the screen and acts"
@@ -34,7 +34,8 @@ eframe = { version = "0.33", default-features = false, features = ["accesskit", 
 # Text for the on-screen bar.
 fontdue = "0.9"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-jpeg-encoder = "0.7"
+# Its vector code is for x86 with AVX2, chosen at run time.
+jpeg-encoder = { version = "0.7", features = ["simd"] }
 # Checks downloaded programs against their published checksums. Already in
 # the build as the TLS library's cryptography.
 ring = "0.17"
@@ -62,6 +63,10 @@ ksni = { version = "0.3", default-features = false, features = ["async-io"] }
 # window that may place itself, stay on top and let clicks through everywhere.
 x11rb = { version = "0.13", features = ["cursor", "randr", "resource_manager", "shape"] }
 
+# Which user this is, to let nobody else use the socket.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
 # Windows and macOS have no portal: the screen is read, the pointer and keys
 # are driven and the microphone is opened through each system's own
 # interfaces, by these.
@@ -71,7 +76,7 @@ enigo = { version = "0.6", default-features = false }
 xcap = { version = "0.10", default-features = false }
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"

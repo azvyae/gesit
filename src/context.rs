@@ -226,21 +226,36 @@ fn hidden(path: &Path) -> bool {
     })
 }
 
+/// The file a path leads to, with no link in between. Windows writes that
+/// as `\\?\C:\x`, which many of its programs cannot open.
+pub fn real(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    Ok(real
+        .to_str()
+        .and_then(plain_drive)
+        .map_or_else(|| real.clone(), PathBuf::from))
+}
+
+/// `\\?\C:\x` as `C:\x`; nothing for any other path.
+fn plain_drive(path: &str) -> Option<&str> {
+    let plain = path.strip_prefix(r"\\?\")?;
+    let letters = plain.as_bytes();
+    (letters.len() > 2 && letters[0].is_ascii_alphabetic() && letters[1] == b':').then_some(plain)
+}
+
 /// Where a file may be read from: the user's home, outside anything
 /// hidden, plus the folders named in `also`, which are the skills and
 /// memories Gesit was told it may read.
 pub fn readable(home: &Path, path: &Path, also: &[PathBuf]) -> Result<PathBuf> {
-    let real = path
-        .canonicalize()
-        .with_context(|| format!("there is no {}", path.display()))?;
+    let real = real(path).with_context(|| format!("there is no {}", path.display()))?;
     if also
         .iter()
-        .filter_map(|dir| dir.canonicalize().ok())
+        .filter_map(|dir| self::real(dir).ok())
         .any(|dir| real.starts_with(dir))
     {
         return Ok(real);
     }
-    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let home = self::real(home).unwrap_or_else(|_| home.to_path_buf());
     let Ok(inside) = real.strip_prefix(&home) else {
         bail!(
             "{} is outside the home folder, which is all you can read",
@@ -256,9 +271,51 @@ pub fn readable(home: &Path, path: &Path, also: &[PathBuf]) -> Result<PathBuf> {
     Ok(real)
 }
 
+/// Whether a file's name says it holds keys or passwords. What is read goes
+/// to the model, and no request needs these there.
+fn holds_secrets(path: &Path) -> bool {
+    let Some(name) = path.file_name() else {
+        return false;
+    };
+    let name = name.to_string_lossy().to_lowercase();
+    let (stem, ending) = name.rsplit_once('.').unwrap_or((&name, ""));
+    if matches!(
+        ending,
+        "pem" | "key" | "p8" | "p12" | "pfx" | "jks" | "keystore" | "kdb" | "kdbx" | "ppk" | "ovpn"
+    ) {
+        return true;
+    }
+    if ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].contains(&stem) {
+        return ending != "pub";
+    }
+    let words: Vec<&str> = stem
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let has = |wanted: &[&str]| words.iter().any(|word| wanted.contains(word));
+    has(&[
+        "password",
+        "passwords",
+        "passwd",
+        "credential",
+        "credentials",
+        "apikey",
+        "apikeys",
+    ]) || matches!(words.as_slice(), ["secret" | "secrets"])
+        || (has(&["recovery", "backup", "seed"])
+            && has(&["code", "codes", "phrase", "key", "keys"]))
+        || (has(&["api", "private"]) && has(&["key", "keys", "token", "tokens"]))
+}
+
 /// The text of a file, as much of it as the model is given.
 pub fn read(home: &Path, path: &Path, also: &[PathBuf]) -> Result<String> {
     let real = readable(home, path, also)?;
+    if [path, &real].iter().any(|path| holds_secrets(path)) {
+        bail!(
+            "{} looks like it holds keys or passwords: not for reading",
+            path.display()
+        );
+    }
     let about = std::fs::metadata(&real)?;
     if about.is_dir() {
         // A folder reads as what is in it.
@@ -297,6 +354,9 @@ pub fn read(home: &Path, path: &Path, also: &[PathBuf]) -> Result<String> {
         );
     }
     let text = String::from_utf8_lossy(&bytes);
+    if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY") {
+        bail!("{} holds a private key: not for reading", path.display());
+    }
     if text.len() <= READ_ROOM {
         return Ok(text.into_owned());
     }
@@ -371,6 +431,10 @@ pub fn find_in(root: &Path, wanted: &str) -> Vec<PathBuf> {
 /// A path as the model should write it back: from the home folder.
 pub fn short_path(home: &Path, path: &Path) -> String {
     match path.strip_prefix(home) {
+        // One kind of slash, also where the system writes the other one.
+        Ok(inside) if cfg!(windows) => {
+            format!("~/{}", inside.display().to_string().replace('\\', "/"))
+        }
         Ok(inside) => format!("~/{}", inside.display()),
         Err(_) => path.display().to_string(),
     }
@@ -725,6 +789,17 @@ mod tests {
     }
 
     #[test]
+    fn a_windows_path_is_written_the_way_its_programs_take_it() {
+        assert_eq!(
+            plain_drive(r"\\?\C:\Users\a\x.txt"),
+            Some(r"C:\Users\a\x.txt")
+        );
+        assert_eq!(plain_drive(r"\\?\UNC\server\x"), None);
+        assert_eq!(plain_drive(r"C:\x"), None);
+        assert_eq!(plain_drive("/home/a"), None);
+    }
+
+    #[test]
     fn hidden_places_are_told_apart() {
         assert!(hidden(Path::new(".ssh/id_ed25519")));
         assert!(hidden(Path::new("projects/app/.env")));
@@ -747,7 +822,10 @@ mod tests {
         let names = |wanted: &str| -> Vec<String> {
             find_in(&root, wanted)
                 .iter()
-                .map(|path| path.strip_prefix(&root).unwrap().display().to_string())
+                .map(|path| {
+                    let path = path.strip_prefix(&root).unwrap();
+                    path.display().to_string().replace('\\', "/")
+                })
                 .collect()
         };
         let mut reports = names("report");
@@ -821,6 +899,45 @@ mod tests {
         assert_eq!(reads("~/.claude/skills/pdf/SKILL.md").unwrap(), "a skill");
         assert!(read(&home, &home.join(".claude/skills/pdf/SKILL.md"), &[]).is_err());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn files_that_hold_keys_are_not_read() {
+        for name in [
+            "server.pem",
+            "Vault.kdbx",
+            "id_ed25519",
+            "passwords.txt",
+            "my-passwords 2025.csv",
+            "aws_credentials.json",
+            "secrets.yaml",
+            "recovery-codes.txt",
+            "seed phrase.txt",
+            "api_key.txt",
+        ] {
+            assert!(holds_secrets(Path::new(name)), "{name}");
+        }
+        for name in [
+            "id_ed25519.pub",
+            "notes.md",
+            "Secret Santa.txt",
+            "keyboard.txt",
+            "key results.md",
+            "backup plan.md",
+        ] {
+            assert!(!holds_secrets(Path::new(name)), "{name}");
+        }
+        let home = std::env::temp_dir().join(format!("gesit-secret-test-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("tokens.csv"), "a").unwrap();
+        std::fs::write(
+            home.join("plain.txt"),
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nx",
+        )
+        .unwrap();
+        assert!(read(&home, &home.join("tokens.csv"), &[]).is_ok());
+        assert!(read(&home, &home.join("plain.txt"), &[]).is_err());
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

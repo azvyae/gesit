@@ -10,8 +10,10 @@ use anyhow::{Context, Result, bail};
 
 use crate::config::{self, Engine, Voice};
 
-/// Where model names are downloaded from.
-pub const MODEL_HOST: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
+/// Where model names are downloaded from: one fixed state of the model
+/// host, so that a name is the same file for everybody and for good.
+pub const MODEL_HOST: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
 /// How every whisper.cpp model file begins.
 pub const MODEL_MAGIC: &[u8] = b"lmgg";
 
@@ -22,6 +24,7 @@ pub struct Offer {
     /// What choosing it means for the user.
     pub note: &'static str,
     pub bytes: u64,
+    pub sha256: &'static str,
 }
 
 /// The models offered, smallest first. Any other name the model host has
@@ -32,30 +35,35 @@ pub const OFFERS: &[Offer] = &[
         label: "Tiny",
         note: "Fastest, misses more words",
         bytes: 32_152_673,
+        sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
     },
     Offer {
         name: "base-q5_1",
         label: "Base",
         note: "Quick and good for clear English",
         bytes: 59_707_625,
+        sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
     },
     Offer {
         name: "small-q5_1",
         label: "Small",
         note: "Better with accents and other languages",
         bytes: 190_085_487,
+        sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
     },
     Offer {
         name: "medium-q5_0",
         label: "Medium",
         note: "More accurate, noticeably slower",
         bytes: 539_212_467,
+        sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
     },
     Offer {
         name: "large-v3-turbo-q5_0",
         label: "Large v3 Turbo",
         note: "Most accurate, a second or two per request",
         bytes: 574_041_195,
+        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
     },
 ];
 /// Whether this build can transcribe without an endpoint.
@@ -101,6 +109,14 @@ pub fn model(name: &str) -> Result<Model> {
         url: Some(format!("{MODEL_HOST}/{file}")),
         path: config::data_dir().join("models").join(file),
     })
+}
+
+/// What a named model has to be: for the ones offered, exactly that file.
+pub fn model_expect(name: &str) -> Expect<'static> {
+    match OFFERS.iter().find(|offer| offer.name == name.trim()) {
+        Some(offer) => Expect::exactly(MODEL_MAGIC, offer.sha256),
+        None => Expect::starting(MODEL_MAGIC),
+    }
 }
 
 /// What a downloaded file has to be before it is kept.
@@ -727,7 +743,7 @@ pub async fn ensure_model(
         http,
         url,
         &model.path,
-        Expect::starting(MODEL_MAGIC),
+        model_expect(&voice.model),
         |done, total| {
             let Some(total) = total.filter(|&t| t > 0) else {
                 return;
@@ -1057,8 +1073,17 @@ mod tests {
         assert!(found.path.ends_with("gesit/models/ggml-base-q5_1.bin"));
         assert_eq!(
             found.url.as_deref(),
-            Some("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin")
+            Some(format!("{MODEL_HOST}/ggml-base-q5_1.bin").as_str())
         );
+        // The offered ones are fixed files, any other name is only known
+        // to be a model.
+        for offer in OFFERS {
+            let expect = model_expect(offer.name);
+            assert_eq!(expect.sha256, Some(offer.sha256));
+            assert_eq!(offer.sha256.len(), 64);
+            assert!(offer.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+        }
+        assert_eq!(model_expect("large-v1").sha256, None);
         assert!(
             model("large-v3-turbo-q5_0")
                 .unwrap()

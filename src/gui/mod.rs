@@ -296,7 +296,7 @@ fn fetch(what: &Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<()
                     return Ok(());
                 }
                 let url = model.url.context("that model is a file, not a download")?;
-                let expect = stt::Expect::starting(stt::MODEL_MAGIC);
+                let expect = stt::model_expect(name);
                 stt::download(&http, &url, &model.path, expect, |done, total| {
                     report(done, total.unwrap_or(0))
                 })

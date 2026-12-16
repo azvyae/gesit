@@ -72,6 +72,12 @@ if [ -n "$gpu" ]; then
     echo "Building Whisper for the graphics card ($gpu). GESIT_GPU=none leaves that out."
 fi
 
+# Whisper's Metal code asks which macOS it is on through the compiler's own
+# library, which Rust leaves out when it links.
+if [ "$gpu" = "metal" ]; then
+    export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a"
+fi
+
 # shellcheck disable=SC2086  # $features is empty or one or two words
 cargo build --release --locked $features
 

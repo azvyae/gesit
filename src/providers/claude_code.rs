@@ -145,7 +145,7 @@ impl ClaudeCode {
 
     async fn spawn(&self, system: &str) -> Result<Session> {
         let dir = crate::config::runtime_dir();
-        tokio::fs::create_dir_all(&dir).await?;
+        crate::private::runtime_folder(&dir)?;
         let mut child = crate::os::program(&self.bin)
             .args(self.args(system))
             // A scratch directory, so no project instructions are loaded.

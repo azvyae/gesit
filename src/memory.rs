@@ -110,11 +110,10 @@ impl Memory {
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::private::folder(dir)?;
         }
         let partial = path.with_extension("md.part");
-        std::fs::write(&partial, self.render())
-            .with_context(|| format!("could not write {}", partial.display()))?;
+        crate::private::write(&partial, self.render())?;
         std::fs::rename(&partial, path)
             .with_context(|| format!("could not replace {}", path.display()))?;
         Ok(())

@@ -152,6 +152,7 @@ impl Anthropic {
             .post(url)
             .header("anthropic-version", API_VERSION)
             .json(&self.body(system, turns));
+        super::guard_key(&self.base_url)?;
         request = match self.auth().await? {
             Auth::Key(key) => request.header("x-api-key", key),
             Auth::Bearer(token) => request.bearer_auth(token),

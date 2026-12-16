@@ -174,6 +174,7 @@ pub fn autostart_entry(exe: &Path, icon: &Path) -> String {
     )
 }
 
+#[cfg(not(windows))]
 fn write(path: &Path, content: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
@@ -298,11 +299,26 @@ fn registry(args: &[&str]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// The menu entry of the .deb and the .rpm.
+#[cfg(target_os = "linux")]
+const PACKAGED_ENTRY: &str = "/usr/share/applications/gesit.desktop";
+
+/// Whether `exe` is the one a package installed, whose menu entry is there.
+#[cfg(target_os = "linux")]
+fn from_package(exe: &Path, entry: bool) -> bool {
+    entry && exe == Path::new("/usr/bin/gesit")
+}
+
 /// Puts Gesit into the system's menu, pointing at the program `exe`.
 #[cfg(target_os = "linux")]
 fn install_menu_entry(exe: &Path) -> Result<()> {
     let icon = icon_path();
     write(&icon, ICON)?;
+    if from_package(exe, Path::new(PACKAGED_ENTRY).is_file()) {
+        // The package brought an entry for everybody. One of the user's own
+        // would hide it, and still be there when the package is gone.
+        return remove(&menu_entry_path());
+    }
     write(&menu_entry_path(), &menu_entry(exe, &icon))
 }
 
@@ -311,6 +327,13 @@ fn install_menu_entry(exe: &Path) -> Result<()> {
 /// macOS grants belong to Gesit and not to the terminal it was built in.
 #[cfg(target_os = "macos")]
 fn install_menu_entry(exe: &Path) -> Result<()> {
+    // Opened from the disk image's application, wherever that was put.
+    if exe
+        .ancestors()
+        .any(|dir| dir.extension().is_some_and(|ending| ending == "app"))
+    {
+        return Ok(());
+    }
     let app = menu_entry_path();
     write(
         &app.join("Contents/Info.plist"),
@@ -390,7 +413,7 @@ pub fn set_autostart(on: bool) -> Result<()> {
     if !on {
         return remove(&login);
     }
-    let exe = std::env::current_exe().context("could not find the gesit binary")?;
+    let exe = crate::os::own_program().context("could not find the gesit binary")?;
     let icon = icon_path();
     if !icon.is_file() {
         write(&icon, ICON)?;
@@ -408,7 +431,7 @@ pub fn set_autostart(on: bool) -> Result<()> {
     // that is the one macOS has given its permissions to.
     let mut program = mac_program();
     if !program.is_file() {
-        program = std::env::current_exe().context("could not find the gesit binary")?;
+        program = crate::os::own_program().context("could not find the gesit binary")?;
     }
     write(&login, &mac_launch_agent(&program))
 }
@@ -420,7 +443,7 @@ pub fn set_autostart(on: bool) -> Result<()> {
         registry(&["delete", RUN_KEY, "/v", "Gesit", "/f"]);
         return Ok(());
     }
-    let exe = std::env::current_exe().context("could not find the gesit binary")?;
+    let exe = crate::os::own_program().context("could not find the gesit binary")?;
     let (target, arguments) = windows_launch(&exe, true);
     let command = format!("{target} {arguments}");
     if !registry(&[
@@ -443,7 +466,10 @@ pub fn ensure_config() -> Result<Option<&'static str>> {
         which("ant").is_some(),
         which("claude").is_some(),
     );
-    write(&path, &starting_config(provider))?;
+    if let Some(dir) = path.parent() {
+        crate::private::folder(dir)?;
+    }
+    crate::private::write(&path, starting_config(provider))?;
     Ok(Some(provider))
 }
 
@@ -580,7 +606,7 @@ pub fn setup(autostart: Option<bool>) -> Result<()> {
         Some(provider) => println!("Config written: {} (provider: {provider})", path.display()),
     }
 
-    let exe = std::env::current_exe().context("could not find the gesit binary")?;
+    let exe = crate::os::own_program().context("could not find the gesit binary")?;
     install_menu_entry(&exe)?;
     println!("In the application menu: {}", menu_entry_path().display());
 
@@ -632,8 +658,12 @@ fn check(ok: bool, required: bool, what: &str, hint: &str) -> Check {
 
 #[cfg(target_os = "linux")]
 fn gst_has(element: &str) -> bool {
+    // Without `--exists`, which older GStreamers answer with no for a plugin
+    // whose own version is lower than theirs, such as PipeWire's.
     std::process::Command::new("gst-inspect-1.0")
-        .args(["--exists", element])
+        .arg(element)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
 }
@@ -832,6 +862,18 @@ fn display_checks(checks: &mut Vec<Check>) {
     ));
 }
 
+/// Whether the system's menu has Gesit: from `gesit setup`, or from the
+/// package or disk image it came in.
+fn in_menu() -> bool {
+    #[cfg(target_os = "linux")]
+    let packaged = Path::new(PACKAGED_ENTRY).is_file();
+    #[cfg(target_os = "macos")]
+    let packaged = Path::new("/Applications/Gesit.app").is_dir();
+    #[cfg(windows)]
+    let packaged = false;
+    packaged || menu_entry_path().exists()
+}
+
 /// Everything Gesit needs on this machine, checked now.
 pub fn checks() -> Vec<Check> {
     let mut checks = Vec::new();
@@ -847,7 +889,7 @@ pub fn checks() -> Vec<Check> {
     }
     system_checks(&mut checks);
     checks.push(check(
-        menu_entry_path().exists(),
+        in_menu(),
         false,
         "application menu entry",
         "run `gesit setup` to add Gesit to the application menu",
@@ -877,6 +919,20 @@ pub fn doctor() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_packages_agree_with_gesit_setup() {
+        let packaged = include_str!("../packaging/gesit.desktop");
+        assert_eq!(
+            packaged,
+            menu_entry(Path::new("gesit"), Path::new("gesit")),
+            "packaging/gesit.desktop is the entry `gesit setup` writes"
+        );
+        assert!(from_package(Path::new("/usr/bin/gesit"), true));
+        assert!(!from_package(Path::new("/usr/bin/gesit"), false));
+        assert!(!from_package(Path::new("/home/a/.local/bin/gesit"), true));
+    }
 
     #[test]
     fn setup_prefers_what_already_works() {

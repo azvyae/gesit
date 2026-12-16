@@ -1,65 +1,195 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds Gesit for Linux and Windows and puts both
-# on a GitHub release. macOS is built from source (README, Build).
+# Builds the packages, installs each one on its own system and starts the
+# program. A tag such as v0.1.1 also puts them on a GitHub release; a pull
+# request that touches the build only checks that they would be right.
 on:
     push:
         tags: ["v*"]
+    pull_request:
+        paths: ["packaging/**", "Cargo.*", ".cargo/**", ".github/workflows/release.yml"]
 
 permissions:
-    contents: write
+    contents: read
+
+env:
+    # Left alone, whisper.cpp is built for the very processor of the build
+    # machine and stops with an illegal instruction on others. Off, it uses
+    # what every x86-64 processor since about 2013 has (AVX2, FMA, F16C).
+    GGML_NATIVE: "OFF"
 
 jobs:
+    version:
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: The tag names the version in Cargo.toml
+              if: github.ref_type == 'tag'
+              run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
     linux:
+        needs: version
         runs-on: ubuntu-22.04
         steps:
-            - uses: actions/checkout@v5
-            - run: sudo apt-get update && sudo apt-get install -y cmake g++
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - run: sudo apt-get update && sudo apt-get install -y cmake g++ file desktop-file-utils
             - run: rustup toolchain install stable --profile minimal && rustup default stable
             - run: cargo build --release --locked
-            - name: Pack
-              run: |
-                  mkdir gesit-linux-x64
-                  cp target/release/gesit LICENSE gesit-linux-x64/
-                  cp packaging/README-linux.txt gesit-linux-x64/README.txt
-                  tar -czf gesit-linux-x64.tar.gz gesit-linux-x64
-            - uses: actions/upload-artifact@v4
+            - run: packaging/linux.sh
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: gesit-linux-x64
-                  path: gesit-linux-x64.tar.gz
+                  name: linux
+                  path: out/*
+                  if-no-files-found: error
+
+    linux-test:
+        needs: linux
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: linux
+            - name: Install the .deb on Debian and Ubuntu
+              run: |
+                  for system in debian:13 ubuntu:22.04 ubuntu:24.04; do
+                      docker run --rm -v "$PWD:/p:ro" "$system" sh -euc '
+                          apt-get update -qq
+                          apt-get install -y -qq --no-install-recommends /p/gesit-linux-x64.deb >/dev/null
+                          gesit --version
+                          test -f /usr/share/applications/gesit.desktop
+                          gst-inspect-1.0 pipewiresrc >/dev/null
+                          apt-get remove -y -qq gesit >/dev/null
+                          ! test -e /usr/bin/gesit'
+                  done
+            - name: Install the .rpm on Fedora
+              run: |
+                  docker run --rm -v "$PWD:/p:ro" fedora:43 sh -euc '
+                      dnf install -y -q /p/gesit-linux-x64.rpm
+                      gesit --version
+                      gst-inspect-1.0 pipewiresrc >/dev/null
+                      dnf remove -y -q gesit
+                      ! test -e /usr/bin/gesit'
+            - name: Run the AppImage
+              run: |
+                  chmod +x gesit-linux-x64.AppImage
+                  APPIMAGE_EXTRACT_AND_RUN=1 ./gesit-linux-x64.AppImage --version
 
     windows:
         # Cross-built from Linux without Whisper, as the README describes.
-        runs-on: ubuntu-22.04
+        needs: version
+        runs-on: ubuntu-24.04
         steps:
-            - uses: actions/checkout@v5
-            - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 zip
-            - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu && rustup default stable
-            - run: cargo build --release --locked --no-default-features --target x86_64-pc-windows-gnu
-            - name: Pack
-              run: |
-                  mkdir gesit-windows-x64
-                  cp target/x86_64-pc-windows-gnu/release/gesit.exe LICENSE gesit-windows-x64/
-                  cp packaging/README-windows.txt gesit-windows-x64/README.txt
-                  zip -r gesit-windows-x64.zip gesit-windows-x64
-            - uses: actions/upload-artifact@v4
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  name: gesit-windows-x64
-                  path: gesit-windows-x64.zip
+                  persist-credentials: false
+            - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 librsvg2-bin icoutils nsis
+            - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu && rustup default stable
+            - run: packaging/windows.sh
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: windows
+                  path: out/*
+                  if-no-files-found: error
+
+    windows-test:
+        needs: windows
+        runs-on: windows-2025
+        steps:
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: windows
+            - name: Install, start, stop, uninstall
+              shell: pwsh
+              run: |
+                  $ErrorActionPreference = "Stop"
+                  Start-Process .\gesit-windows-x64.exe -ArgumentList "/S" -Wait
+                  $gesit = "$env:LOCALAPPDATA\Programs\Gesit\gesit.exe"
+                  $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Gesit.lnk"
+                  if (!(Test-Path $link)) { throw "no Start menu shortcut" }
+                  & $gesit --version
+                  if ($LASTEXITCODE) { throw "gesit --version failed" }
+                  & $gesit setup
+                  if ($LASTEXITCODE) { throw "gesit setup failed" }
+                  & $gesit doctor
+                  & $gesit listen off
+                  & $gesit status
+                  if ($LASTEXITCODE) { throw "the daemon does not answer" }
+                  Start-Process "$env:LOCALAPPDATA\Programs\Gesit\uninstall.exe" -ArgumentList "/S"
+                  foreach ($i in 1..30) { if (!(Test-Path $gesit)) { break }; Start-Sleep 1 }
+                  if (Test-Path $gesit) { throw "still installed" }
+                  if (Test-Path $link) { throw "the shortcut is still there" }
+                  exit 0
+
+    macos:
+        needs: version
+        runs-on: macos-15
+        env:
+            MACOSX_DEPLOYMENT_TARGET: "13.0"
+            CMAKE_OSX_DEPLOYMENT_TARGET: "13.0"
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - run: brew install librsvg
+            - run: rustup toolchain install stable --profile minimal && rustup default stable
+            # Whisper's Metal code asks which macOS it is on through the compiler's
+            # own library, which Rust leaves out when it links.
+            - run: cargo rustc --release --locked --features metal --bin gesit -- -C link-arg="$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a"
+            - run: packaging/macos.sh
+            - name: Mount the image, start the application, stop it
+              run: |
+                  hdiutil attach out/gesit-macos-arm64.dmg -nobrowse -mountpoint /tmp/gesit
+                  cp -R /tmp/gesit/Gesit.app /Applications/
+                  hdiutil detach /tmp/gesit
+                  codesign --verify --strict /Applications/Gesit.app
+                  gesit=/Applications/Gesit.app/Contents/MacOS/gesit
+                  otool -L "$gesit"
+                  "$gesit" --version
+                  "$gesit" setup
+                  "$gesit" doctor || true
+                  "$gesit" listen off
+                  "$gesit" status
+                  "$gesit" quit
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: macos
+                  path: out/*
+                  if-no-files-found: error
 
     release:
-        needs: [linux, windows]
-        runs-on: ubuntu-22.04
+        if: github.ref_type == 'tag'
+        needs: [linux-test, windows-test, macos]
+        runs-on: ubuntu-24.04
+        permissions:
+            contents: write
+            id-token: write
+            attestations: write
         steps:
-            - uses: actions/download-artifact@v4
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  path: dist
+                  persist-credentials: false
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  path: out
                   merge-multiple: true
-            - run: cd dist && sha256sum * > SHA256SUMS
+            - name: Sign where the files came from
+              uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+              with:
+                  subject-path: out/*
             - name: Publish
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-                      --title "Gesit ${GITHUB_REF_NAME#v}" \
-                      --notes "Early version. Run on one real Linux desktop (Ubuntu 26.04, GNOME 50, Wayland). The Windows build has never been run on Windows; macOS is built from source (see the README, Build)."
+                  version="${GITHUB_REF_NAME#v}"
+                  {
+                      cat "packaging/notes/$version.md"
+                      printf '\n## SHA-256\n\n```\n'
+                      (cd out && sha256sum *)
+                      printf '```\n\nEach file was built by this repository'"'"'s release workflow. To check that: `gh attestation verify <file> --repo %s`.\n' "$GITHUB_REPOSITORY"
+                  } > notes.md
+                  gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" \
+                      --title "Gesit $version" --notes-file notes.md

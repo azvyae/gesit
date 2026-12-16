@@ -85,6 +85,25 @@ describe.each([...locales])("page in %s", (locale) => {
         );
     });
 
+    test("offers exactly the files a release has", async () => {
+        const html = await page(locale);
+        const workflow = await Promise.all(
+            ["linux.sh", "windows.sh", "macos.sh"].map((name) =>
+                Bun.file(join(import.meta.dir, "../../packaging", name)).text(),
+            ),
+        );
+        const made = new Set(
+            workflow
+                .join("\n")
+                .match(/gesit-\w+-\w+\.(?:deb|rpm|AppImage|exe|dmg)/g),
+        );
+        const offered = [
+            ...html.matchAll(/releases\/latest\/download\/([^"]+)"/g),
+        ].map((m) => m[1] ?? "");
+        expect(offered.toSorted()).toEqual([...made].toSorted());
+        expect(offered).toHaveLength(5);
+    });
+
     test("the 404 page stays out of search", async () => {
         expect(await read(`${home[locale]}404.html`)).toContain(
             'content="noindex"',

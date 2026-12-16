@@ -1,0 +1,25 @@
+[Desktop Entry]
+Type=Application
+Name=Gesit
+GenericName=Desktop Agent
+Comment=Say what you want; it sees the screen and does it
+Exec="gesit" launch
+Icon=gesit
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=agent;assistant;voice;ai;automation;
+StartupNotify=true
+StartupWMClass=gesit
+Actions=listen;stop;quit;
+
+[Desktop Action listen]
+Name=Turn Listening On or Off
+Exec="gesit" listen
+
+[Desktop Action stop]
+Name=Stop What It Is Doing
+Exec="gesit" stop
+
+[Desktop Action quit]
+Name=Quit Gesit
+Exec="gesit" quit

@@ -1509,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "gesit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -1523,6 +1523,7 @@ dependencies = [
  "ksni",
  "reqwest",
  "ring",
+ "rustix 1.1.6",
  "rustls",
  "serde",
  "serde_json",

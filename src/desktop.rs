@@ -91,9 +91,9 @@ impl Desktop {
         if let Some(token) = started.restore_token() {
             let path = token_path();
             if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
+                let _ = crate::private::folder(dir);
             }
-            let _ = std::fs::write(path, token);
+            let _ = crate::private::write(&path, token);
         }
         if !started
             .devices()

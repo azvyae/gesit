@@ -30,6 +30,11 @@ fn pipe_name() -> String {
 /// Connects to a running Gesit.
 #[cfg(unix)]
 pub fn connect() -> io::Result<Client> {
+    // In a folder somebody else made, whoever answers is not Gesit.
+    let dir = config::runtime_dir();
+    if dir.exists() {
+        crate::private::own(&dir).map_err(io::Error::other)?;
+    }
     Client::connect(config::socket_path())
 }
 
@@ -81,9 +86,7 @@ impl Listener {
     #[cfg(unix)]
     pub async fn bind() -> Result<Self> {
         use std::os::unix::fs::PermissionsExt;
-        let dir = config::runtime_dir();
-        std::fs::create_dir_all(&dir)
-            .with_context(|| format!("could not create {}", dir.display()))?;
+        crate::private::runtime_folder(&config::runtime_dir())?;
         let socket = config::socket_path();
         if tokio::net::UnixStream::connect(&socket).await.is_ok() {
             anyhow::bail!("gesit is already running (it is in the system tray)");
@@ -113,7 +116,15 @@ impl Listener {
 
     #[cfg(unix)]
     pub async fn accept(&mut self) -> io::Result<Stream> {
-        Ok(self.inner.accept().await?.0)
+        loop {
+            let stream = self.inner.accept().await?.0;
+            // The folder and the socket are closed to others already; this
+            // holds even where a file system ignores that.
+            match stream.peer_cred() {
+                Ok(peer) if peer.uid() == crate::private::user_id() => return Ok(stream),
+                _ => crate::log!("refused a connection from another user"),
+            }
+        }
     }
 
     #[cfg(windows)]
@@ -161,7 +172,7 @@ fn window_port_file() -> std::path::PathBuf {
 pub fn claim_window() -> Option<Replaced> {
     use std::os::unix::net::{UnixListener, UnixStream};
     let path = window_socket();
-    let _ = std::fs::create_dir_all(config::runtime_dir());
+    crate::private::runtime_folder(&config::runtime_dir()).ok()?;
     if let Ok(mut old) = UnixStream::connect(&path) {
         let _ = old.write_all(b"close\n");
         let deadline = Instant::now() + Duration::from_millis(1500);

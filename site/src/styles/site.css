@@ -591,8 +591,26 @@ dt {
     font-size: 0.9375rem;
     margin-top: auto;
 }
+.dl-grid .req {
+    font-weight: 700;
+    margin-top: -10px;
+}
+.files {
+    display: grid;
+    gap: 10px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.files .button {
+    display: block;
+    text-align: center;
+}
 .dl .sums {
     margin-top: 32px;
+}
+.dl .sums + .sums {
+    margin-top: 12px;
 }
 .get {
     overflow: hidden;

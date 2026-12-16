@@ -66,11 +66,13 @@ mod os;
 mod overlay;
 mod parakeet;
 mod pipe;
+mod private;
 mod prompt;
 mod providers;
 mod qwen;
 #[cfg(any(not(target_os = "linux"), test))]
 mod resample;
+mod risk;
 mod session;
 mod setup;
 mod sidecar;
@@ -423,10 +425,10 @@ fn connect() -> Result<pipe::Client> {
     // Not running: start it and wait until it answers.
     config::Config::load()?;
     let state = config::state_dir();
-    std::fs::create_dir_all(&state)?;
+    private::folder(&state)?;
     let log_path = state.join("daemon.log");
-    let log_file = std::fs::File::create(&log_path)?;
-    std::process::Command::new(std::env::current_exe()?)
+    let log_file = private::create(&log_path)?;
+    std::process::Command::new(os::own_program()?)
         .arg("daemon")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -651,8 +653,9 @@ mod tests {
         else {
             panic!("expected ask")
         };
+        let file = std::path::Path::new(&files[0]);
         assert!(
-            files[0].starts_with('/') && files[0].ends_with("/notes.md"),
+            file.is_absolute() && file.ends_with("notes.md"),
             "{files:?}"
         );
     }

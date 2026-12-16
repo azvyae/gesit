@@ -67,8 +67,8 @@ impl FrameHub {
     }
 
     /// Takes a freshly captured frame. `rgb` is swapped with a buffer of the
-    /// same size when the frame is kept, so the caller can reuse it without
-    /// allocating while the screen is idle.
+    /// same size when the frame is kept: the one of the frame it replaces,
+    /// unless somebody still looks at that. Its content is left as it was.
     pub fn offer(&self, width: u32, height: u32, rgb: &mut Vec<u8>) {
         let now = Instant::now();
         let previous = self.latest();
@@ -82,14 +82,21 @@ impl FrameHub {
         let mut state = self.state();
         if fraction > 0.0 {
             state.seq += 1;
-            let kept = std::mem::replace(rgb, vec![0; (width * height * 3) as usize]);
+            let size = rgb.len();
+            let kept = std::mem::take(rgb);
             let frame = Frame {
                 seq: state.seq,
                 width,
                 height,
                 rgb: kept,
             };
-            *self.latest.lock().unwrap() = Some(Arc::new(frame));
+            drop(previous);
+            let old = self.latest.lock().unwrap().replace(Arc::new(frame));
+            *rgb = old
+                .and_then(Arc::into_inner)
+                .map(|old| old.rgb)
+                .filter(|buffer| buffer.len() == size)
+                .unwrap_or_else(|| vec![0; size]);
         }
         if fraction > SIGNIFICANT_CHANGE {
             state.last_change = now;
@@ -219,43 +226,50 @@ pub fn shrink_rgba(
 /// leaves out the `ignored` part of the screen.
 pub fn changed_fraction(a: &[u8], b: &[u8], width: u32, height: u32, ignored: Option<Zone>) -> f32 {
     const STEP: usize = 4;
-    const TOLERANCE: i16 = 12;
+    const TOLERANCE: u8 = 12;
     let (w, h) = (width as usize, height as usize);
     if a.len() != b.len() || a.len() < w * h * 3 || w == 0 || h == 0 {
         return 1.0;
     }
     // The ignored zone in pixels, widened to whole pixels.
-    let skip = ignored.map(|[left, top, right, bottom]| {
-        (
-            (left * w as f32).floor().max(0.0) as usize,
-            (top * h as f32).floor().max(0.0) as usize,
-            (right * w as f32).ceil().max(0.0) as usize,
-            (bottom * h as f32).ceil().max(0.0) as usize,
-        )
-    });
-    let mut changed = 0u32;
-    let mut total = 0u32;
-    let mut y = 0;
-    while y < h {
-        let row = y * w * 3;
-        let mut x = 0;
-        while x < w {
-            if let Some((left, top, right, bottom)) = skip
-                && x >= left
-                && x < right
-                && y >= top
-                && y < bottom
-            {
-                x += STEP;
+    let (left, top, right, bottom) =
+        ignored.map_or((0, 0, 0, 0), |[left, top, right, bottom]: Zone| {
+            (
+                (left * w as f32).floor().max(0.0) as usize,
+                (top * h as f32).floor().max(0.0) as usize,
+                (right * w as f32).ceil().max(0.0) as usize,
+                (bottom * h as f32).ceil().max(0.0) as usize,
+            )
+        });
+    let mut changed = 0usize;
+    let mut total = 0usize;
+    for y in (0..h).step_by(STEP) {
+        // What is looked at of this row: all of it, or what stands left and
+        // right of the zone, the latter from the next sampled pixel on.
+        let spans = if left < right && (top..bottom).contains(&y) {
+            [0..left.min(w), right.next_multiple_of(STEP).min(w)..w]
+        } else {
+            [0..w, w..w]
+        };
+        for span in spans {
+            let bytes = (y * w + span.start) * 3..(y * w + span.end) * 3;
+            let (a, b) = (&a[bytes.clone()], &b[bytes]);
+            total += span.len().div_ceil(STEP);
+            // Most rows of most frames are the same, and that is the
+            // quickest thing to find out.
+            if a == b {
                 continue;
             }
-            let i = row + x * 3;
-            let differs = (0..3).any(|c| (a[i + c] as i16 - b[i + c] as i16).abs() > TOLERANCE);
-            changed += differs as u32;
-            total += 1;
-            x += STEP;
+            changed += a
+                .chunks(STEP * 3)
+                .zip(b.chunks(STEP * 3))
+                .filter(|(a, b)| {
+                    (a[0].abs_diff(b[0]) > TOLERANCE)
+                        | (a[1].abs_diff(b[1]) > TOLERANCE)
+                        | (a[2].abs_diff(b[2]) > TOLERANCE)
+                })
+                .count();
         }
-        y += STEP;
     }
     if total == 0 {
         return 0.0;
@@ -383,6 +397,78 @@ mod tests {
         // A change anywhere else still counts.
         b[0..3].fill(255);
         assert!(changed_fraction(&a, &b, 64, 32, bar) > 0.0);
+    }
+
+    /// The comparison pixel by pixel, as it is meant.
+    fn plainly(a: &[u8], b: &[u8], w: usize, h: usize, zone: Option<Zone>) -> f32 {
+        let (mut changed, mut total) = (0, 0);
+        for y in (0..h).step_by(4) {
+            for x in (0..w).step_by(4) {
+                if let Some([left, top, right, bottom]) = zone
+                    && x >= (left * w as f32).floor() as usize
+                    && x < (right * w as f32).ceil() as usize
+                    && y >= (top * h as f32).floor() as usize
+                    && y < (bottom * h as f32).ceil() as usize
+                {
+                    continue;
+                }
+                let i = (y * w + x) * 3;
+                total += 1;
+                changed += (0..3).any(|c| a[i + c].abs_diff(b[i + c]) > 12) as u32;
+            }
+        }
+        if total == 0 {
+            return 0.0;
+        }
+        changed as f32 / total as f32
+    }
+
+    #[test]
+    fn comparing_row_by_row_finds_the_same_as_pixel_by_pixel() {
+        // Numbers without a pattern, the same on every run.
+        let mut seed = 7u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize
+        };
+        for (w, h) in [(64, 32), (61, 33), (4, 2), (3, 1), (130, 9)] {
+            for round in 0..40 {
+                let a: Vec<u8> = (0..w * h * 3).map(|_| next() as u8).collect();
+                let mut b = a.clone();
+                for _ in 0..round * 5 {
+                    let at = next() % b.len();
+                    b[at] = next() as u8;
+                }
+                let edge = |n: usize| (n % 101) as f32 / 100.0;
+                let (l, r, t, d) = (edge(next()), edge(next()), edge(next()), edge(next()));
+                for zone in [None, Some([l.min(r), t.min(d), l.max(r), t.max(d)])] {
+                    assert_eq!(
+                        changed_fraction(&a, &b, w as u32, h as u32, zone),
+                        plainly(&a, &b, w, h, zone),
+                        "{w}x{h} {zone:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_buffer_of_a_replaced_frame_is_used_again() {
+        let hub = FrameHub::new();
+        hub.offer(16, 8, &mut solid(16, 8, 10));
+        let mut next = solid(16, 8, 100);
+        hub.offer(16, 8, &mut next);
+        assert_eq!(next, solid(16, 8, 10), "the old frame's own buffer");
+        // A frame somebody holds on to is never taken from them.
+        let held = hub.latest().unwrap();
+        next.fill(200);
+        hub.offer(16, 8, &mut next);
+        assert_eq!(next.len(), 16 * 8 * 3);
+        assert_eq!(held.rgb, solid(16, 8, 100));
+        // Another size starts over.
+        let mut larger = solid(32, 8, 1);
+        hub.offer(32, 8, &mut larger);
+        assert_eq!(larger.len(), 32 * 8 * 3);
     }
 
     #[test]

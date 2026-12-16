@@ -1,0 +1,6 @@
+#!/bin/sh
+# Opened from the file manager an AppImage gets no arguments: that means
+# what the menu entry means.
+here="$(dirname "$(readlink -f "$0")")"
+[ "$#" -gt 0 ] || set -- launch
+exec "$here/usr/bin/gesit" "$@"

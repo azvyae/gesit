@@ -86,6 +86,7 @@ impl OpenAi {
             .post(self.url("chat/completions"))
             .json(&self.body(system, turns)?);
         if let Some(key) = self.key()? {
+            super::guard_key(&self.base_url)?;
             request = request.bearer_auth(key);
         }
         let response = request

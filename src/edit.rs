@@ -84,8 +84,7 @@ pub fn save_to(path: &std::path::Path, changes: &[(&[&str], Change)]) -> Result<
     }
     let config = Config::parse(&text)?;
     let partial = path.with_extension("toml.part");
-    std::fs::write(&partial, &text)
-        .with_context(|| format!("could not write {}", partial.display()))?;
+    crate::private::write(&partial, &text)?;
     std::fs::rename(&partial, path)
         .with_context(|| format!("could not replace {}", path.display()))?;
     Ok(config)
