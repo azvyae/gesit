@@ -480,6 +480,8 @@ pub enum Side {
 
 /// How a stretch of speech is to be turned into text.
 #[derive(Debug, Clone, Copy)]
+// Only Whisper, in this process, has use for the first two.
+#[cfg_attr(not(feature = "local-stt"), allow(dead_code))]
 pub struct How<'a> {
     pub from: Side,
     /// Quick listening: the language of a short request is not worked out
