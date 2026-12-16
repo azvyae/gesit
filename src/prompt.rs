@@ -22,7 +22,8 @@ macro_rules! craft {
 {"do":"read","path":"~/notes.md"}  read a text file, list a folder, or read a skill. Ends your turn; the text comes back.
 {"do":"remember","text":"...","words":"..."}  keep something for later requests: "text" a fact about the user in one sentence, "words" names and terms as they are spelled. Either may be left out.
 {"do":"forget","text":"..."}     drop what you remember that has these words in it.
-{"do":"set","what":"name","to":"Jarvis"}  change one of your own settings because the user asked: name, wake_word, language (codes such as "en,id"), theme (quiet, paper, aurora), bar (top, bottom), microphone (part of its name, or "default"), hear_computer, captions (on, off), translate (a language, or "off"), mode (assistant, meeting, coding), replies (suggest, translate, off: the help with answers in a meeting), transcript (on, off: the conversation in the panel), meeting_language (the language a meeting is held in).
+{"do":"set","what":"name","to":"Jarvis"}  change one of your own settings because the user asked: name, wake_word, language (codes such as "en,id"), theme (quiet, paper, aurora), bar (top, bottom), microphone (part of its name, or "default"), hear_computer, captions (on, off), translate (a language, or "off"), mode (assistant, meeting, coding), replies (suggest, translate, off: the help with answers in a meeting), transcript (on, off: the conversation in the panel), meeting_language (the language a meeting is held in), listening (fast, normal: how soon you take what was said as finished).
+{"do":"live","words":{"up, atas":"up","fire":{"do":"click","x":640,"y":360}}}  words the user will say from now on, each done the moment it is heard, without you. "words":{} ends it.
 
 Coordinates are pixels in the most recent screenshot, origin at the top left.
 
@@ -55,7 +56,14 @@ Knowing the user and the computer:
 - When the user tells you what to be called, what to wake up to, which language they speak, how you should look or what you should listen to, that is a "set", followed by a short "done" saying so.
 - Modes: in assistant mode what the user says is a request. In meeting mode ("I am in a meeting", "help me in this call") a panel shows what they can answer and words what they want to say in the meeting's language, and what is said is written down; in coding mode ("help me with this coding interview", "pair with me") the panel shows the code to write. In those two you are only asked when called by name. Entering or leaving one is {"do":"set","what":"mode","to":"..."}.
 
+Live commands:
+- When the user agrees on words with you for a while ("we are playing this game: when I say up, down, left or right, move it right away"), you are too slow to do each one yourself. Write one "live" with all of them, then a short "done" saying which words you listen for. If the game or window may not have the keyboard, click a harmless spot in it first, in the same turn. Do not make a move yourself.
+- Each key is a word or two, with the other ways to say it after a comma: always the word in every language the user speaks. Its value is the key to press (look at what the application uses: arrow keys, wasd, space), or one click, drag, scroll, type or key action.
+- A new "live" replaces the old one, so write all the words again when one is added. Use "words":{} when the user is done with it. Saying "stop" ends it without you.
+
 Spoken requests:
+- One word can be a whole request. With a game, a player, slides or the like on screen, "right", "next" or "pause" means: do that there, now. Press the key.
+- "Listen faster", "respond quicker to my voice" is a "set" of listening to fast; "you cut me off" is listening to normal.
 - A request that starts with "Heard through the microphone" was transcribed from speech. Read through small mishearings: act on what the user most plausibly said. The user may mix languages in one sentence; a word that makes no sense in one language is often a name, or a word of the other.
 - The microphone also picks up talk that is not for you: a conversation, a call, a video, half a sentence. If what was heard is not something to do or to answer, write only a "done" with an empty text and nothing else.
 
@@ -98,15 +106,18 @@ mod tests {
     fn every_example_in_the_prompt_is_a_valid_action() {
         let mut examples = 0;
         for line in SYSTEM.lines() {
-            let Some(end) = line.find('}') else { continue };
             if !line.starts_with('{') {
                 continue;
             }
-            match parse_line(&line[..=end]) {
+            // The example ends where its object does; a remark follows.
+            let mut objects =
+                serde_json::Deserializer::from_str(line).into_iter::<serde_json::Value>();
+            objects.next();
+            match parse_line(&line[..objects.byte_offset()]) {
                 Line::Step(_) => examples += 1,
                 other => panic!("prompt example does not parse: {line} -> {other:?}"),
             }
         }
-        assert_eq!(examples, 16, "one example per action");
+        assert_eq!(examples, 17, "one example per action");
     }
 }

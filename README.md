@@ -113,6 +113,8 @@ Open **Gesit** from the application menu. Its settings window opens and a tray i
 - **The bar shows what is happening.** A small dark bar at the bottom of the screen lights up while you speak, shows the words it recognised, shrinks to a dot while Gesit works so it is not in the way, and shows the result. Clicks pass through it. It replaces notifications; turn it off in the settings to get those back.
 - When Gesit asks before a risky action, the bar shows the question with **Deny** and **Allow** buttons: click one, or say "yes" or "no". Everywhere else on the bar clicks still go through to what is under it.
 - **Name things as you would to a person.** "Buka Discord", "open my tax folder", "read the plan in Documents and tell me what is due this week." Gesit starts applications by their name, finds and reads files, and is told what it remembers about you before every request. See [Knowing you and the computer](#knowing-you-and-the-computer).
+- **Agree on words for a while.** "We are playing this game: when I say up, down, left or right, move it right away." Gesit ties each word to its key once, and from then on presses it as soon as the word is out, without asking the model. Other requests still work in between. Say "stop" to end it; it also ends by itself after 15 minutes without use.
+- **Make it quicker.** "Listen faster" (or Settings, Voice) makes Gesit act after a shorter silence; "listen at the normal pace" takes it back.
 - **Change it by saying so.** "From now on your name is Jarvis", "wake up only when I say computer", "use the paper theme", "switch to the headset microphone", "show captions", "translate that into Indonesian", "I am in a meeting."
 - **Three modes.** *Assistant*: what you say gets done. *Meeting*: Gesit writes down what is said, shows what you can answer and words what you want to say in the meeting's language. *Coding*: it shows the code to write for what is asked or on your screen. See [Modes](#modes-assistant-meeting-coding).
 - The tray icon shows the same: listening, working, or waiting for you to allow a risky action. Its menu has Listen, the three modes, Open the panel, Captions, Stop, Allow, Deny, Settings and Quit.
@@ -227,6 +229,7 @@ The same settings, in `~/.config/gesit/config.toml` under `[voice]`:
 | `gpu_device` | `0` | Which graphics card, counted from 0, when there are several (Whisper and Parakeet; Qwen3-ASR's server chooses for itself) |
 | `vocabulary` | `""` | Names and terms to expect. The names of your installed applications and the words Gesit learned are picked up by themselves |
 | `microphone` | `""` | Which microphone, by the system's name for it; the Voice page lists them. Empty follows the system's default input, also when you change that |
+| `pace` | `"normal"` | `"fast"` acts after a shorter silence (400 ms, head start after 120 ms) and does not work out the language of a short request anew |
 | `stt_base_url` | unset | The OpenAI-compatible speech-to-text service the `endpoint` engine uses |
 
 The bar shows what Gesit heard for every spoken request, so a misheard request is easy to tell from a misunderstood one. If it mishears you often, name the languages you speak and try a larger Whisper model, Qwen3-ASR, or Parakeet for English. When Gesit asks before a risky action, say "yes" or "no" (or "ya", "boleh", "tidak", "jangan"), click **Allow** or **Deny** on the bar, or answer in the settings window or the tray.
@@ -256,6 +259,7 @@ gesit stop            # stop right now and release every held key
 gesit approve         # or `gesit deny`: answer a risky action that is waiting
 gesit status
 gesit transcribe speech.wav    # try speech to text on a 16 kHz mono WAV, with timing
+gesit transcribe speech.wav --words up,down   # the same for live commands
 gesit settings                 # open the settings window
 gesit setup --autostart        # also start Gesit when you log in (--no-autostart undoes it)
 gesit setup --qwen             # download Qwen3-ASR 0.6B and make it the speech engine
@@ -415,6 +419,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | System tray | Registers with GNOME's AppIndicator host, also when the host appears after Gesit started; the menu items themselves not yet clicked through |
 | Voice: speech detection, wake word, transcript cleaning, model download path | Unit tests |
 | Voice: built-in speech to text (whisper.cpp), with the real speech detector in front | Run on recordings with `gesit transcribe`: 21 spoken sentences, same words as the model's full-accuracy mode, see below |
+| Live commands | Recordings of one English word each (up, down, left, right) by many people, from the Speech Commands test set, with Whisper Base on Intel Iris Xe graphics, 2026-12-16: 108 of 120 were made out right, 3 wrong, 9 not at all, in about 100 ms after a pause of 100 ms. Two minutes of ordinary Indonesian speech triggered none. The whole listening loop was run on a virtual microphone with the screen not shared, so up to the key press. **Not yet done**: playing a game by voice, and the Indonesian words, for which there was no recording |
 | Screen lock: no listening, no acting, wait for unlock | Run on a locked GNOME session |
 | Voice: microphone to action | Run live: one spoken request, text after 211 ms, first action about 2.1 s after the last word |
 | Application menu entry and `gesit launch` | Opened from the GNOME application menu: screen shared after 35 ms (permission remembered), listening after 0.8 s, tray icon registered, a spoken request carried out |

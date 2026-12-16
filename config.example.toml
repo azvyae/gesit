@@ -156,6 +156,10 @@ stt_model = "whisper-1"  # the model that service is asked for
 silence_ms = 700       # silence that ends what you said
 speculate = true       # start working during the pause, before you are done
 speculate_ms = 250     # silence after which that head start begins
+# "fast" answers sooner: a shorter silence ends what you said, and the
+# language of a short request is taken to be the last one heard. A long pause
+# in the middle of a sentence then splits it. "Listen faster" sets it too.
+pace = "normal"
 threshold = 0.015      # the quietest microphone level that can count as
                        # speech, 0 to 1. A steady noise in the room, also a
                        # louder one, is learned and left out by itself

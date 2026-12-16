@@ -440,6 +440,14 @@ impl Speech {
             context: context(hint),
         })
     }
+
+    /// The same languages, with other words to expect.
+    pub fn expecting(&self, hint: &str) -> Self {
+        Self {
+            languages: self.languages.clone(),
+            context: context(hint),
+        }
+    }
 }
 
 /// The hint as the model's system turn. The server reads the model's own

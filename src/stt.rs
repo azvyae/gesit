@@ -470,6 +470,37 @@ pub fn vocabulary(own: &str, apps: &[String]) -> String {
     hint
 }
 
+/// Whose words these are. A newer request from the same side makes one that
+/// still waits for its turn pointless; one from another side does not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Side {
+    Microphone,
+    Computer,
+}
+
+/// How a stretch of speech is to be turned into text.
+#[derive(Debug, Clone, Copy)]
+// Only Whisper, in this process, has use for the first two.
+#[cfg_attr(not(feature = "local-stt"), allow(dead_code))]
+pub struct How<'a> {
+    pub from: Side,
+    /// Quick listening: the language of a short request is not worked out
+    /// anew but taken to be the one last heard.
+    pub fast: bool,
+    /// Live commands are on and these are the words to expect.
+    pub words: Option<&'a str>,
+}
+
+impl How<'_> {
+    pub const fn plain(from: Side) -> Self {
+        Self {
+            from,
+            fast: false,
+            words: None,
+        }
+    }
+}
+
 /// The speech-to-text engine in use.
 pub enum Stt {
     /// A speech service, and the hint it is given with every request.
@@ -659,24 +690,42 @@ impl Stt {
     }
 
     /// Turns 16 kHz mono audio into text. Empty when nothing was said.
-    pub async fn transcribe(&self, voice: &Voice, samples: Vec<i16>) -> Result<String> {
+    pub async fn transcribe(
+        &self,
+        voice: &Voice,
+        samples: Vec<i16>,
+        how: How<'_>,
+    ) -> Result<String> {
         let text = match self {
             Stt::Remote(http, hint) => {
+                let hint = how.words.unwrap_or(hint);
                 crate::voice::transcribe(http, voice, hint, &samples).await?
             }
             #[cfg(feature = "local-stt")]
             Stt::Local(whisper) => {
                 let whisper = whisper.clone();
-                tokio::task::spawn_blocking(move || whisper.transcribe(&samples))
-                    .await
-                    .context("transcription was interrupted")??
+                let (from, fast) = (how.from, how.fast);
+                let words = how.words.map(str::to_string);
+                tokio::task::spawn_blocking(move || {
+                    whisper.transcribe(&samples, from, fast, words.as_deref())
+                })
+                .await
+                .context("transcription was interrupted")??
             }
             Stt::Beside(server, http, _) => server.transcribe(http, &samples).await?,
-            Stt::Qwen(server, http, _, speech) => {
-                crate::qwen::transcribe(server, http, &samples, speech).await?
-            }
+            Stt::Qwen(server, http, _, speech) => match how.words {
+                Some(words) => {
+                    let speech = speech.expecting(words);
+                    crate::qwen::transcribe(server, http, &samples, &speech).await?
+                }
+                None => crate::qwen::transcribe(server, http, &samples, speech).await?,
+            },
         };
-        Ok(clean_transcript(&text))
+        // "Up up up up" is four live commands, not a model that got stuck.
+        Ok(match how.words {
+            Some(_) => text,
+            None => clean_transcript(&text),
+        })
     }
 }
 
@@ -766,13 +815,14 @@ pub mod local {
 
     use std::path::Path;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
     use anyhow::{Context, Result};
     use whisper_rs::{
         FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
     };
 
+    use super::Side;
     use crate::voice::SAMPLE_RATE;
 
     /// whisper.cpp refuses less than a second of audio.
@@ -785,6 +835,11 @@ pub mod local {
     /// at most half its text window, 224 tokens, and keeps the end of a
     /// longer hint, which is where the application names are.
     const HINT_TOKENS: usize = 512;
+    /// Room for one live command, on top of what the length gives.
+    const WORD_TOKENS: usize = 6;
+    /// Less than this, the silences around it included, is too little to
+    /// go by for the language of the next request.
+    const ENOUGH_TO_TELL: usize = SAMPLE_RATE as usize * 5 / 2;
     /// Above this the model itself believes nobody spoke.
     const NO_SPEECH: f32 = 0.6;
 
@@ -795,6 +850,13 @@ pub mod local {
     /// time, while 256 got 10 words in 398 wrong.
     pub fn audio_context(samples: usize) -> usize {
         (samples.div_ceil(SAMPLES_PER_POSITION) + 64).clamp(384, FULL_CONTEXT)
+    }
+
+    /// The same for live commands. On 120 recordings of one word, 192
+    /// positions made out 108 and 384 made out 109, in three quarters of
+    /// the time.
+    pub fn word_context(samples: usize) -> usize {
+        (samples.div_ceil(SAMPLES_PER_POSITION) + 64).clamp(192, FULL_CONTEXT)
     }
 
     /// A ceiling on the length of the text, far above any speaking rate, so
@@ -836,9 +898,14 @@ pub mod local {
         spoken: Spoken,
         /// The vocabulary hint, as the model's tokens.
         hint: Vec<i32>,
-        /// Counts requests, so one that waited while a newer arrived can
-        /// step aside instead of delaying it.
-        submitted: AtomicU64,
+        /// Counts requests of each side, so one that waited while a newer
+        /// arrived can step aside instead of delaying it.
+        submitted: [AtomicU64; 2],
+        /// The language last made out of enough speech to be sure, by the
+        /// model's own numbering.
+        last: AtomicI32,
+        /// Turns live commands into a hint.
+        context: WhisperContext,
     }
 
     impl Whisper {
@@ -913,12 +980,17 @@ pub mod local {
                 state: Mutex::new(state),
                 label,
                 hint,
+                last: AtomicI32::new(match &spoken {
+                    Spoken::Among(allowed) => allowed[0],
+                    _ => -1,
+                }),
                 spoken,
-                submitted: AtomicU64::new(0),
+                submitted: Default::default(),
+                context,
             };
             // The first run is several times slower than the rest. Spend it
             // on silence now, not on the user's first request.
-            whisper.transcribe(&[0; MIN_SAMPLES])?;
+            whisper.transcribe(&[0; MIN_SAMPLES], Side::Microphone, false, None)?;
             Ok(whisper)
         }
 
@@ -928,10 +1000,17 @@ pub mod local {
 
         /// Blocks while the model runs. Returns nothing for a request that
         /// was overtaken by a newer one before its turn came.
-        pub fn transcribe(&self, samples: &[i16]) -> Result<String> {
-            let ticket = self.submitted.fetch_add(1, Ordering::SeqCst) + 1;
+        pub fn transcribe(
+            &self,
+            samples: &[i16],
+            from: Side,
+            fast: bool,
+            words: Option<&str>,
+        ) -> Result<String> {
+            let submitted = &self.submitted[from as usize];
+            let ticket = submitted.fetch_add(1, Ordering::SeqCst) + 1;
             let mut state = self.state.lock().unwrap();
-            if self.submitted.load(Ordering::SeqCst) != ticket {
+            if submitted.load(Ordering::SeqCst) != ticket {
                 return Ok(String::new());
             }
 
@@ -945,7 +1024,12 @@ pub mod local {
                 Spoken::One(code) => Some(code.as_str()),
                 // The model rates every language it knows; only the ones
                 // the user speaks are compared. This costs what detecting
-                // among all of them costs, one more pass over the audio.
+                // among all of them costs, one more pass over the audio:
+                // 100 ms of 240 where it was measured. A live command says
+                // nothing about the language and is found either way.
+                Spoken::Among(_) if words.is_some() || (fast && samples.len() < ENOUGH_TO_TELL) => {
+                    whisper_rs::get_lang_str(self.last.load(Ordering::Relaxed))
+                }
                 Spoken::Among(allowed) => {
                     state
                         .pcm_to_mel(&audio, threads())
@@ -953,7 +1037,14 @@ pub mod local {
                     let (_, likelihood) = state
                         .lang_detect(0, threads())
                         .context("the speech model could not tell the language")?;
-                    likeliest(&likelihood, allowed).and_then(whisper_rs::get_lang_str)
+                    let found = likeliest(&likelihood, allowed);
+                    if let Some(id) = found
+                        && samples.len() >= ENOUGH_TO_TELL
+                        && from == Side::Microphone
+                    {
+                        self.last.store(id, Ordering::Relaxed);
+                    }
+                    found.and_then(whisper_rs::get_lang_str)
                 }
             };
 
@@ -962,7 +1053,12 @@ pub mod local {
             let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
             params.set_n_threads(threads() as i32);
             params.set_language(language);
-            params.set_tokens(&self.hint);
+            let expected = words.map(|words| {
+                self.context
+                    .tokenize(words, HINT_TOKENS)
+                    .unwrap_or_default()
+            });
+            params.set_tokens(expected.as_ref().unwrap_or(&self.hint));
             params.set_translate(false);
             params.set_no_context(true);
             params.set_single_segment(true);
@@ -975,8 +1071,17 @@ pub mod local {
             params.set_suppress_nst(true);
             params.set_temperature(0.0);
             params.set_temperature_inc(0.0);
-            params.set_audio_ctx(audio_context(audio.len()) as i32);
-            params.set_max_tokens(max_tokens(audio.len()) as i32);
+            params.set_audio_ctx(match words {
+                Some(_) => word_context(audio.len()),
+                None => audio_context(audio.len()),
+            } as i32);
+            // A word on its own is what the model gets stuck on most, and
+            // writing it thirty times over takes as long as hearing it.
+            let ceiling = match words {
+                Some(_) => WORD_TOKENS + audio.len() * 5 / SAMPLE_RATE as usize,
+                None => max_tokens(audio.len()),
+            };
+            params.set_max_tokens(ceiling as i32);
             params.set_print_special(false);
             params.set_print_progress(false);
             params.set_print_realtime(false);
@@ -987,7 +1092,9 @@ pub mod local {
 
             let mut text = String::new();
             for segment in state.as_iter() {
-                if segment.no_speech_probability() > NO_SPEECH {
+                // A word on its own is doubted more than a sentence is, and
+                // a word that was agreed on is proof enough.
+                if words.is_none() && segment.no_speech_probability() > NO_SPEECH {
                     continue;
                 }
                 if let Ok(piece) = segment.to_str_lossy() {
@@ -1011,6 +1118,9 @@ pub mod local {
             // Never more than the model has.
             assert_eq!(audio_context(40 * 16_000), FULL_CONTEXT);
             assert_eq!(audio_context(0), 384);
+            // A word needs less, a long stretch as much as any.
+            assert_eq!(word_context(17_600), 192);
+            assert_eq!(word_context(10 * 16_000), 564);
         }
 
         #[test]

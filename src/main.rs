@@ -56,6 +56,7 @@ mod hands;
 mod hearing;
 mod ipc;
 mod keys;
+mod live;
 mod media;
 mod memory;
 #[cfg(target_os = "linux")]
@@ -143,7 +144,8 @@ Usage:
                             makes it the speech engine
   gesit doctor              check that everything Gesit needs is here
   gesit transcribe <file.wav>   hear a 16 kHz mono WAV as the microphone would be
-                            heard, and print each request with its timing
+                            heard, and print each request with its timing;
+                            --words up,down looks for live commands instead
 ";
 
 /// What the command line asked for.
@@ -181,6 +183,8 @@ enum Command {
     },
     Transcribe {
         file: String,
+        /// Live commands to look for in it.
+        words: Option<String>,
     },
     Send {
         request: Request,
@@ -272,6 +276,15 @@ fn parse_args(args: &[String]) -> Result<Command> {
         "doctor" => Ok(Command::Doctor),
         "transcribe" => Ok(Command::Transcribe {
             file: rest.first().context("transcribe needs a WAV file")?.clone(),
+            words: match rest.get(1).map(String::as_str) {
+                None => None,
+                Some("--words") => Some(
+                    rest.get(2)
+                        .context("--words needs words, with commas between them")?
+                        .clone(),
+                ),
+                Some(other) => bail!("transcribe does not know \"{other}\""),
+            },
         }),
         "stop" => send(Request::Stop),
         "status" => send(Request::Status),
@@ -376,15 +389,23 @@ fn launch(background: bool) -> Result<()> {
 /// Checks voice without a microphone: runs a recording through the same
 /// speech detection and speech to text the microphone goes through, and
 /// prints each request it would have heard, with how long the text took.
-fn transcribe(file: &str) -> Result<()> {
+fn transcribe(file: &str, words: Option<&str>) -> Result<()> {
     use voice::{FRAME, SAMPLE_RATE, Vad, VadEvent};
 
-    let voice = config::Config::load()?.voice;
+    let config = config::Config::load()?;
+    let fast = config.voice.pace == config::Pace::Fast;
+    let voice = config.voice;
     let bytes = std::fs::read(file).with_context(|| format!("could not read {file}"))?;
     let mut samples = voice::parse_wav(&bytes)?;
     // Enough silence for the last utterance to count as finished.
     samples.resize(samples.len() + 2 * SAMPLE_RATE as usize, 0);
+    if let Some(words) = words {
+        return live_words(&voice, &samples, words);
+    }
     let mut vad = Vad::new(&voice);
+    if fast {
+        vad.set_manner(voice::Manner::Fast);
+    }
     let utterances: Vec<Vec<i16>> = samples
         .as_chunks::<FRAME>()
         .0
@@ -414,16 +435,71 @@ fn transcribe(file: &str) -> Result<()> {
                 engine.label(),
                 loading.elapsed().as_millis()
             );
+            let how = stt::How {
+                fast,
+                ..stt::How::plain(stt::Side::Microphone)
+            };
             for (number, audio) in utterances.into_iter().enumerate() {
                 let seconds = audio.len() as f64 / SAMPLE_RATE as f64;
                 let started = Instant::now();
-                let text = engine.transcribe(&voice, audio).await?;
+                let text = engine.transcribe(&voice, audio, how).await?;
                 eprintln!(
                     "utterance {}: {seconds:.1} s of audio, text after {} ms",
                     number + 1,
                     started.elapsed().as_millis()
                 );
                 println!("{text}");
+            }
+            Ok(())
+        })
+}
+
+/// The same for live commands: prints each word that would have been acted
+/// on, when it was said and how long it took to make out.
+fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()> {
+    use live::{Does, Live, Said};
+    use voice::{FRAME, Manner, SAMPLE_RATE, Vad, VadEvent};
+
+    let words = words
+        .split(',')
+        .map(|word| (word.trim().to_string(), Does::Keys("space".into())))
+        .collect();
+    let live = Live::new(&words)?;
+    let hint = live.hint();
+    let how = stt::How {
+        words: Some(&hint),
+        ..stt::How::plain(stt::Side::Microphone)
+    };
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let http = providers::http_client()?;
+            let engine = stt::Stt::open(voice, &http, false, |_| {}).await?;
+            eprintln!("speech to text: {}", engine.label());
+            let mut vad = Vad::new(voice);
+            vad.set_manner(Manner::Words);
+            for frame in samples.as_chunks::<FRAME>().0 {
+                let Some(VadEvent::Paused(audio)) = vad.feed(frame) else {
+                    continue;
+                };
+                let clip = vad.clip(audio);
+                let voiced = clip.voiced_ms();
+                let at =
+                    clip.voiced.last().copied().unwrap_or(clip.end) as f64 / SAMPLE_RATE as f64;
+                let started = Instant::now();
+                let text = engine.transcribe(voice, clip.audio, how).await?;
+                let took = started.elapsed().as_millis();
+                match live.read(&text, voiced) {
+                    Some(Said::Commands(hits)) => {
+                        vad.consume(clip.end);
+                        let hits: Vec<String> = hits.into_iter().map(|(word, _)| word).collect();
+                        println!("{at:.2} {} ({took} ms)", hits.join(" "));
+                    }
+                    Some(Said::Stop) => println!("{at:.2} stop ({took} ms)"),
+                    None => println!("{at:.2} - heard \"{text}\" ({took} ms)"),
+                }
             }
             Ok(())
         })
@@ -560,7 +636,7 @@ fn run(command: Command) -> Result<ExitCode> {
             );
             overlay::demo(edge, theme)?;
         }
-        Command::Transcribe { file } => transcribe(&file)?,
+        Command::Transcribe { file, words } => transcribe(&file, words.as_deref())?,
         Command::Hands { token } => hands::serve(&token)?,
         Command::Doctor => {
             if !setup::doctor() {
@@ -757,7 +833,15 @@ mod tests {
         assert_eq!(
             parse_args(&args("transcribe speech.wav")).unwrap(),
             Command::Transcribe {
-                file: "speech.wav".into()
+                file: "speech.wav".into(),
+                words: None,
+            }
+        );
+        assert_eq!(
+            parse_args(&args("transcribe speech.wav --words up,down")).unwrap(),
+            Command::Transcribe {
+                file: "speech.wav".into(),
+                words: Some("up,down".into()),
             }
         );
         assert!(parse_args(&args("transcribe")).is_err());
