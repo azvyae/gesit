@@ -97,7 +97,7 @@ Text pairs are all above 4.5:1. No grey, no gradients, no glow. The bar's own gl
 - Two-column sections fold to one at 760px, where the menu keeps only Download and the language.
 - Text measure stays under about 70 characters.
 
-- **Home order**: hero with the download for this computer, the pain in large type, video on a pale ground, three features (text and picture, sides alternate), the AI apps it works with, joke bar, steps, court, data, needs, download, status, questions, the open code, footer with the guides. **Legal**: heading left and text right, ruled. **Guides**: hero with one picture, heading left and text right, questions, next reads.
+- **Home order**: hero with the download for this computer, joke bar with the makers' logos in one colour, the pain in large type, video on a pale ground, three features (text and picture, sides alternate), the AI apps it works with, steps, court, data, needs, download, status, questions, the open code, footer with the guides. **Legal**: heading left and text right, ruled. **Guides**: hero with one picture, heading left and text right, questions, next reads.
 
 ## Elevation & Depth
 

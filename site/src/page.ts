@@ -1,5 +1,5 @@
 import { seconds } from "../video/src/script";
-import { apps } from "./apps";
+import { apps, joke } from "./apps";
 import { demo } from "./demos";
 import { icon, icons } from "./icons";
 import {
@@ -183,6 +183,7 @@ ${top(locale, c, "")}
 </div>
 ${demo("say", c)}
 </section>
+${joke(c)}
 <section class="pain">
 <div class="wrap" data-pain>
 <p>${words(c.pain_1)}</p>

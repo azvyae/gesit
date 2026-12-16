@@ -1,4 +1,5 @@
-/** The AI apps Gesit works with: where to get each, how to connect one, and who it all belongs to. Names are plain text, never logos. */
+/** The AI apps Gesit works with: where to get each, how to connect one, and who it all belongs to. Names are plain text here; only the joke bar has logos. */
+import { icon } from "./icons";
 import { escapeHtml, inline } from "./shell";
 import { type Copy, repo } from "./site";
 
@@ -34,7 +35,12 @@ export const known = [
     },
 ] as const;
 
-const sponsors = ["Anthropic", "Google", "OpenCode", "OpenAI"];
+const sponsors = [
+    { logo: "anthropic", name: "Anthropic" },
+    { logo: "google", name: "Google" },
+    { logo: "opencode", name: "OpenCode" },
+    { logo: "openai", name: "OpenAI" },
+] as const;
 
 export const apps = (c: Copy) => `<section class="apps" id="apps">
 <div class="wrap">
@@ -70,12 +76,14 @@ ${([1, 2, 3] as const).map((n) => `<li>${inline(c[`apps_safe_${n}`])}</li>`).joi
 </div>
 <p class="note">${escapeHtml(c.apps_more)} <a href="${repo}#models">${escapeHtml(c.apps_more_link)}</a>.</p>
 </div>
-</section>
-<aside class="joke">
+</section>`;
+
+/** The joke bar under the hero. Its logos belong to their makers, so the line that says nobody sponsors Gesit stays with them. */
+export const joke = (c: Copy) => `<aside class="joke">
 <div class="wrap">
 <h2>${escapeHtml(c.joke_h2)}</h2>
 <ul>
-${sponsors.map((name) => `<li>${name}</li>`).join("\n")}
+${sponsors.map(({ logo, name }) => `<li>${icon(logo)}${name}</li>`).join("\n")}
 </ul>
 <p>${escapeHtml(c.joke_p)}</p>
 </div>
