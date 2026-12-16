@@ -1,13 +1,13 @@
 {
     "meta_title": "Gesit, the voice assistant that does the work on your PC",
-    "meta_description": "Say what you need and Gesit clicks and types it on your computer. Free and open source for Windows, Mac and Linux, and it asks before any risky step.",
+    "meta_description": "A voice assistant and accessibility helper for your computer. Say what you need and Gesit clicks and types it. Free, open source, with the AI you choose.",
     "skip_link": "Skip to content",
     "nav_features": "Features",
     "nav_use": "How to use it",
     "nav_dl": "Download",
     "nav_home": "Home",
     "hero_h1": "Say what you need, and your computer does the clicking.",
-    "hero_lead": "Gesit listens to your request, looks at the screen, then clicks and types for you in the apps you already use. Before anything risky, it asks.",
+    "hero_lead": "Use Gesit as an assistant for everyday jobs, or for accessibility when a mouse and keyboard get in your way. It looks at the screen, then clicks and types in the apps you already use. Before anything risky, it asks.",
     "hero_cta_dl": "Download Gesit",
     "hero_cta_video": "Watch the demo",
     "hero_note": "Free and open source for Windows, Mac and Linux.",
@@ -224,5 +224,15 @@
     "legal_other": "Related documents",
     "faq_7_q": "Does Gesit need the password of my AI account?",
     "faq_7_a": "No. You sign in directly in the AI app you installed. Gesit only passes your request on and carries out the steps on screen.",
-    "not_4": "Camera."
+    "not_4": "Camera.",
+    "for_h2": "What you can use it for",
+    "for_1_t": "As an assistant",
+    "for_1_p": "Hand over the small jobs that take a dozen clicks, such as finding a file, renaming it or filling in a number. You say the result you want and Gesit works through the steps on screen.",
+    "for_2_t": "For accessibility",
+    "for_2_p": "If a mouse and keyboard are slow, painful or out of reach, you can ask in a normal sentence and answer its questions with a spoken yes or no. Gesit does not read the screen aloud, and nobody who relies on assistive technology has tested it yet, so keep the tool you depend on as your main one for now.",
+    "for_3_t": "With the AI you choose",
+    "for_3_p": "Both work with an AI app you already have, an API key or a local model, as long as the model can read images.",
+    "for_link": "How to use your computer hands-free",
+    "faq_8_q": "Can I use Gesit for accessibility?",
+    "faq_8_a": "Yes, you can ask for things and answer its questions by voice. It is still early and has not been tested by people who rely on assistive technology, so keep Voice Access, Voice Control or your current tool as your main one. If something stands in your way, please tell us with the feedback button."
 }
