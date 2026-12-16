@@ -1,6 +1,6 @@
 # gesit-web · AGENTS.md
 
-The public website of Gesit at gesit.azvya.dev: a home page per language, guide pages that exist in one language each, privacy, data processing and terms pages in both, and a demo video per language. No accounts, forms, cookies, analytics or database. What is true about Gesit is in `PRODUCT.md`, the look in `DESIGN.md`. The program itself lives in its own repository.
+The public website of Gesit at gesit.azvya.dev: a home page per language, guide pages that exist in one language each, privacy, data processing and terms pages in both, and a demo video per language. No accounts, cookies, analytics or database. What is true about Gesit is in `PRODUCT.md`, the look in `DESIGN.md`. The program itself lives in its own repository.
 
 ## Commands
 
@@ -20,6 +20,7 @@ The public website of Gesit at gesit.azvya.dev: a home page per language, guide 
 | `src/legal.ts`, `src/legal-page.ts` | Privacy policy, data processing and terms as data, and their page                                                                                                                          |
 | `src/icons.ts`                      | The logos of the systems, GitHub and Ko-fi as paths                                                                                                                                        |
 | `src/islands/`, `src/lib/ui/`       | The one Svelte island: the download button at the top (shadcn-svelte's Collapsible). `scripts/svelte.ts` writes it into the page at build time and `src/js/downloads.js` brings it to life |
+| `src/js/feedback.js`                | The feedback window: PingPolls' form (`feedbackForm` in `src/site.ts`), loaded only when its button is pressed                                                                             |
 | `src/js/court.js`                   | The court's hops and its two buttons                                                                                                                                                       |
 | `src/worker.ts`                     | Serves `/media/*.mp4` from the R2 bucket `gesit-web`, with ranges. Everything else is a static file                                                                                        |
 | `src/fonts/`, `src/img/`            | Files that get a content hash in their name. A new one is added to `hashed` in `scripts/build.ts`, before the stylesheet                                                                   |
@@ -50,7 +51,7 @@ The X film (`src/quick.tsx`) has no voice: every cut lands on a beat of "Voxel R
 - No waitlist, testimonials or benchmarks. Comparisons only in guides, with sources and with what the other one does better.
 - One guide per intent. Searches that want the same answer share a page; do not copy a page to catch another wording.
 - Every animation is labelled as an illustration, can be paused, and its markup is the last frame.
-- The Content-Security-Policy allows same-origin files only: no inline script, style or style attribute, nothing from a CDN. JSON-LD is data and is allowed.
+- The Content-Security-Policy allows same-origin files, plus PingPolls' script and frame for the feedback form: no inline script, style or style attribute, nothing from a CDN. JSON-LD is data and is allowed.
 - Fonts are subset to basic Latin and a few signs. A new character needs a new subset (`fonttools subset`, the list is in `DESIGN.md`).
 - Nothing moves under `prefers-reduced-motion`, and everything reads without JavaScript.
 - Biome: 4 spaces, double quotes. No suppression comments.

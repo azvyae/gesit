@@ -64,9 +64,10 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Situs ini",
                     p: [
-                        "Situs ini nggak pakai cookie, formulir, iklan, atau alat analitik.",
+                        "Situs ini nggak pakai cookie, iklan, atau alat analitik.",
                         "Halamannya dikirim lewat Cloudflare. Kayak semua layanan hosting, Cloudflare memproses alamat IP, jenis browser, dan halaman yang diminta buat nganterin halaman dan nahan serangan.",
                         "Tombol unduh mengarah ke GitHub dan tombol dukungan mengarah ke Ko-fi. Di sana berlaku kebijakan privasi mereka.",
+                        "Formulir masukan dijalanin oleh PingPolls dan baru dimuat waktu kamu mencet tombolnya. Setelah itu PingPolls nerima alamat IP dan jawabanmu, dan jawabannya bisa diolah pakai AI. Mikrofon cuma dipakai kalau kamu milih jawab pakai suara dan browser kamu izinin.",
                     ],
                 },
                 {
@@ -180,6 +181,11 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Ko-fi",
                                 "Cuma kalau kamu buka halaman dukungannya",
                                 "Nerima dukungan",
+                            ],
+                            [
+                                "PingPolls",
+                                "Cuma kalau kamu buka formulir masukan",
+                                "Nampung jawabanmu",
                             ],
                         ],
                     },
@@ -299,9 +305,10 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "This website",
                     p: [
-                        "This site uses no cookies, forms, ads or analytics.",
+                        "This site uses no cookies, ads or analytics.",
                         "Its pages are delivered by Cloudflare. Like any hosting service, Cloudflare processes the IP address, the kind of browser and the page asked for, to deliver the page and to hold off attacks.",
                         "The download buttons lead to GitHub and the support buttons to Ko-fi. Their own privacy policies apply there.",
+                        "The feedback form is run by PingPolls and loads only when you press its button. From then on PingPolls receives your IP address and your answers, which may be processed with AI. The microphone is used only if you choose to answer by voice and your browser allows it.",
                     ],
                 },
                 {
@@ -415,6 +422,11 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Ko-fi",
                                 "Only when you open the support page",
                                 "Receives the support",
+                            ],
+                            [
+                                "PingPolls",
+                                "Only when you open the feedback form",
+                                "Collects your answers",
                             ],
                         ],
                     },
