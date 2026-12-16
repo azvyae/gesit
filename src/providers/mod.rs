@@ -10,7 +10,7 @@ pub mod sse;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::ProviderConfig;
@@ -106,6 +106,63 @@ pub fn install_crypto() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
+/// Sites whose downloads are handed on to another host of theirs.
+const HANDS_ON: [&str; 2] = ["github.com", "huggingface.co"];
+
+/// Whether a request may follow where a server sends it. A request to a
+/// model carries a key and a picture of the screen: those stay with the
+/// host in the settings. Nothing that began encrypted goes on in the open.
+fn may_follow(first: &reqwest::Url, last: &reqwest::Url, next: &reqwest::Url) -> bool {
+    if last.scheme() == "https" && next.scheme() != "https" {
+        return false;
+    }
+    let same = first.host_str() == next.host_str()
+        && first.port_or_known_default() == next.port_or_known_default();
+    same || first
+        .host_str()
+        .is_some_and(|host| HANDS_ON.contains(&host))
+}
+
+/// Fails when a key would cross the internet unencrypted. A server on this
+/// computer or in the user's own network may speak plain http.
+pub fn guard_key(base_url: &str) -> Result<()> {
+    let url = reqwest::Url::parse(base_url)
+        .with_context(|| format!("{base_url} is not a web address"))?;
+    if url.scheme() == "https" || near(url.host_str().unwrap_or_default()) {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "{base_url} is not encrypted, so anyone on the way could read your key: write https:// in the settings"
+    )
+}
+
+/// A host of this computer or of a private network.
+fn near(host: &str) -> bool {
+    use std::net::IpAddr;
+    let host = host.trim_matches(['[', ']']);
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => {
+            let [a, b, ..] = ip.octets();
+            // The last is what private overlay networks hand out.
+            ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || (a == 100 && b & 0xc0 == 64)
+        }
+        Ok(IpAddr::V6(ip)) => {
+            ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+        }
+        // A name without a dot is one from the local network.
+        Err(_) => {
+            !host.is_empty()
+                && (!host.contains('.')
+                    || [".localhost", ".local", ".lan", ".internal", ".home.arpa"]
+                        .iter()
+                        .any(|end| host.ends_with(end)))
+        }
+    }
+}
+
 pub fn http_client() -> Result<reqwest::Client> {
     install_crypto();
     Ok(reqwest::Client::builder()
@@ -113,6 +170,20 @@ pub fn http_client() -> Result<reqwest::Client> {
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(120))
         .tcp_nodelay(true)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let passed = attempt.previous();
+            let allowed = match (passed.first(), passed.last()) {
+                (Some(first), Some(last)) => may_follow(first, last, attempt.url()),
+                _ => true,
+            };
+            if !allowed {
+                attempt.error("the server pointed to another address")
+            } else if passed.len() > 10 {
+                attempt.error("too many redirects")
+            } else {
+                attempt.follow()
+            }
+        }))
         // Keep the connection open between tasks so a request does not start
         // with a TLS handshake.
         .pool_idle_timeout(Duration::from_secs(300))
@@ -248,6 +319,52 @@ mod tests {
             .flat_map(|t| &t.parts)
             .filter(|p| matches!(p, Part::Frame(_)))
             .count()
+    }
+
+    #[test]
+    fn a_key_travels_encrypted_or_not_far() {
+        for fine in [
+            "https://api.example.com/v1",
+            "http://127.0.0.1:11434/v1",
+            "http://localhost:8080",
+            "http://[::1]:8080/v1",
+            "http://192.168.1.20:8000/v1",
+            "http://10.0.0.2/v1",
+            "http://100.101.102.103/v1",
+            "http://nas/v1",
+            "http://studio.local:1234/v1",
+        ] {
+            assert!(guard_key(fine).is_ok(), "{fine}");
+        }
+        for open in [
+            "http://api.example.com/v1",
+            "http://8.8.8.8/v1",
+            "http://100.1.2.3/v1",
+            "http://localhost.example.com/v1",
+            "http://[2606:4700::1111]/v1",
+            "api.example.com",
+        ] {
+            assert!(guard_key(open).is_err(), "{open}");
+        }
+    }
+
+    #[test]
+    fn a_request_stays_with_its_host() {
+        let url = |text: &str| reqwest::Url::parse(text).unwrap();
+        let follows = |first: &str, next: &str| may_follow(&url(first), &url(first), &url(next));
+        assert!(follows("https://api.a.com/v1", "https://api.a.com/v2"));
+        assert!(!follows("https://api.a.com/v1", "https://b.com/v1"));
+        assert!(!follows("https://api.a.com/v1", "http://api.a.com/v1"));
+        assert!(!follows("http://127.0.0.1:1/v1", "http://127.0.0.1:2/v1"));
+        // Downloads are handed on, encrypted.
+        assert!(follows(
+            "https://github.com/x",
+            "https://objects.example.com/x"
+        ));
+        assert!(!follows(
+            "https://github.com/x",
+            "http://objects.example.com/x"
+        ));
     }
 
     #[test]

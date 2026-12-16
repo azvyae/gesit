@@ -115,6 +115,8 @@ pub struct Ctx {
     pub heard: std::sync::Mutex<crate::hearing::Transcript>,
     /// Meeting mode is on.
     pub in_meeting: AtomicBool,
+    /// Gesit's own look at what is typed and pressed, over all requests.
+    pub watch: std::sync::Mutex<crate::risk::Watch>,
 }
 
 /// What carries actions out: the real desktop, or a recorder in tests.
@@ -299,9 +301,21 @@ async fn run_inner(
     let agent = &ctx.config.agent;
     let quality = ctx.config.screen.jpeg_quality;
 
+    // Two things that each take a moment and need nothing of each other:
+    // what is known about the user and the computer, and the picture.
+    let picture = async {
+        if hands.is_none() {
+            return anyhow::Ok(None);
+        }
+        let Some(frame) = ctx.hub.wait_first(Duration::from_secs(3)).await else {
+            return Ok(None);
+        };
+        Ok(Some((frame.clone(), frame_part(frame, quality).await?)))
+    };
+    let (knowledge, picture) = tokio::join!(ctx.knowledge(), picture);
     let mut first = vec![Part::Text(format!(
         "{}{}{}{}",
-        ctx.knowledge().await,
+        knowledge,
         ctx.recent_context(),
         system_note(
             std::env::consts::OS,
@@ -316,10 +330,10 @@ async fn run_inner(
     let mut last_frame_seq = 0;
     match hands {
         Some(_) => {
-            if let Some(frame) = ctx.hub.wait_first(Duration::from_secs(3)).await {
+            if let Some((frame, part)) = picture? {
                 last_frame_seq = frame.seq;
                 first.push(Part::Text(screen_note(&frame)));
-                first.push(frame_part(frame, quality).await?);
+                first.push(part);
             } else {
                 first.push(Part::Text("The screen is not visible right now.".into()));
             }
@@ -609,11 +623,15 @@ async fn execute(
         return;
     }
 
-    let ask_first = risky
-        && ctx.config.agent.autonomy == crate::config::Autonomy::Ask
+    let asks = ctx.config.agent.autonomy == crate::config::Autonomy::Ask
         && !ctx.auto_approve.load(Ordering::Relaxed);
-    if ask_first {
-        let text = match &why {
+    // What the model calls risky, and what Gesit finds risky whatever the
+    // model called it.
+    let found = if asks { own_reason(ctx, &action) } else { None };
+    if asks && (risky || found.is_some()) {
+        // Gesit's own words come first: they say what will happen, where
+        // the model's say what it means to do.
+        let text = match found.or(why) {
             Some(why) => format!("{why} ({})", action.describe()),
             None => action.describe(),
         };
@@ -631,6 +649,7 @@ async fn execute(
             Ok(found) => {
                 if matches!(action, Action::Open { .. }) {
                     outcome.acted += 1;
+                    ctx.watch.lock().unwrap().did(&action);
                 } else {
                     outcome.quiet += 1;
                 }
@@ -652,7 +671,10 @@ async fn execute(
         return;
     };
     match hands.perform(&action).await {
-        Ok(()) => outcome.acted += 1,
+        Ok(()) => {
+            outcome.acted += 1;
+            ctx.watch.lock().unwrap().did(&action);
+        }
         Err(e) => {
             outcome
                 .problems
@@ -661,6 +683,23 @@ async fn execute(
         }
     }
     outcome.last_action_at = Some(Instant::now());
+}
+
+/// Why Gesit itself wants the user asked before this action.
+fn own_reason(ctx: &Ctx, action: &Action) -> Option<String> {
+    if let Action::Open {
+        app: None,
+        path: Some(path),
+        ..
+    } = action
+    {
+        let home = ctx.world.home();
+        let file = crate::context::whole_path(&home, path)
+            .canonicalize()
+            .ok()?;
+        return crate::risk::opens_program(&file);
+    }
+    ctx.watch.lock().unwrap().reason(action)
 }
 
 /// Carries out an action that needs no pointer. Returns what the model is
@@ -850,6 +889,7 @@ mod tests {
             controls: mpsc::unbounded_channel().0,
             heard: Default::default(),
             in_meeting: AtomicBool::new(false),
+            watch: Default::default(),
         });
         std::fs::create_dir_all(dir.join("home")).unwrap();
         // A screen to look at.
@@ -1041,6 +1081,53 @@ mod tests {
         assert!(prompt.contains("[earlier image left out]"));
         assert!(prompt.contains("Screenshot, 16x8 pixels:"));
         assert!(prompt.contains("[image file: "));
+    }
+
+    #[tokio::test]
+    async fn a_risky_command_waits_even_when_the_model_says_nothing() {
+        // Typed and run in two actions, neither of them marked.
+        let batch = r#"echo '{"do":"type","text":"rm -rf x"}'; echo '{"do":"key","keys":"enter"}'"#;
+        let rig = rig("own-look", &two_turns(batch, DONE), Autonomy::Ask);
+        let (handle, _gate, mut events) = rig.start(Gate::Go);
+        let asked = loop {
+            match events.recv().await.expect("the task must ask") {
+                Event::Confirm(text) => break text,
+                _ => continue,
+            }
+        };
+        assert!(asked.contains("rm -rf x"), "{asked}");
+        assert_eq!(rig.performed().len(), 1, "typed, not run");
+        // The answer can come a moment before the task waits for it.
+        while !rig.ctx.answer_confirm(false) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        handle.await.unwrap().unwrap();
+        assert_eq!(rig.performed().len(), 1, "no Enter after a no");
+
+        // With the pause turned off it is the user's own choice.
+        let free = self::rig("own-look-auto", &two_turns(batch, DONE), Autonomy::Auto);
+        let (_, events) = free.run().await;
+        assert!(!events.iter().any(|e| matches!(e, Event::Confirm(_))));
+        assert_eq!(free.performed().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn opening_a_script_waits_for_the_user() {
+        let script = format!(r#"echo '{{"do":"open","path":"~/setup.sh"}}'; {DONE}"#);
+        let rig = rig("open-script", &script, Autonomy::Ask);
+        std::fs::write(rig.home().join("setup.sh"), "echo hi").unwrap();
+        let (handle, _gate, mut events) = rig.start(Gate::Go);
+        let asked = loop {
+            match events.recv().await.expect("the task must ask") {
+                Event::Confirm(text) => break text,
+                _ => continue,
+            }
+        };
+        assert!(asked.contains("setup.sh"), "{asked}");
+        while !rig.ctx.answer_confirm(true) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        handle.await.unwrap().unwrap();
     }
 
     #[tokio::test]

@@ -39,23 +39,29 @@ pub struct Files {
     projector: &'static str,
     model_bytes: u64,
     projector_bytes: u64,
+    model_sha256: &'static str,
+    projector_sha256: &'static str,
 }
 
 pub fn files(size: QwenSize) -> Files {
     match size {
         QwenSize::Small => Files {
-            host: "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main",
+            host: "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b",
             model: "Qwen3-ASR-0.6B-Q8_0.gguf",
             projector: "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
             model_bytes: 804_749_536,
             projector_bytes: 214_392_544,
+            model_sha256: "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
+            projector_sha256: "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
         },
         QwenSize::Large => Files {
-            host: "https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main",
+            host: "https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d",
             model: "Qwen3-ASR-1.7B-Q8_0.gguf",
             projector: "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf",
             model_bytes: 2_165_035_232,
             projector_bytes: 355_709_376,
+            model_sha256: "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d",
+            projector_sha256: "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883",
         },
     }
 }
@@ -74,6 +80,8 @@ const GPU_SERVER_BYTES: u64 = 37_000_000;
 const TAG_URL: &str =
     "https://github.com/ggml-org/llama.cpp/releases/latest/download/nightly-tag.txt";
 const RELEASES: &str = "https://github.com/ggml-org/llama.cpp/releases/download";
+/// What GitHub says about a release, the checksum of each file included.
+const ABOUT_RELEASE: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags";
 const PROGRAM: &str = "llama-server";
 /// Room for one request: 30 seconds of speech is about 400 tokens and its
 /// text a hundred more. Left alone the server takes the model's whole
@@ -167,6 +175,19 @@ pub fn archive_name(tag: &str, os: &str, arch: &str, gpu: bool) -> Option<String
     }
 }
 
+/// The SHA-256 GitHub recorded for a file when it was put on a release,
+/// from its answer about that release.
+pub fn recorded_sha256(about: &serde_json::Value, archive: &str) -> Option<String> {
+    let digest = about["assets"]
+        .as_array()?
+        .iter()
+        .find(|asset| asset["name"] == archive)?["digest"]
+        .as_str()?
+        .strip_prefix("sha256:")?;
+    (digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| digest.to_string())
+}
+
 async fn install_server(
     http: &reqwest::Client,
     gpu: bool,
@@ -193,10 +214,20 @@ async fn install_server(
             "llama.cpp has no ready-made build for {os} on {arch} processors: install llama.cpp yourself so that llama-server is on your PATH"
         );
     };
+    let about: serde_json::Value = http
+        .get(format!("{ABOUT_RELEASE}/{tag}"))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .context("could not ask GitHub for llama.cpp's checksum; try again in a while")?
+        .json()
+        .await?;
+    let sha256 = recorded_sha256(&about, &archive)
+        .with_context(|| format!("GitHub has no checksum for {archive}"))?;
     sidecar::install_program(
         http,
         &format!("{RELEASES}/{tag}/{archive}"),
-        None,
+        Some(&sha256),
         homes().of(gpu),
         &sidecar::program_name(PROGRAM),
         progress,
@@ -234,9 +265,19 @@ pub async fn install(
         })
         .await?;
     }
-    for (file, path, bytes) in [
-        (files.model, model_path(size), files.model_bytes),
-        (files.projector, projector_path(size), files.projector_bytes),
+    for (file, path, bytes, sha256) in [
+        (
+            files.model,
+            model_path(size),
+            files.model_bytes,
+            files.model_sha256,
+        ),
+        (
+            files.projector,
+            projector_path(size),
+            files.projector_bytes,
+            files.projector_sha256,
+        ),
     ] {
         if path.is_file() {
             continue;
@@ -246,7 +287,7 @@ pub async fn install(
             http,
             &format!("{}/{file}", files.host),
             &path,
-            Expect::starting(GGUF_MAGIC),
+            Expect::exactly(GGUF_MAGIC, sha256),
             |done, _| progress((start + done.min(bytes)).min(total), total),
         )
         .await
@@ -560,6 +601,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_checksum_is_the_one_github_names_for_that_file() {
+        let sha = "ab".repeat(32);
+        let about = serde_json::json!({"assets": [
+            {"name": "other.zip", "digest": format!("sha256:{}", "cd".repeat(32))},
+            {"name": "llama.tar.gz", "digest": format!("sha256:{sha}")},
+            {"name": "old.zip", "digest": null},
+            {"name": "odd.zip", "digest": "sha256:xyz"},
+        ]});
+        assert_eq!(recorded_sha256(&about, "llama.tar.gz"), Some(sha));
+        for missing in ["old.zip", "odd.zip", "nothing.zip"] {
+            assert_eq!(recorded_sha256(&about, missing), None, "{missing}");
+        }
+        assert_eq!(recorded_sha256(&serde_json::json!({}), "x"), None);
+    }
+
+    #[test]
     fn the_archive_is_named_for_the_system_and_processor() {
         assert_eq!(
             archive_name("b12977", "linux", "x86_64", false).as_deref(),
@@ -638,6 +695,10 @@ mod tests {
         assert!(large.model_bytes > 2 * small.model_bytes);
         for files in [small, large] {
             assert!(files.host.starts_with("https://huggingface.co/ggml-org/"));
+            for sha256 in [files.model_sha256, files.projector_sha256] {
+                assert_eq!(sha256.len(), 64);
+                assert!(sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+            }
             assert!(files.model.ends_with(".gguf") && files.projector.starts_with("mmproj-"));
         }
         assert_ne!(title(QwenSize::Small), title(QwenSize::Large));

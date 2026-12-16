@@ -1,0 +1,57 @@
+# The .deb and the .rpm, made by nfpm (packaging/linux.sh).
+name: gesit
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: "1"
+section: utils
+priority: optional
+maintainer: Azvya Erstevan <hi@azvya.dev>
+vendor: Azvya Erstevan
+homepage: https://gesit.azvya.dev
+license: MIT
+description: |
+  Desktop agent that does what you say
+  Gesit listens, sees the screen and acts with the pointer and keyboard,
+  with the AI model you choose. Needs a GNOME or KDE desktop on Wayland.
+contents:
+  - src: target/release/gesit
+    dst: /usr/bin/gesit
+    file_info:
+      mode: 0755
+  - src: packaging/gesit.desktop
+    dst: /usr/share/applications/gesit.desktop
+    file_info:
+      mode: 0644
+  - src: assets/gesit.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/gesit.svg
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/gesit/copyright
+    file_info:
+      mode: 0644
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libstdc++6
+      - libgcc-s1
+      - gstreamer1.0-tools
+      - gstreamer1.0-pipewire
+      - gstreamer1.0-plugins-base
+    recommends:
+      - pipewire-bin
+      - gstreamer1.0-plugins-good
+      - libnotify-bin
+  rpm:
+    # By file where distributions name their packages differently.
+    depends:
+      - glibc >= 2.35
+      - /usr/bin/gst-launch-1.0
+    recommends:
+      - pipewire-gstreamer
+      - gstreamer1-plugins-base
+      - gstreamer1-plugins-good
+      - pipewire-utils
+      - libnotify

@@ -177,10 +177,9 @@ impl Record {
 
     fn save(&self, path: &Path) -> Result<()> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::private::runtime_folder(dir)?;
         }
-        std::fs::write(path, serde_json::to_vec(self)?)
-            .with_context(|| format!("could not write {}", path.display()))
+        crate::private::write(path, serde_json::to_vec(self)?)
     }
 
     /// It is the server `program` would be with these arguments.

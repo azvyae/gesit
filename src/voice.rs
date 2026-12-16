@@ -449,6 +449,7 @@ impl Endpoint<'_> {
         }
         let mut request = http.post(self.url()).multipart(form);
         if let Some(key) = self.key {
+            crate::providers::guard_key(self.base)?;
             request = request.bearer_auth(key);
         }
         let response = request

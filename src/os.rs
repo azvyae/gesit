@@ -381,9 +381,50 @@ pub fn system_font(mono: bool) -> Option<Vec<u8>> {
         .find_map(|file| std::fs::read(fonts.join(file)).ok())
 }
 
+/// The program to start for another Gesit, and to name in a menu entry. An
+/// AppImage runs from a folder that is gone when it ends, so there it is
+/// the AppImage itself.
+pub fn own_program() -> std::io::Result<std::path::PathBuf> {
+    let running = std::env::current_exe()?;
+    let var = |name| std::env::var_os(name).map(std::path::PathBuf::from);
+    Ok(lasting_program(running, var("APPDIR"), var("APPIMAGE")))
+}
+
+/// `mounted` and `image` are what an AppImage tells the programs it starts.
+/// They reach everything started from there, so they count only for a
+/// program that is inside.
+fn lasting_program(
+    running: std::path::PathBuf,
+    mounted: Option<std::path::PathBuf>,
+    image: Option<std::path::PathBuf>,
+) -> std::path::PathBuf {
+    match (mounted, image) {
+        (Some(mounted), Some(image)) if running.starts_with(&mounted) => image,
+        _ => running,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_appimage_is_started_again_as_itself() {
+        let path = std::path::PathBuf::from;
+        let inside = path("/tmp/.mount_Gesit1/usr/bin/gesit");
+        let (dir, image) = (path("/tmp/.mount_Gesit1"), path("/home/a/Gesit.AppImage"));
+        assert_eq!(
+            lasting_program(inside.clone(), Some(dir.clone()), Some(image.clone())),
+            image
+        );
+        // Started from a terminal that is an AppImage itself.
+        let installed = path("/usr/bin/gesit");
+        assert_eq!(
+            lasting_program(installed.clone(), Some(dir), Some(image)),
+            installed
+        );
+        assert_eq!(lasting_program(inside.clone(), None, None), inside);
+    }
 
     #[test]
     fn only_a_clear_answer_counts() {

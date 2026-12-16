@@ -452,8 +452,9 @@ impl Meeting {
             file = dir.join(format!("Meeting {name} ({again}).md"));
             again += 1;
         }
-        std::fs::write(&file, format!("# Meeting, {stamp}\n\n## Transcript\n\n"))
-            .with_context(|| format!("could not write {}", file.display()))?;
+        // The folder is the user's to share; what was said is closed until
+        // they do.
+        crate::private::write(&file, format!("# Meeting, {stamp}\n\n## Transcript\n\n"))?;
         Ok(Self {
             file,
             started: Instant::now(),

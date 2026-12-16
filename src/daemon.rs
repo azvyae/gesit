@@ -33,6 +33,10 @@ use crate::tray::{self, Activity, TrayCommand};
 use crate::voice::{Input, Vad, VadEvent, rms};
 use crate::wishes::{Control, Mode};
 
+/// The longest request taken over the socket, and how long it may take to
+/// arrive.
+const REQUEST_ROOM: u64 = 4 << 20;
+const REQUEST_WAIT: Duration = Duration::from_secs(10);
 /// How long the others have to be quiet before Gesit words an answer to
 /// them: half a question is not answered.
 const REPLY_PAUSE: Duration = Duration::from_millis(900);
@@ -188,6 +192,13 @@ fn send_notification(title: &str, body: &str, transient: bool) {
 pub async fn run() -> Result<()> {
     let config = Config::load()?;
     let mut listener = pipe::Listener::bind().await?;
+    for file in [
+        crate::config::config_path(),
+        crate::config::env_path(),
+        crate::memory::path(),
+    ] {
+        crate::private::close(&file);
+    }
 
     let debug = config.debug || std::env::var_os("GESIT_DEBUG").is_some();
     crate::logging::set_debug(debug);
@@ -238,6 +249,7 @@ pub async fn run() -> Result<()> {
         controls: control_tx,
         heard: Mutex::new(hearing::Transcript::default()),
         in_meeting: AtomicBool::new(false),
+        watch: Default::default(),
     });
     let daemon = Arc::new(Daemon {
         ctx: ctx.clone(),
@@ -368,7 +380,7 @@ pub async fn run() -> Result<()> {
         // is simpler and surer than rebuilding every part in place; the
         // screen permission is remembered, so nothing is asked again.
         log!("starting again with the new settings");
-        std::process::Command::new(std::env::current_exe()?)
+        std::process::Command::new(crate::os::own_program()?)
             .arg("daemon")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1011,7 +1023,7 @@ impl Daemon {
             board.touch();
             return;
         }
-        let Ok(exe) = std::env::current_exe() else {
+        let Ok(exe) = crate::os::own_program() else {
             return;
         };
         let mut command = std::process::Command::new(exe);
@@ -1969,7 +1981,18 @@ impl Daemon {
         let (read, mut write) = tokio::io::split(stream);
         let mut read = BufReader::new(read);
         let mut line = String::new();
-        if read.read_line(&mut line).await.unwrap_or(0) == 0 {
+        // A caller that sends nothing, or never stops, must not hold on to
+        // Gesit's memory.
+        let asked = tokio::time::timeout(
+            REQUEST_WAIT,
+            (&mut read).take(REQUEST_ROOM).read_line(&mut line),
+        )
+        .await;
+        if !matches!(asked, Ok(Ok(length)) if length > 0) {
+            return;
+        }
+        if line.len() as u64 == REQUEST_ROOM {
+            send(&mut write, &Reply::Error("that request is too long".into())).await;
             return;
         }
         let request = match serde_json::from_str::<Request>(&line) {
@@ -2226,7 +2249,7 @@ impl Daemon {
 /// Opens the settings window, as its own process: the daemon stays small
 /// and a window that is closed leaves nothing behind.
 fn open_settings() {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::os::own_program() else {
         return;
     };
     if let Err(e) = std::process::Command::new(exe)

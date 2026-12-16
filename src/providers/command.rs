@@ -106,11 +106,11 @@ impl Command {
         out: &UnboundedSender<String>,
     ) -> Result<()> {
         let dir = &self.dir;
-        tokio::fs::create_dir_all(dir).await?;
+        crate::private::runtime_folder(dir)?;
         let image: Option<PathBuf> = match newest_image(turns) {
             Some((media_type, data)) => {
                 let path = dir.join(format!("frame.{}", extension(media_type)));
-                tokio::fs::write(&path, data).await?;
+                crate::private::write(&path, data)?;
                 Some(path)
             }
             None => None,

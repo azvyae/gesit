@@ -256,9 +256,51 @@ pub fn readable(home: &Path, path: &Path, also: &[PathBuf]) -> Result<PathBuf> {
     Ok(real)
 }
 
+/// Whether a file's name says it holds keys or passwords. What is read goes
+/// to the model, and no request needs these there.
+fn holds_secrets(path: &Path) -> bool {
+    let Some(name) = path.file_name() else {
+        return false;
+    };
+    let name = name.to_string_lossy().to_lowercase();
+    let (stem, ending) = name.rsplit_once('.').unwrap_or((&name, ""));
+    if matches!(
+        ending,
+        "pem" | "key" | "p8" | "p12" | "pfx" | "jks" | "keystore" | "kdb" | "kdbx" | "ppk" | "ovpn"
+    ) {
+        return true;
+    }
+    if ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].contains(&stem) {
+        return ending != "pub";
+    }
+    let words: Vec<&str> = stem
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let has = |wanted: &[&str]| words.iter().any(|word| wanted.contains(word));
+    has(&[
+        "password",
+        "passwords",
+        "passwd",
+        "credential",
+        "credentials",
+        "apikey",
+        "apikeys",
+    ]) || matches!(words.as_slice(), ["secret" | "secrets"])
+        || (has(&["recovery", "backup", "seed"])
+            && has(&["code", "codes", "phrase", "key", "keys"]))
+        || (has(&["api", "private"]) && has(&["key", "keys", "token", "tokens"]))
+}
+
 /// The text of a file, as much of it as the model is given.
 pub fn read(home: &Path, path: &Path, also: &[PathBuf]) -> Result<String> {
     let real = readable(home, path, also)?;
+    if [path, &real].iter().any(|path| holds_secrets(path)) {
+        bail!(
+            "{} looks like it holds keys or passwords: not for reading",
+            path.display()
+        );
+    }
     let about = std::fs::metadata(&real)?;
     if about.is_dir() {
         // A folder reads as what is in it.
@@ -297,6 +339,9 @@ pub fn read(home: &Path, path: &Path, also: &[PathBuf]) -> Result<String> {
         );
     }
     let text = String::from_utf8_lossy(&bytes);
+    if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY") {
+        bail!("{} holds a private key: not for reading", path.display());
+    }
     if text.len() <= READ_ROOM {
         return Ok(text.into_owned());
     }
@@ -821,6 +866,45 @@ mod tests {
         assert_eq!(reads("~/.claude/skills/pdf/SKILL.md").unwrap(), "a skill");
         assert!(read(&home, &home.join(".claude/skills/pdf/SKILL.md"), &[]).is_err());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn files_that_hold_keys_are_not_read() {
+        for name in [
+            "server.pem",
+            "Vault.kdbx",
+            "id_ed25519",
+            "passwords.txt",
+            "my-passwords 2025.csv",
+            "aws_credentials.json",
+            "secrets.yaml",
+            "recovery-codes.txt",
+            "seed phrase.txt",
+            "api_key.txt",
+        ] {
+            assert!(holds_secrets(Path::new(name)), "{name}");
+        }
+        for name in [
+            "id_ed25519.pub",
+            "notes.md",
+            "Secret Santa.txt",
+            "keyboard.txt",
+            "key results.md",
+            "backup plan.md",
+        ] {
+            assert!(!holds_secrets(Path::new(name)), "{name}");
+        }
+        let home = std::env::temp_dir().join(format!("gesit-secret-test-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("tokens.csv"), "a").unwrap();
+        std::fs::write(
+            home.join("plain.txt"),
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nx",
+        )
+        .unwrap();
+        assert!(read(&home, &home.join("tokens.csv"), &[]).is_ok());
+        assert!(read(&home, &home.join("plain.txt"), &[]).is_err());
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

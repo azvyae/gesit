@@ -21,7 +21,7 @@ use crate::config;
 use crate::sidecar::{self, GGUF_MAGIC};
 use crate::stt::{Expect, download};
 
-const MODEL_URL: &str = "https://huggingface.co/cstr/parakeet-unified-en-0.6b-GGUF/resolve/main/parakeet-unified-en-0.6b-q4_k.gguf";
+const MODEL_URL: &str = "https://huggingface.co/cstr/parakeet-unified-en-0.6b-GGUF/resolve/46f450132502b425990f780146cdfd0f0ec98e05/parakeet-unified-en-0.6b-q4_k.gguf";
 const MODEL_FILE: &str = "parakeet-unified-en-0.6b-q4_k.gguf";
 const MODEL_BYTES: u64 = 398_622_016;
 const MODEL_SHA256: &str = "3b4aa8a23fcfbaefb5c0cbaf7b3f79a62be637d95188e044c7f56428df143310";
