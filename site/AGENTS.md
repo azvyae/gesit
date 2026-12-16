@@ -6,6 +6,8 @@ The public website of Gesit at gesit.azvya.dev: a home page per language, guide 
 
 `bun install`, `bun run build`, `bun run lint`, `bun run format`, `bun test`, `bun run preview` (:4181), `bun run deploy`. Bun is the only runtime and package manager, except that Wrangler runs under Node (the scripts do this).
 
+**Every push or merge to `main` goes live by itself**: Cloudflare Workers Builds (Worker `gesit-web`, root `/site`) runs `bun run build`, then `npx wrangler deploy`. Check it with the `Workers Builds: gesit-web` check on the commit. Other branches don't build. `bun run deploy` from a laptop is only for when Builds is down, and only from an up-to-date `main`: the next push replaces whatever it put live. Films are uploaded to R2 separately.
+
 ## Layout
 
 | Path                                | Holds                                                                                                                                                                                      |
@@ -57,4 +59,4 @@ The X film (`src/quick.tsx`) has no voice: every cut lands on a beat of "Voxel R
 - Biome: 4 spaces, double quotes. No suppression comments.
 - Tests check behaviour, never looks.
 - Instruction files are `AGENTS.md` only; never create a `CLAUDE.md`.
-- Commit, push and deploy only when asked.
+- Commit and push only when asked. A push to `main` is a deploy.
