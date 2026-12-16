@@ -52,6 +52,7 @@ mod desktop;
 mod edit;
 mod frames;
 mod gui;
+mod hands;
 mod hearing;
 mod ipc;
 mod keys;
@@ -174,6 +175,10 @@ enum Command {
     /// Plays the on-screen bar's moments on the real screen.
     OverlayDemo,
     Doctor,
+    /// The tool an agent reaches the desktop with, for one request.
+    Hands {
+        token: String,
+    },
     Transcribe {
         file: String,
     },
@@ -242,6 +247,12 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 .clone(),
         }),
         "overlay-demo" => Ok(Command::OverlayDemo),
+        "hands" => Ok(Command::Hands {
+            token: rest
+                .first()
+                .context("hands is started by an agent that Gesit asked, not by hand")?
+                .clone(),
+        }),
         "setup" => {
             let (mut autostart, mut engine) = (None, None);
             for flag in rest {
@@ -550,6 +561,7 @@ fn run(command: Command) -> Result<ExitCode> {
             overlay::demo(edge, theme)?;
         }
         Command::Transcribe { file } => transcribe(&file)?,
+        Command::Hands { token } => hands::serve(&token)?,
         Command::Doctor => {
             if !setup::doctor() {
                 return Ok(ExitCode::FAILURE);

@@ -28,6 +28,7 @@ use crate::edit::{self, Change};
 use crate::ipc::{ListenMode, Reply, Request, State};
 use crate::memory::Memory;
 use crate::overlay::{Badge, Mood};
+use crate::providers::harness;
 use crate::wishes::{Control, Mode};
 use crate::{parakeet, pipe, qwen, setup, stt};
 use theme::Theme;
@@ -533,6 +534,54 @@ fn describe(provider: &ProviderConfig) -> String {
             "Runs {} for every step, which is the slowest way.",
             command.first().map_or("a command", String::as_str)
         ),
+        ProviderConfig::Harness { cli, model, .. } => {
+            let name = harness::known(cli).map_or(cli.as_str(), |known| known.name);
+            match model {
+                Some(model) => format!("{name} and its sign-in, with {model}."),
+                None => format!("{name} and its sign-in, with its own choice of model."),
+            }
+        }
+    }
+}
+
+/// An agent somebody may already have on this computer.
+struct Helper {
+    name: &'static str,
+    /// Its `[providers.<name>]` table, and what stands in it.
+    table: &'static str,
+    kind: &'static str,
+    cli: Option<&'static str>,
+    installed: bool,
+    get: &'static str,
+}
+
+/// The agents Gesit can work with, and which of them are here.
+fn helpers() -> Vec<Helper> {
+    let claude = Helper {
+        name: "Claude Code",
+        table: "claude-code",
+        kind: "claude-code",
+        cli: None,
+        installed: setup::find_program("claude").is_some(),
+        get: "https://code.claude.com/docs/en/setup",
+    };
+    let others = harness::KNOWN.iter().map(|known| Helper {
+        name: known.name,
+        table: known.id,
+        kind: "harness",
+        cli: Some(known.id),
+        installed: setup::find_program(known.bin).is_some(),
+        get: known.get,
+    });
+    std::iter::once(claude).chain(others).collect()
+}
+
+/// Whether a provider is this agent.
+fn is_helper(provider: &ProviderConfig, helper: &Helper) -> bool {
+    match provider {
+        ProviderConfig::ClaudeCode { .. } => helper.cli.is_none(),
+        ProviderConfig::Harness { cli, .. } => helper.cli == Some(cli.as_str()),
+        _ => false,
     }
 }
 
@@ -564,7 +613,9 @@ impl Form {
             Some(
                 ProviderConfig::Anthropic { model, .. } | ProviderConfig::Openai { model, .. },
             ) => model.clone(),
-            Some(ProviderConfig::ClaudeCode { model, .. }) => model.clone().unwrap_or_default(),
+            Some(
+                ProviderConfig::ClaudeCode { model, .. } | ProviderConfig::Harness { model, .. },
+            ) => model.clone().unwrap_or_default(),
             Some(ProviderConfig::Command { .. }) | None => String::new(),
         };
         let model = model_of(&config.provider);
@@ -2099,7 +2150,10 @@ impl Window {
             "Model",
             "The AI that looks at the screen and decides what to do.",
         );
-        widgets::section(ui, &theme, "Provider");
+        if self.helper(ui, config) {
+            return;
+        }
+        widgets::section(ui, &theme, "All providers");
         let mut picked = None;
         widgets::group(ui, &theme, |g| {
             for (name, provider) in &config.providers {
@@ -2149,6 +2203,10 @@ impl Window {
                 self.model_row(g, name, model.as_deref().unwrap_or_default(), true);
                 self.effort_row(g, name, effort.as_deref());
             }
+            ProviderConfig::Harness { model, effort, .. } => {
+                self.model_row(g, name, model.as_deref().unwrap_or_default(), true);
+                self.effort_row(g, name, effort.as_deref());
+            }
             ProviderConfig::Openai { model, .. } => self.model_row(g, name, model, false),
             ProviderConfig::Command { command } => {
                 g.row("Command", &command.join(" "), |_| {});
@@ -2185,6 +2243,79 @@ impl Window {
         });
     }
 
+    /// The agents on this computer, to pick one from. True when one was.
+    fn helper(&mut self, ui: &mut Ui, config: &Config) -> bool {
+        let theme = self.theme.clone();
+        widgets::section(ui, &theme, "Use an AI you already have");
+        let helpers = helpers();
+        let active = config.active_provider();
+        let mut picked = None;
+        let mut wanted = None;
+        widgets::group(ui, &theme, |g| {
+            g.row(
+                "AI on this computer",
+                "Gesit passes your request to it and lends it the screen, the mouse and the keyboard. It signs in by itself: Gesit never sees that account.",
+                |ui| {
+                    let shown = helpers
+                        .iter()
+                        .find(|helper| is_helper(active, helper))
+                        .map_or("Pick one", |helper| helper.name);
+                    egui::ComboBox::from_id_salt("helper")
+                        .selected_text(shown)
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            for helper in &helpers {
+                                let current = is_helper(active, helper);
+                                let label = if helper.installed {
+                                    helper.name.to_string()
+                                } else {
+                                    format!("{} (not installed)", helper.name)
+                                };
+                                let choice = egui::Button::selectable(current, label);
+                                if ui.add_enabled(helper.installed, choice).clicked() && !current {
+                                    picked = Some(helper);
+                                }
+                            }
+                        });
+                },
+            );
+            for helper in helpers.iter().filter(|helper| !helper.installed) {
+                g.fact(helper.name, "Not on this computer yet.", |ui| {
+                    if widgets::button(ui, &theme, Kind::Plain, "How to get it").clicked() {
+                        wanted = Some(helper.get);
+                    }
+                });
+            }
+        });
+        if let Some(address) = wanted
+            && let Err(e) = open_path(Path::new(address))
+        {
+            self.notice = Some(sentence(&format!("{e:#}")));
+        }
+        let Some(helper) = picked else { return false };
+        // One that is in the settings already keeps what stands there.
+        let known = config
+            .providers
+            .iter()
+            .find(|(_, provider)| is_helper(provider, helper))
+            .map(|(name, _)| name.clone());
+        if let Some(name) = known {
+            self.set(&["provider"], Change::Text(name));
+            return true;
+        }
+        let table = helper.table;
+        let mut changes: Vec<(&[&str], Change)> = Vec::new();
+        let kind = ["providers", table, "kind"];
+        let cli = ["providers", table, "cli"];
+        changes.push((&kind, Change::Text(helper.kind.into())));
+        if let Some(id) = helper.cli {
+            changes.push((&cli, Change::Text(id.into())));
+        }
+        changes.push((&["provider"], Change::Text(table.into())));
+        self.save(&changes, true);
+        true
+    }
+
     /// The second model: the one for what has to be quick.
     fn quick_model(&mut self, ui: &mut Ui, config: &Config) {
         let theme = self.theme.clone();
@@ -2216,9 +2347,10 @@ impl Window {
                 let (model, optional) = match config.providers.get(name) {
                     Some(ProviderConfig::Anthropic { model, .. })
                     | Some(ProviderConfig::Openai { model, .. }) => (model.clone(), false),
-                    Some(ProviderConfig::ClaudeCode { model, .. }) => {
-                        (model.clone().unwrap_or_default(), true)
-                    }
+                    Some(
+                        ProviderConfig::ClaudeCode { model, .. }
+                        | ProviderConfig::Harness { model, .. },
+                    ) => (model.clone().unwrap_or_default(), true),
                     _ => (String::new(), true),
                 };
                 g.row(

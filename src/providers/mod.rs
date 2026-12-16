@@ -4,6 +4,7 @@
 mod anthropic;
 mod claude_code;
 mod command;
+pub mod harness;
 mod openai;
 pub mod sse;
 
@@ -94,6 +95,8 @@ pub enum Provider {
     OpenAi(openai::OpenAi),
     ClaudeCode(Box<claude_code::ClaudeCode>),
     Command(command::Command),
+    /// An agent of its own, which Gesit lends its hands to.
+    Harness(Arc<harness::Harness>),
 }
 
 /// Selects the TLS implementation. Safe to call more than once.
@@ -237,6 +240,20 @@ impl Provider {
             ProviderConfig::Command { command } => {
                 Self::command(command, crate::config::runtime_dir())
             }
+            ProviderConfig::Harness {
+                cli,
+                bin,
+                command,
+                model,
+                effort,
+            } => Provider::Harness(Arc::new(harness::Harness::new(
+                &cli,
+                bin,
+                command,
+                model,
+                effort,
+                crate::config::runtime_dir().join("agent"),
+            )?)),
         })
     }
 
@@ -250,6 +267,7 @@ impl Provider {
             Provider::OpenAi(p) => format!("openai-compatible {}", p.model),
             Provider::ClaudeCode(p) => format!("claude-code {}", p.model_label()),
             Provider::Command(p) => format!("command {}", p.command[0]),
+            Provider::Harness(p) => p.label(),
         }
     }
 
@@ -261,6 +279,8 @@ impl Provider {
             Provider::OpenAi(p) => p.prewarm().await,
             Provider::ClaudeCode(p) => p.prewarm(system).await,
             Provider::Command(_) => {}
+            // Only what acts on the desktop needs Gesit's tool.
+            Provider::Harness(p) => p.prewarm(system == crate::prompt::SYSTEM).await,
         }
     }
 
@@ -278,6 +298,7 @@ impl Provider {
             Provider::OpenAi(p) => p.stream(system, turns, out).await,
             Provider::ClaudeCode(p) => p.stream(task, system, turns, out).await,
             Provider::Command(p) => p.stream(system, turns, out).await,
+            Provider::Harness(p) => p.stream(system, turns, out).await,
         }
     }
 
@@ -291,8 +312,10 @@ impl Provider {
     /// Releases everything, what was started ahead of time too: for a
     /// model that will not be asked again for a while.
     pub async fn rest(&self) {
-        if let Provider::ClaudeCode(p) = self {
-            p.rest().await;
+        match self {
+            Provider::ClaudeCode(p) => p.rest().await,
+            Provider::Harness(p) => p.rest().await,
+            _ => {}
         }
     }
 }

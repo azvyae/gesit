@@ -46,6 +46,12 @@ pub enum Request {
     Panel,
     /// Show on the bar where Gesit's feedback appears.
     Preview,
+    /// An agent working on a request wants something done on the desktop
+    /// (see `crate::hands`).
+    Hands {
+        token: String,
+        steps: Vec<serde_json::Value>,
+    },
     Quit,
 }
 

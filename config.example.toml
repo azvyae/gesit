@@ -54,15 +54,36 @@ effort = "low"
 # base_url = "http://127.0.0.1:11434/v1"
 # model = "your-vision-model"
 
-# Any other agent CLI. {prompt} is the prompt, {image} the newest screenshot.
-# One process per turn, so this is the slowest way to drive Gesit.
-# [providers.codex]
-# kind = "command"
-# command = ["codex", "exec", "--skip-git-repo-check", "-i", "{image}", "{prompt}"]
+# An agent you already have on this computer. It does the thinking with its own
+# sign-in; Gesit passes your request on and lends it the screen, the mouse and
+# the keyboard. Pick one in the settings window, under Model, or here.
+[providers.codex]
+kind = "harness"
+cli = "codex"
+# model = "..."           # left out: what the agent itself is set to
+# effort = "low"          # where the model has such levels
+
+[providers.opencode]
+kind = "harness"
+cli = "opencode"
+
+[providers.agy]
+kind = "harness"
+cli = "agy"               # Antigravity CLI
 #
-# [providers.opencode]
+# Any other agent that speaks the Agent Client Protocol:
+# [providers.mine]
+# kind = "harness"
+# cli = "mine"
+# command = ["my-agent", "acp"]
+
+# A command that reads a prompt and prints the reply, for your own scripts and
+# local models. {prompt} is the prompt, {image} the newest screenshot. One
+# process per turn, so this is the slowest way to drive Gesit. Not every maker
+# allows their agent to be used as a bare model like this: prefer "harness".
+# [providers.script]
 # kind = "command"
-# command = ["opencode", "run", "-f", "{image}", "{prompt}"]
+# command = ["my-model", "--image", "{image}", "{prompt}"]
 
 # --- Everything below is optional; these are the defaults. -------------------
 

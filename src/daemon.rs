@@ -250,6 +250,7 @@ pub async fn run() -> Result<()> {
         heard: Mutex::new(hearing::Transcript::default()),
         in_meeting: AtomicBool::new(false),
         watch: Default::default(),
+        desk: Default::default(),
     });
     let daemon = Arc::new(Daemon {
         ctx: ctx.clone(),
@@ -2109,6 +2110,13 @@ impl Daemon {
                     (true, true) => Reply::Done("allowed".into()),
                     (true, false) => Reply::Done("denied".into()),
                     (false, _) => Reply::Error("nothing is waiting for approval".into()),
+                }
+            }
+            Request::Hands { token, steps } => {
+                let seen = self.ctx.desk.call(&token, steps).await;
+                match seen.and_then(|seen| Ok(serde_json::to_string(&seen)?)) {
+                    Ok(seen) => Reply::Done(seen),
+                    Err(e) => Reply::Error(format!("{e:#}")),
                 }
             }
             Request::Quit => {

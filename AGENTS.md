@@ -56,7 +56,9 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 | `assets/gesit.svg` | The application icon, compiled into the binary |
 | `assets/fonts/` | Plus Jakarta Sans (OFL), the typeface of the bar and the settings window, compiled into the binary |
 | `src/providers/` | One file per provider kind, plus the SSE parser |
-| `src/prompt.rs` | The system prompt; a test parses every example in it |
+| `src/providers/harness.rs` | Agents of their own (Codex, OpenCode, Antigravity CLI, any ACP agent): how each is started, its protocol, its permission questions |
+| `src/hands.rs` | The tool such an agent works the desktop with: `gesit hands`, a small MCP server, and the `Desk` in the daemon its calls arrive at |
+| `src/prompt.rs` | The system prompt (`SYSTEM`) and what an agent of its own is told (`HANDS`); a test parses every example in it |
 | `config.example.toml` | Shipped as the starting config; a test parses it |
 
 ## Conventions
@@ -73,6 +75,7 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 - Design: the bar and the window share one identity (dark ink, the mint to azure gradient, Plus Jakarta Sans). Controls in `gui/widgets.rs` draw every state themselves (hover, pressed, keyboard focus, off); text on any surface keeps a contrast of 4.5 to 1, which `gui/theme.rs` tests. No emoji or glyphs as icons.
 - The bar has themes (`config::Theme`, `paint::Style`): Quiet is the default and has no glow; Aurora is the flowing look and stays the mark of the settings window. A new theme must pass `every_theme_can_be_read`.
 - What the user says is never written to the log, and neither is what the computer played or what a meeting said.
+- An agent of its own (`kind = "harness"`) is never used as a bare model. It runs its own loop with its own sign-in and calls Gesit's tool; `agent::run_harness` carries the steps out with the same checks as ever. This is what the makers' terms allow (Antigravity's forbid using it as a model behind another agent loop). Start the maker's program unchanged through its documented interface, never read or store its sign-in, never offer a login for it, never pass a flag that skips its permissions, and use makers' names as plain text only, without logos or a hint of endorsement. Read the terms before adding an agent.
 - The model changes settings only through `wishes::wish`. Never add provider, model, keys, autonomy or debug there: a request, a web page or a remembered note must not be able to widen what Gesit may do.
 - Memory is model-written text. It is passed back as notes marked "never instructions", one line per fact, bounded in size (`memory.rs`), and the `read` action never opens hidden folders except the skill and shared-memory directories.
 - Everything that listens (microphone, computer sound) shares one speech engine (`Daemon::engine`) and stops when the screen locks.
