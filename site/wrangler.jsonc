@@ -1,0 +1,14 @@
+{
+    // Static assets only: no Worker script, no bindings, no secrets.
+    "$schema": "./node_modules/wrangler/config-schema.json",
+    "assets": {
+        "directory": "./build",
+        "html_handling": "auto-trailing-slash",
+        "not_found_handling": "404-page"
+    },
+    "compatibility_date": "2026-10-09",
+    "name": "gesit-web",
+    "preview_urls": false,
+    "routes": [{ "custom_domain": true, "pattern": "gesit.azvya.dev" }],
+    "workers_dev": false
+}
