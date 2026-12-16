@@ -1196,9 +1196,9 @@ mod tests {
         let mut rig = rig(name, "true", autonomy);
         let dir = rig.dir.to_string_lossy().replace('\\', "/");
         let script = format!(
-            r#"read hello; echo '{{"id":0,"result":{{"agentCapabilities":{{"promptCapabilities":{{"image":true}}}}}}}}'
-            read opened; printf '%s' "$opened" > '{dir}/opened.json'; echo '{{"id":1,"result":{{"sessionId":"s"}}}}'
-            read prompt; printf '%s' "$prompt" > '{dir}/prompt.json'
+            r#"read -r hello; echo '{{"id":0,"result":{{"agentCapabilities":{{"promptCapabilities":{{"image":true}}}}}}}}'
+            read -r opened; printf '%s' "$opened" > '{dir}/opened.json'; echo '{{"id":1,"result":{{"sessionId":"s"}}}}'
+            read -r prompt; printf '%s' "$prompt" > '{dir}/prompt.json'
             {work}"#
         );
         let harness = Harness::new(
@@ -1316,7 +1316,7 @@ mod tests {
     async fn an_agents_own_tools_are_asked_about_and_its_words_are_the_result() {
         let work = format!(
             r#"echo '{{"id":0,"method":"session/request_permission","params":{{"toolCall":{{"toolCallId":"1","title":"echo hi","kind":"execute"}},"options":[{{"optionId":"y","kind":"allow_once"}},{{"optionId":"n","kind":"reject_once"}}]}}}}'
-            read answer; printf '%s' "$answer" > answer.json
+            read -r answer; printf '%s' "$answer" > answer.json
             echo '{{"method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"It says hi."}}}}}}}}'
             {ENDS}"#
         );
