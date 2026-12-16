@@ -553,6 +553,38 @@ nav a:hover {
     gap: 16px 56px;
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 }
+.player {
+    margin-top: 40px;
+    position: relative;
+}
+/* The whole picture is the button; nothing is drawn over the film. */
+.player > button:first-of-type {
+    aspect-ratio: 16 / 9;
+    background: none;
+    border: 0;
+    cursor: pointer;
+    inset: 0 0 auto;
+    position: absolute;
+    width: 100%;
+}
+.player .spoken {
+    font-size: clamp(1.125rem, 1.8vw, 1.5rem);
+    font-weight: 600;
+    min-height: 3.2em;
+    padding-top: 18px;
+    text-align: center;
+}
+.player .hint {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 24px;
+}
+@media (scripting: enabled) {
+    .player video::-webkit-media-controls {
+        display: none;
+    }
+}
 .film video {
     aspect-ratio: 16 / 9;
     background: var(--ink);
@@ -560,7 +592,6 @@ nav a:hover {
     border-radius: var(--corner);
     display: block;
     height: auto;
-    margin-top: 40px;
     width: 100%;
 }
 

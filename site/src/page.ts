@@ -162,11 +162,13 @@ ${demo("say", c)}
 <h2>${escapeHtml(c.vid_h2)}</h2>
 <p class="big">${inline(c.vid_p)}</p>
 </div>
+<div class="player" data-film data-on="${escapeHtml(c.vid_sound_on)}" data-off="${escapeHtml(c.vid_sound_off)}" data-play="${escapeHtml(c.vid_play)}" data-pause="${escapeHtml(c.vid_pause)}">
 <video controls playsinline preload="none" width="1920" height="1080" poster="${poster}">
 <source src="${film}" type="video/mp4">
 <track kind="captions" src="/captions-${locale}.vtt" srclang="${locale}" label="${locale === "id" ? "Bahasa Indonesia" : "English"}">
 <a href="${film}">${escapeHtml(c.vid_fallback)}</a>
 </video>
+</div>
 <p class="note">${escapeHtml(c.vid_note)}</p>
 </div>
 </section>

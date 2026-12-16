@@ -28,9 +28,9 @@ The public website of Gesit at gesit.azvya.dev: a home page per language, guide 
 
 `cd video && bun install && bun run render` writes `out/{id,en}.mp4` (local, under a memory limit, needs Chrome; a few minutes). `bun run render id 30,200` draws single frames. Then upload under a **new** file name, because browsers keep the old one for a year, and change the name in `src/site.ts`:
 
-`node node_modules/wrangler/bin/wrangler.js r2 object put gesit-web/gesit-demo-id-2.mp4 --file video/out/id.mp4 --content-type video/mp4 --remote`
+`node node_modules/wrangler/bin/wrangler.js r2 object put gesit-web/gesit-demo-id-3.mp4 --file video/out/id.mp4 --content-type video/mp4 --remote`
 
-The voices come from AI Studio's speech generation, cut by the times in `script.ts`. The music is "Wallpaper" by Kevin MacLeod (incompetech.com), CC BY 4.0: the credit in the film and in `vid_note` is required. The posters in `src/img/` are frames of the film.
+The voice comes from AI Studio's speech generation: one speech block with one speaker for the whole text (a second block silently gets a second speaker, and the film is a monologue), cut by the times in `script.ts`. Its WAV files state a wrong byte rate, so cut with `atrim`, not `-ss`. The music is "Wallpaper" by Kevin MacLeod (incompetech.com), CC BY 4.0: the credit in the film and in `vid_note` is required. The posters in `src/img/` are frames of the film.
 
 ## Rules
 

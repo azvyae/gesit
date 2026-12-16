@@ -40,7 +40,7 @@ const captions = (locale: Locale) => {
     const stamp = (at: number) =>
         new Date(Math.round(at * 1000)).toISOString().slice(11, 23);
     const cues = scenes(locale).flatMap(({ from, text, to, voice }) => {
-        const parts = text.match(/.{1,45}[,.](?=\s|$)|.{1,78}(?=\s|$)/g) ?? [];
+        const parts = text.match(/.{1,45}[,.](?=\s|$)|.{1,95}(?=\s|$)/g) ?? [];
         let at = voice;
         return parts.map((part) => {
             const start = at;
