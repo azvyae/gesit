@@ -749,6 +749,7 @@ footer .mark g {
     }
 }
 .film video {
+    object-fit: cover;
     aspect-ratio: 16 / 9;
     background: var(--ink);
     border: var(--stroke) solid var(--ink);
