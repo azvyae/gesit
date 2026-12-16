@@ -174,6 +174,7 @@ pub fn autostart_entry(exe: &Path, icon: &Path) -> String {
     )
 }
 
+#[cfg(not(windows))]
 fn write(path: &Path, content: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)

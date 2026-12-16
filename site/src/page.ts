@@ -94,12 +94,43 @@ const words = (sentence: string) =>
 const list = (items: readonly string[]) =>
     items.map((item) => `<li>${inline(item)}</li>`).join("\n");
 
+const repoUrl = "https://github.com/azvyae/gesit";
+
+/** The files of the latest release, under the names the release workflow gives them. */
+const downloads = [
+    { files: ["gesit-windows-x64.exe"], key: "win" },
+    { files: ["gesit-macos-arm64.dmg"], key: "mac" },
+    {
+        files: [
+            "gesit-linux-x64.deb",
+            "gesit-linux-x64.rpm",
+            "gesit-linux-x64.AppImage",
+        ],
+        key: "linux",
+    },
+] as const;
+
+const download = (
+    c: Copy,
+    { files, key }: (typeof downloads)[number],
+) => `<article>
+<h3>${escapeHtml(c[`dl_${key}_h3`])}</h3>
+<p class="req">${escapeHtml(c[`dl_${key}_req`])}</p>
+<ul class="files">
+${files
+    .map(
+        (file) =>
+            `<li><a class="button" href="${repoUrl}/releases/latest/download/${file}">${escapeHtml(c.dl_btn)} .${file.split(".").pop()}</a></li>`,
+    )
+    .join("\n")}
+</ul>
+<p>${inline(c[`dl_${key}_p`])}</p>
+<p class="note">${inline(c[`dl_${key}_note`])}</p>
+</article>`;
+
 export const renderHome = (locale: Locale, assets: Assets) => {
     const c = copy[locale];
     const other: Locale = locale === "id" ? "en" : "id";
-    const repoUrl = "https://github.com/azvyae/gesit";
-    const releaseFile = (name: string) =>
-        `${repoUrl}/releases/latest/download/${name}`;
     const mail = `mailto:${email}?subject=Gesit`;
     const needs = [
         [c.needs_1_t, c.needs_1_p],
@@ -191,26 +222,10 @@ ${needs.map(([term, text]) => `<div><dt>${escapeHtml(term)}</dt><dd>${inline(tex
 <h2>${escapeHtml(c.dl_h2)}</h2>
 <p class="big">${inline(c.dl_p)}</p>
 <div class="dl-grid">
-<article>
-<h3>${escapeHtml(c.dl_win_h3)}</h3>
-<p>${inline(c.dl_win_p)}</p>
-<p><a class="button" href="${releaseFile("gesit-windows-x64.zip")}">${escapeHtml(c.dl_win_btn)}</a></p>
-<p class="note">${inline(c.dl_win_note)}</p>
-</article>
-<article>
-<h3>${escapeHtml(c.dl_linux_h3)}</h3>
-<p>${inline(c.dl_linux_p)}</p>
-<p><a class="button" href="${releaseFile("gesit-linux-x64.tar.gz")}">${escapeHtml(c.dl_linux_btn)}</a></p>
-<p class="note">${inline(c.dl_linux_note)}</p>
-</article>
-<article>
-<h3>${escapeHtml(c.dl_src_h3)}</h3>
-<p>${inline(c.dl_src_p)}</p>
-<p><a class="button" href="${repoUrl}">${escapeHtml(c.dl_src_btn)}</a></p>
-<p class="note">${inline(c.dl_src_note)}</p>
-</article>
+${downloads.map((system) => download(c, system)).join("\n")}
 </div>
 <p class="sums">${inline(c.dl_sums)} <a class="plain" href="${repoUrl}/releases/latest">${escapeHtml(c.dl_all)}</a></p>
+<p class="sums">${inline(c.dl_src_p)} <a class="plain" href="${repoUrl}">${escapeHtml(c.dl_src_btn)}</a></p>
 </div>
 </section>
 <section class="status" id="status">

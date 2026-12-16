@@ -33,9 +33,9 @@ A Linux desktop, a microphone, a tray icon, a small bar at the edge of the scree
 
 ## Capabilities and Constraints
 
-- The source is public at github.com/azvyae/gesit (MIT). Release v0.1.0 has a Linux x86_64 build (Whisper built in) and a Windows x64 build (cross-built from Linux, no Whisper, never run on Windows). macOS has no download and has never been run: build from source.
+- The source is public at github.com/azvyae/gesit (MIT). Release v0.1.1 has Linux x86_64 packages (.deb, .rpm, .AppImage, Whisper built in), a Windows x64 installer (.exe, cross-built from Linux, no Whisper) and a macOS disk image (.dmg, Apple Silicon, Whisper built in). No zip or tar files are offered. The Windows and macOS packages are unsigned, and have only been installed and started on test machines by the release workflow.
 - The download buttons point at `releases/latest/download/<fixed file name>`, so a new release needs the same file names.
-- Early: run on one real desktop (Ubuntu 26.04, GNOME 50, Wayland). KDE, macOS and Windows have not been run. Meeting and coding modes have not been run live, so the page does not sell them.
+- Early: run on one real desktop (Ubuntu 26.04, GNOME 50, Wayland). KDE has not been run, and nobody has worked with it on macOS or Windows. Meeting and coding modes have not been run live, so the page does not sell them.
 - Speech to text runs on the machine with the default engine. The text of a request, a picture of the screen, Gesit's memory, the installed applications, the folder names in the home folder and any text file it reads go to the model the user chose. Say all of it.
 - MIT licence. No price, no waitlist, no account, no form.
 

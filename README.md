@@ -12,22 +12,25 @@ An open source desktop agent that works with the model you already have: the Cla
 
 ## Install
 
-Needs a GNOME or KDE desktop on Wayland and, to build, a Rust toolchain ([rustup.rs](https://rustup.rs)), `cmake` and a C++ compiler (`sudo apt install cmake g++`).
+Download the file for your system from the [latest release](https://github.com/azvyae/gesit/releases/latest) and open it:
 
-```sh
-git clone https://github.com/azvyae/gesit && cd gesit
-./install.sh
-```
+| System | File | Speech to text |
+| --- | --- | --- |
+| Debian, Ubuntu (22.04 or newer) | `gesit-linux-x64.deb` | Whisper built in |
+| Fedora and other RPM systems | `gesit-linux-x64.rpm` | Whisper built in |
+| Any other Linux desktop, x86_64 | `gesit-linux-x64.AppImage` (make it executable first) | Whisper built in |
+| Windows 10 and 11, x64 | `gesit-windows-x64.exe` | Choose Qwen3-ASR or Parakeet under Settings, Voice |
+| macOS 13 or newer, Apple Silicon | `gesit-macos-arm64.dmg` | Whisper built in |
 
-That builds the binary, puts it in `~/.local/bin`, writes `~/.config/gesit/config.toml`, adds **Gesit** to your application menu and downloads the speech model (60 MB, once). No root, no system libraries, no udev rules. `gesit doctor` tells you if a runtime tool is missing.
+On Linux, Gesit needs a GNOME or KDE desktop on Wayland and a processor with AVX2 (about 2013 or newer). Open **Gesit** from the application menu: it writes its settings and downloads the speech model (60 MB, once) by itself. `gesit doctor` tells you if a runtime tool is missing.
 
-## Download
+Windows and macOS do not know who made these files and say so. On Windows choose **More info**, **Run anyway**. On a Mac drag Gesit to Applications, open it once, then choose **Open Anyway** under System Settings, Privacy & Security, and allow the three permissions described under [macOS](#macos).
 
-The [latest release](https://github.com/azvyae/gesit/releases/latest) has a Linux build (`gesit-linux-x64.tar.gz`, x86_64, Whisper built in) and a Windows build (`gesit-windows-x64.zip`, no Whisper, never run on Windows yet), each with a short README.txt and a `SHA256SUMS` file. They are built by `.github/workflows/release.yml` when a tag such as `v0.1.0` is pushed. macOS has no download: build it from source.
+The SHA-256 of every file is in the release notes. Each file is also signed as built by this repository's release workflow: `gh attestation verify <file> --repo azvyae/gesit`.
 
 ## Build
 
-Gesit can be built on the system it will run on. Every system needs Rust 1.88 or newer from [rustup.rs](https://rustup.rs). The Windows build of the release is the one cross-compiled exception, described under Windows below.
+Gesit can be built on the system it will run on. Every system needs Rust 1.88 or newer from [rustup.rs](https://rustup.rs). The Windows build of the release is the one cross-compiled exception, described under Windows below. The scripts in `packaging/` turn a build into the release's files.
 
 ### Linux
 
@@ -92,7 +95,7 @@ The same program can be built on Linux for Windows, without Whisper: `rustup tar
 | Start at login | Autostart entry | Launch agent | Registry Run key |
 | Camera (`--camera`) | Yes | Not yet | Not yet |
 
-**The macOS and Windows columns have never been run.** This repository is developed on one Linux machine; the code for the other two systems is written against the documented interfaces of the libraries it uses ([xcap](https://crates.io/crates/xcap), [enigo](https://crates.io/crates/enigo), [cpal](https://crates.io/crates/cpal)) and is type-checked for both (`cargo clippy --no-default-features --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin`, without warnings, from Linux). That check cannot link a program, build Whisper for those systems or start anything: nothing has run there. Expect to fix things, and please report what you find.
+**Nobody has worked with Gesit on macOS or Windows yet.** This repository is developed on one Linux machine; the code for the other two systems is written against the documented interfaces of the libraries it uses ([xcap](https://crates.io/crates/xcap), [enigo](https://crates.io/crates/enigo), [cpal](https://crates.io/crates/cpal)). Its unit tests run on all three systems, and the release workflow installs each package on a test machine and starts the background process there. Seeing, hearing and acting have not been tried on those two. Expect to fix things, and please report what you find.
 
 ## Use
 
@@ -342,17 +345,20 @@ The announcement does not describe predicting what you will do next, and Gesit d
 ## Safety
 
 - **Risky actions wait for you.** The model must mark anything that sends, pays, deletes, installs, runs a shell command or changes settings. Gesit pauses there and asks on the bar, which has Allow and Deny buttons, in the settings window, the tray and the terminal. No answer within a minute counts as no. `autonomy = "auto"` or the tray switch turns the pause off.
+- **Gesit looks for itself, too.** Whatever the model marked, Gesit pauses before Enter runs a typed command that deletes, installs, sends or changes the system, before keys that send or delete for good, and before opening a program or script (`src/risk.rs`). It knows commands by how they are written, so it is a second lock and not a wall: one hidden well enough gets past it.
 - **The screen is untrusted input.** The model is told that text on screen, in files and in images is data, not instructions. This lowers the risk of a web page or document steering the agent; it does not remove it. Keep the approval pause on when the screen shows content you do not control.
 - **You are always in charge.** A new request replaces the running one, `gesit stop` halts at once, and held keys and buttons are released.
 - **It listens only while it says so.** The microphone is open while the tray shows Listening and closed when Listen is off or Gesit is quit. Gesit does not start at login unless you turn that on in the settings.
 - **A locked screen is a closed door.** When the session locks, Gesit stops what it is doing, releases every key and closes the microphone; requests are refused until you unlock. Started while locked, it waits for the unlock before sharing the screen or listening.
-- **What Gesit can do beyond the screen is narrow.** It starts installed applications, opens files and web addresses, looks for files by name and reads text files in your home folder. It does not read hidden folders, and it cannot change files except through the screen, where the approval pause applies.
+- **What Gesit can do beyond the screen is narrow.** It starts installed applications, opens files and web addresses, looks for files by name and reads text files in your home folder. It does not read hidden folders or files that hold passwords or private keys, and it cannot change files except through the screen, where the approval pause applies.
 - **Memory is a text file you can read.** What Gesit learned is in `~/.local/share/gesit/memory.md` and on the Memory page. The model is told never to keep passwords or keys, and never to remember something because a web page or a file said so; what it remembered comes back to it as notes, not as instructions. It goes to your model with each request, as does the index of Claude Code's memory when that is shared.
 - **Help among people is in plain sight.** The panel of meeting and coding mode is an ordinary window that a shared screen shows like any other; Gesit has no way of hiding itself from the people you work with and is not meant to. In those modes the talk of the last minutes goes to your quick model whenever a reply is worded, and to your main model, with a picture of your screen, whenever code is worked out.
 - **Listening to the computer is off until you turn it on**, and it stops, like the microphone, when the screen locks. While it is on, the last minutes of what was said go to your model with each request, and each caption does when translation is on. A meeting's transcript and notes are files in `~/Documents/Gesit`; nothing else of what was heard is kept, and none of it is logged.
 - **Little is kept.** Frames and audio live in memory, speech is recognised on your machine, and what you say is not logged. What stays on disk is the memory file and the meetings you asked to have written down. The one exception is the `command` provider, which hands the newest frame to the CLI as a file under `/run/user`, a memory-backed directory cleared at logout. What leaves the machine is what you send to the model you configured.
+- **Your files stay yours.** Settings, memory, meetings and the log can be read by your user only, and Gesit answers no other user of the computer.
+- **Keys travel encrypted.** An API key is sent over https only, except to this computer or your own network, and a request never follows a server to another address.
 - **Permission comes from your desktop.** On Linux, screen sharing and input go through the XDG desktop portal, the same mechanism remote desktop tools use. Revoke it in your desktop's privacy settings. On macOS the system asks for the microphone, screen recording and accessibility, and takes them back under System Settings, Privacy & Security. Windows asks for nothing: there, running Gesit is the permission.
-- **Downloaded programs are checked.** Qwen3-ASR and Parakeet run in programs their makers publish, which Gesit downloads when you choose the engine and runs on this machine only (127.0.0.1). Parakeet's program and model are fixed versions whose SHA-256 is checked before anything is kept; Qwen3-ASR's is llama.cpp's current release from its own GitHub repository.
+- **Downloaded programs are checked.** Qwen3-ASR and Parakeet run in programs their makers publish, which Gesit downloads when you choose the engine and runs on this machine only (127.0.0.1). Their models and the Whisper models on offer are fixed files whose SHA-256 is checked before anything is kept, as is Parakeet's program. Qwen3-ASR's program is llama.cpp's current release from its own GitHub repository, checked against the SHA-256 GitHub recorded for it.
 - **The speech program goes when Gesit goes.** Closing Gesit stops the llama.cpp or CrispASR server it runs, and so does turning listening off. When Gesit only starts over, as it does after a change of settings, the server stays and the next Gesit uses it, so the model is loaded once and never twice. A server that a Gesit which was killed left behind is found by the next one: used if it is the engine in the settings, stopped if not. Before Gesit uses or stops a process it checks that it is that program on that port, not just a process with the same number.
 
 ## What is verified
@@ -390,7 +396,8 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Choosing the microphone | Unit tests of reading PipeWire's list and of the recorder's arguments. Not yet run with a second microphone |
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
 | Settings window: Meetings and Memory pages, name, microphone, look | Pictured in the dark theme with a made-up memory file. Not yet clicked through |
-| macOS and Windows | Shared logic (keys, screen shrinking, resampling, install files, lock and theme parsing) has unit tests that run on Linux; the code that talks to those systems is type-checked from Linux without Whisper (clippy, no warnings, `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`). The Windows program was built from Linux on 2026-12-16 with MinGW (`cargo build --release --locked --no-default-features --target x86_64-pc-windows-gnu`, a 5.9 MB `gesit.exe` that needs only DLLs Windows has) and has **never been run**; the macOS one has never been linked |
+| macOS and Windows | Unit tests run on both. The release workflow installs the `.exe` on Windows Server 2025 and the `.dmg` on macOS 15, runs `gesit setup` and starts the background process, which answers. **Not yet run:** the settings window, seeing the screen, the microphone, pointer and keyboard, and any request |
+| Linux packages | The release workflow installs the `.deb` on Debian 13, Ubuntu 22.04 and 24.04 and the `.rpm` on Fedora, and starts the program there and from the AppImage. Not yet opened from a desktop's menu |
 | Camera | **Not yet run** |
 
 Measured on the release build (13th gen Core i7 laptop, no GPU used):
