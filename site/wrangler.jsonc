@@ -1,14 +1,17 @@
 {
-    // Static assets only: no Worker script, no bindings, no secrets.
+    // Static files, and a small Worker that only answers /media/ from the R2 bucket. No secrets.
     "$schema": "./node_modules/wrangler/config-schema.json",
     "assets": {
         "directory": "./build",
         "html_handling": "auto-trailing-slash",
-        "not_found_handling": "404-page"
+        "not_found_handling": "404-page",
+        "run_worker_first": ["/media/*"]
     },
     "compatibility_date": "2026-10-09",
+    "main": "./src/worker.ts",
     "name": "gesit-web",
     "preview_urls": false,
+    "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "gesit-web" }],
     "routes": [{ "custom_domain": true, "pattern": "gesit.azvya.dev" }],
     "workers_dev": false
 }

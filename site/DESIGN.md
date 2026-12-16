@@ -70,7 +70,7 @@ The owner asked the designer to choose the direction. The choice, made on 2026-1
 
 Challengers the roll dealt, and what was kept from each: glyph-rain terminal (declined; the active part is the brightest thing on the page), Googie diner (declined; one shape carries the eye from start to end), coiled clay tower (declined; each course rests on the last), brick build instructions (competitive; the new step is bright, earlier steps recede), film cutting bench (declined; state is a mark in a place), depot destination blind (declined; movement snaps and settles, it never glides).
 
-**Contract.** _Thesis:_ you can play the moment in which Gesit starts early and holds back. _First viewport:_ statement, what it is and the email button, then the court crossing the width with its upper half in view at 1280 x 800. _Signature interaction:_ the pointer hops to 4 and stops; the visitor sends it on by picking 5 or 6. _Close:_ the round end of the court, as tall as the section, holds the state of the source code and the address to write to.
+**Contract.** _Thesis:_ you can play the moment in which Gesit starts early and holds back. _First viewport:_ statement, download and video buttons, and a drawn desktop where a request is carried out. _Signature interaction:_ the pointer hops to 4 and stops; the visitor sends it on by picking 5 or 6. _Close:_ the round end of the court, as tall as the section, holds the state of the source code and the address to write to.
 
 ## Colors
 
@@ -94,8 +94,10 @@ Text pairs are all above 4.5:1. No grey, no gradients, no glow. The bar's own gl
 
 - Content is at most 1240px wide with a gutter of 16 to 56px; sections are 72 to 136px apart.
 - **The court** lies on its side above 1080px (1, then 2 over 3, then 4, then 5 over 6, then the round end) and stands up below that, the way it is painted on a yard, at most 620px wide.
-- Two-column sections fold to one at 760px, where the menu keeps only Contact and the language.
+- Two-column sections fold to one at 760px, where the menu keeps only Download and the language.
 - Text measure stays under about 70 characters.
+
+- **Home order**: hero, the pain in large type, video, three features (text and picture, sides alternate), steps, court, data, needs, download, status, questions, contact, guides. **Guides**: hero with one picture, heading left and text right, questions, next reads.
 
 ## Elevation & Depth
 
@@ -112,6 +114,10 @@ None. Paint has no shadow. The pointer stands out by its ink outline.
 
 - **Square**: number, title, text. States are set by `data-state`: `on`, `held`, `dropped`, `past`. 5 and 6 get a button in their title when the script runs.
 - **Pointer**: the arrow from the program's icon. A hop takes 440 ms, with a small squash on landing. It plays once when the court comes into view. Under reduced motion it stands on 4.
+- **Drawn desktop** (`.desk`): ink ground, thick line border, pale windows with a mint title bar, and the dark capsule with its dot copied from the program. Amber only when it waits for an answer. Labelled "Illustration", with a pause button.
+- **Motion** (GSAP): a timeline plays only while its picture is in view. Blocks drop 46px and settle, and are readable the whole time. The pain lines brighten with the scroll. Nothing fades in from invisible.
+- **Way out** (`.way`): the only bordered box in a feature, holds the answer to the pain above it.
+- **Film**: same shapes at 1920 x 1080; a new scene slides up over the last in 8 frames and stops hard.
 - **Button**: painted solid, amber on hover, rises 3px. **Plain link**: underlined, thicker line on hover.
 - **Focus**: a 4px outline, amber on green and dark on light grounds.
 - **Share image**: the statement over the court with the pointer on 4 (`scripts/og.ts`).
@@ -121,5 +127,5 @@ None. Paint has no shadow. The pointer stands out by its ink outline.
 - Do give a number only to steps that happen in that order.
 - Do keep the court to one per page; other sections use its paint and lines, not its squares.
 - Don't add cards, icon tiles, kickers above headings, gradients or shadows.
-- Don't draw a pretend screenshot. The picture of the bar is real; the court is labelled as an illustration.
+- Don't pass a drawing off as a screenshot. The picture of the bar is real; the court, the drawn desktops and the film are labelled.
 - Don't turn this into a terminal theme.

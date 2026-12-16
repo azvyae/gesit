@@ -1,79 +1,29 @@
+import { seconds } from "../video/src/script";
+import { demo } from "./demos";
+import {
+    type Assets,
+    brand,
+    escapeHtml,
+    footer,
+    head,
+    inline,
+    list,
+    pointer,
+    questionData,
+    questions,
+    top,
+    words,
+} from "./shell";
 import {
     type Copy,
     copy,
     email,
     home,
     type Locale,
-    languageName,
-    ogImage,
+    media,
     origin,
+    video,
 } from "./site";
-
-/** Built file names by source path, e.g. `styles/site.css` to `/assets/site.1a2b3c4d.css`. */
-export type Assets = Record<string, string>;
-
-const entities: Record<string, string> = {
-    '"': "&quot;",
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-};
-export const escapeHtml = (text: string) =>
-    text.replace(/[&<>"]/g, (char) => entities[char] ?? char);
-
-/** Copy may mark a command with backticks. */
-const inline = (text: string) =>
-    escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
-
-const pointer = `<svg viewBox="0 0 48 70" width="48" height="70" aria-hidden="true"><path d="M4 4v56l14.4-13.6L28.8 69l10.4-4.8L28.8 42.4H49z" transform="scale(.94)"/></svg>`;
-
-const mark = `<svg class="mark" viewBox="22 14 92 98" width="34" height="36" aria-hidden="true"><path d="M30 26v70l18-17 13 28 13-6-13-27h25z"/><g fill="none" stroke-width="8" stroke-linecap="round"><path d="M86 34a22 22 0 0 1 0 28"/><path d="M99 22a40 40 0 0 1 0 52"/></g></svg>`;
-
-interface Head {
-    assets: Assets;
-    locale: Locale;
-    title: string;
-    description: string;
-    indexed: boolean;
-}
-
-const head = ({ assets, locale, title, description, indexed }: Head) => {
-    const url = origin + home[locale];
-    const image = origin + ogImage[locale];
-    const other: Locale = locale === "id" ? "en" : "id";
-    const addresses = indexed
-        ? `<link rel="canonical" href="${url}">
-<link rel="alternate" hreflang="id" href="${origin}${home.id}">
-<link rel="alternate" hreflang="en" href="${origin}${home.en}">
-<link rel="alternate" hreflang="x-default" href="${origin}${home.id}">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Gesit">
-<meta property="og:url" content="${url}">
-<meta property="og:title" content="${escapeHtml(title)}">
-<meta property="og:description" content="${escapeHtml(description)}">
-<meta property="og:image" content="${image}">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="${escapeHtml(copy[locale].hero_h1)}">
-<meta property="og:locale" content="${locale === "id" ? "id_ID" : "en_US"}">
-<meta property="og:locale:alternate" content="${other === "id" ? "id_ID" : "en_US"}">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="${escapeHtml(title)}">
-<meta name="twitter:description" content="${escapeHtml(description)}">
-<meta name="twitter:image" content="${image}">`
-        : `<meta name="robots" content="noindex">`;
-    return `<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title>
-<meta name="description" content="${escapeHtml(description)}">
-<meta name="theme-color" content="#0a6b4c">
-${addresses}
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preload" href="${assets["fonts/anybody.woff2"]}" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="${assets["fonts/atkinson-next.woff2"]}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="${assets["styles/site.css"]}">`;
-};
 
 /** One square of the court. 5 and 6 become buttons once the script runs. */
 const square = (
@@ -84,15 +34,6 @@ const square = (
 <h3>${inline(c[`how_${n}_t`])}</h3>
 <p>${inline(c[`how_${n}_p`])}</p>
 </li>`;
-
-const words = (sentence: string) =>
-    sentence
-        .split(" ")
-        .map((word) => `<span>${escapeHtml(word)}</span>`)
-        .join(" ");
-
-const list = (items: readonly string[]) =>
-    items.map((item) => `<li>${inline(item)}</li>`).join("\n");
 
 const repoUrl = "https://github.com/azvyae/gesit";
 
@@ -128,42 +69,136 @@ ${files
 <p class="note">${inline(c[`dl_${key}_note`])}</p>
 </article>`;
 
+/** One of the three promises: what hurts, the way out, and a picture of it. */
+const feature = (
+    c: Copy,
+    n: 1 | 2 | 3,
+    kind: "chore" | "ask" | "local",
+    extra = "",
+) => `<section class="feature f${n}" id="feature-${n}">
+<div class="wrap">
+<div class="tell">
+<h2>${escapeHtml(c[`f${n}_h2`])}</h2>
+<p>${inline(c[`f${n}_p1`])}</p>
+<p>${inline(c[`f${n}_p2`])}</p>
+<div class="way">
+<h3>${escapeHtml(c.way)}</h3>
+<p>${inline(c[`f${n}_way1`])}</p>
+<p>${inline(c[`f${n}_way2`])}</p>
+</div>
+</div>
+${demo(kind, c)}
+${extra}
+</div>
+</section>`;
+
 export const renderHome = (locale: Locale, assets: Assets) => {
     const c = copy[locale];
-    const other: Locale = locale === "id" ? "en" : "id";
     const mail = `mailto:${email}?subject=Gesit`;
     const needs = [
         [c.needs_1_t, c.needs_1_p],
         [c.needs_2_t, c.needs_2_p],
         [c.needs_3_t, c.needs_3_p],
-        [c.needs_4_t, c.needs_4_p],
     ] as const;
+    const faq = ([1, 2, 3, 4, 5, 6] as const).map((n) => ({
+        a: c[`faq_${n}_a`],
+        q: c[`faq_${n}_q`],
+    }));
+    const clip = video[locale];
+    const film = `${media}/${clip.file}`;
+    const poster = assets[`img/poster-${locale}.webp`];
+    const data = [
+        {
+            "@type": "SoftwareApplication",
+            applicationCategory: "UtilitiesApplication",
+            author: { "@type": "Person", name: "Azvya Erstevan" },
+            description: c.meta_description,
+            downloadUrl: `${origin}${home[locale]}#download`,
+            license: "https://opensource.org/license/mit",
+            name: "Gesit",
+            offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+            operatingSystem: "Windows 10, Windows 11, macOS 13, Linux",
+            url: `${origin}${home[locale]}`,
+        },
+        {
+            "@type": "VideoObject",
+            contentUrl: origin + film,
+            description: c.vid_p,
+            duration: `PT${Math.round(seconds(locale))}S`,
+            inLanguage: locale,
+            name: c.vid_h2,
+            thumbnailUrl: `${origin}${poster}`,
+            uploadDate: `${clip.uploaded}T00:00:00+07:00`,
+        },
+        questionData(faq),
+    ];
     return `<!doctype html>
 <html lang="${locale}">
 <head>
-${head({ assets, description: c.meta_description, indexed: true, locale, title: c.meta_title })}
-<script type="module" src="${assets["js/court.js"]}"></script>
+${head({ assets, data, description: c.meta_description, locale, paired: true, path: home[locale], script: true, title: c.meta_title })}
 </head>
 <body>
-<a class="skip" href="#main">${escapeHtml(c.skip_link)}</a>
-<header class="top wrap">
-<a class="brand" href="${home[locale]}">${mark}<span>Gesit</span></a>
-<nav>
-<a class="wide" href="#how">${escapeHtml(c.nav_how)}</a>
-<a class="wide" href="#needs">${escapeHtml(c.nav_needs)}</a>
-<a class="wide" href="#status">${escapeHtml(c.nav_status)}</a>
-<a href="#download">${escapeHtml(c.nav_dl)}</a>
-<a class="lang" href="${home[other]}" hreflang="${other}" lang="${other}">${languageName[other]}</a>
-</nav>
-</header>
+${top(locale, c, "")}
 <main id="main">
 <section class="hero wrap">
+<div>
 <h1>${escapeHtml(c.hero_h1)}</h1>
-<div class="intro">
 <p class="lead">${inline(c.hero_lead)}</p>
 <p class="actions"><a class="button" href="#download">${escapeHtml(c.hero_cta_dl)}</a>
-<a class="plain" href="#needs">${escapeHtml(c.hero_cta_needs)}</a></p>
+<a class="plain" href="#video">${escapeHtml(c.hero_cta_video)}</a></p>
+<p class="small">${escapeHtml(c.hero_note)}</p>
 </div>
+${demo("say", c)}
+</section>
+<section class="pain">
+<div class="wrap" data-pain>
+<p>${words(c.pain_1)}</p>
+<p>${words(c.pain_2)}</p>
+</div>
+</section>
+<section class="film" id="video">
+<div class="wrap">
+<div class="film-head">
+<h2>${escapeHtml(c.vid_h2)}</h2>
+<p class="big">${inline(c.vid_p)}</p>
+</div>
+<video controls playsinline preload="none" width="1920" height="1080" poster="${poster}">
+<source src="${film}" type="video/mp4">
+<track kind="captions" src="/captions-${locale}.vtt" srclang="${locale}" label="${locale === "id" ? "Bahasa Indonesia" : "English"}">
+<a href="${film}">${escapeHtml(c.vid_fallback)}</a>
+</video>
+<p class="note">${escapeHtml(c.vid_note)}</p>
+</div>
+</section>
+<div id="features">
+${feature(c, 1, "chore")}
+${feature(
+    c,
+    2,
+    "ask",
+    `<figure class="real">
+<img src="${assets["img/bar.webp"]}" width="900" height="350" alt="${escapeHtml(c.ask_alt)}" loading="lazy">
+<figcaption>${escapeHtml(c.ask_caption)}</figcaption>
+</figure>
+<ul class="controls">
+${list([c.ctl_1, c.ctl_2, c.ctl_3])}
+</ul>`,
+)}
+${feature(c, 3, "local")}
+</div>
+<section class="use wrap" id="use">
+<h2>${escapeHtml(c.use_h2)}</h2>
+<ol>
+${([1, 2, 3] as const)
+    .map(
+        (n) => `<li>
+<h3>${escapeHtml(c[`use_${n}_t`])}</h3>
+<p>${inline(c[`use_${n}_p`])}</p>
+</li>`,
+    )
+    .join("\n")}
+</ol>
+<p class="big">${inline(c.use_tip)}</p>
 </section>
 <section class="how wrap" id="how">
 <div class="how-head">
@@ -177,21 +212,6 @@ ${([1, 2, 3, 4, 5, 6, 7] as const).map((n) => square(c, n)).join("\n")}
 <div class="token" data-token>${pointer}</div>
 </div>
 <p class="note">${escapeHtml(c.how_note)}</p>
-</section>
-<section class="ask" id="ask">
-<div class="wrap">
-<h2>${escapeHtml(c.ask_h2)}</h2>
-<div class="ask-body">
-<figure>
-<img src="${assets["img/bar.webp"]}" width="900" height="350" alt="${escapeHtml(c.ask_alt)}" loading="lazy">
-<figcaption>${escapeHtml(c.ask_caption)}</figcaption>
-</figure>
-<p class="big">${inline(c.ask_p)}</p>
-</div>
-<ul class="controls">
-${list([c.ctl_1, c.ctl_2, c.ctl_3])}
-</ul>
-</div>
 </section>
 <section class="data" id="data">
 <h2 class="wrap">${escapeHtml(c.data_h2)}</h2>
@@ -233,7 +253,6 @@ ${downloads.map((system) => download(c, system)).join("\n")}
 <div class="status-head">
 <h2>${escapeHtml(c.status_h2)}</h2>
 <p class="big">${inline(c.status_p)}</p>
-<p>${inline(c.dl_status_note)}</p>
 </div>
 <div class="runs">
 <div class="ran">
@@ -251,18 +270,22 @@ ${list([c.not_1, c.not_2, c.not_3])}
 </div>
 </div>
 </section>
+<section class="faq" id="faq">
+<div class="wrap">
+<h2>${escapeHtml(c.faq_h2)}</h2>
+<div class="answers-list">
+${questions(faq)}
+</div>
+</div>
+</section>
 <section class="get" id="contact">
 <div class="dome">
 <p class="lead">${inline(c.dl_contact)}</p>
 <p><a class="button" href="${mail}">${escapeHtml(c.get_cta)}</a></p>
-<p><a class="plain" href="https://azvya.dev/${locale === "en" ? "en" : ""}">${escapeHtml(c.get_follow)}</a></p>
 </div>
 </section>
 </main>
-<footer class="wrap">
-<p>${escapeHtml(c.footer_by)}</p>
-<p><a href="${home[other]}" hreflang="${other}" lang="${other}">${languageName[other]}</a></p>
-</footer>
+${footer(locale, c)}
 </body>
 </html>
 `;
@@ -273,10 +296,10 @@ export const renderNotFound = (locale: Locale, assets: Assets) => {
     return `<!doctype html>
 <html lang="${locale}">
 <head>
-${head({ assets, description: c.nf_p, indexed: false, locale, title: `${c.nf_title} · Gesit` })}
+${head({ assets, description: c.nf_p, locale, title: `${c.nf_title} · Gesit` })}
 </head>
 <body>
-<header class="top wrap"><a class="brand" href="${home[locale]}">${mark}<span>Gesit</span></a></header>
+<header class="top wrap">${brand(locale)}</header>
 <main class="lost wrap" id="main">
 <p class="lost-squares" aria-hidden="true"><span>4</span><span></span><span>4</span></p>
 <h1>${escapeHtml(c.nf_title)}</h1>
