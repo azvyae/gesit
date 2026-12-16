@@ -694,9 +694,7 @@ fn own_reason(ctx: &Ctx, action: &Action) -> Option<String> {
     } = action
     {
         let home = ctx.world.home();
-        let file = crate::context::whole_path(&home, path)
-            .canonicalize()
-            .ok()?;
+        let file = crate::context::real(&crate::context::whole_path(&home, path)).ok()?;
         return crate::risk::opens_program(&file);
     }
     ctx.watch.lock().unwrap().reason(action)
@@ -1394,7 +1392,11 @@ mod tests {
         let opened = rig.opened();
         assert_eq!(opened.len(), 2, "{opened:?}");
         assert_eq!(opened[0], "open https://example.org/a?b=c");
-        assert!(opened[1].ends_with("/home/plan.txt"), "{opened:?}");
+        let file = opened[1].replace('\\', "/");
+        assert!(
+            file.ends_with("/home/plan.txt") && !file.contains('?'),
+            "{opened:?}"
+        );
         assert!(
             rig.prompt().contains("only web addresses"),
             "{}",

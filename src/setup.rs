@@ -658,8 +658,12 @@ fn check(ok: bool, required: bool, what: &str, hint: &str) -> Check {
 
 #[cfg(target_os = "linux")]
 fn gst_has(element: &str) -> bool {
+    // Without `--exists`, which older GStreamers answer with no for a plugin
+    // whose own version is lower than theirs, such as PipeWire's.
     std::process::Command::new("gst-inspect-1.0")
-        .args(["--exists", element])
+        .arg(element)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
 }

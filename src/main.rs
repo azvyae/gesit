@@ -653,8 +653,9 @@ mod tests {
         else {
             panic!("expected ask")
         };
+        let file = std::path::Path::new(&files[0]);
         assert!(
-            files[0].starts_with('/') && files[0].ends_with("/notes.md"),
+            file.is_absolute() && file.ends_with("notes.md"),
             "{files:?}"
         );
     }

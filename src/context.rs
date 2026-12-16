@@ -226,21 +226,36 @@ fn hidden(path: &Path) -> bool {
     })
 }
 
+/// The file a path leads to, with no link in between. Windows writes that
+/// as `\\?\C:\x`, which many of its programs cannot open.
+pub fn real(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    Ok(real
+        .to_str()
+        .and_then(plain_drive)
+        .map_or_else(|| real.clone(), PathBuf::from))
+}
+
+/// `\\?\C:\x` as `C:\x`; nothing for any other path.
+fn plain_drive(path: &str) -> Option<&str> {
+    let plain = path.strip_prefix(r"\\?\")?;
+    let letters = plain.as_bytes();
+    (letters.len() > 2 && letters[0].is_ascii_alphabetic() && letters[1] == b':').then_some(plain)
+}
+
 /// Where a file may be read from: the user's home, outside anything
 /// hidden, plus the folders named in `also`, which are the skills and
 /// memories Gesit was told it may read.
 pub fn readable(home: &Path, path: &Path, also: &[PathBuf]) -> Result<PathBuf> {
-    let real = path
-        .canonicalize()
-        .with_context(|| format!("there is no {}", path.display()))?;
+    let real = real(path).with_context(|| format!("there is no {}", path.display()))?;
     if also
         .iter()
-        .filter_map(|dir| dir.canonicalize().ok())
+        .filter_map(|dir| self::real(dir).ok())
         .any(|dir| real.starts_with(dir))
     {
         return Ok(real);
     }
-    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let home = self::real(home).unwrap_or_else(|_| home.to_path_buf());
     let Ok(inside) = real.strip_prefix(&home) else {
         bail!(
             "{} is outside the home folder, which is all you can read",
@@ -416,6 +431,10 @@ pub fn find_in(root: &Path, wanted: &str) -> Vec<PathBuf> {
 /// A path as the model should write it back: from the home folder.
 pub fn short_path(home: &Path, path: &Path) -> String {
     match path.strip_prefix(home) {
+        // One kind of slash, also where the system writes the other one.
+        Ok(inside) if cfg!(windows) => {
+            format!("~/{}", inside.display().to_string().replace('\\', "/"))
+        }
         Ok(inside) => format!("~/{}", inside.display()),
         Err(_) => path.display().to_string(),
     }
@@ -770,6 +789,17 @@ mod tests {
     }
 
     #[test]
+    fn a_windows_path_is_written_the_way_its_programs_take_it() {
+        assert_eq!(
+            plain_drive(r"\\?\C:\Users\a\x.txt"),
+            Some(r"C:\Users\a\x.txt")
+        );
+        assert_eq!(plain_drive(r"\\?\UNC\server\x"), None);
+        assert_eq!(plain_drive(r"C:\x"), None);
+        assert_eq!(plain_drive("/home/a"), None);
+    }
+
+    #[test]
     fn hidden_places_are_told_apart() {
         assert!(hidden(Path::new(".ssh/id_ed25519")));
         assert!(hidden(Path::new("projects/app/.env")));
@@ -792,7 +822,10 @@ mod tests {
         let names = |wanted: &str| -> Vec<String> {
             find_in(&root, wanted)
                 .iter()
-                .map(|path| path.strip_prefix(&root).unwrap().display().to_string())
+                .map(|path| {
+                    let path = path.strip_prefix(&root).unwrap();
+                    path.display().to_string().replace('\\', "/")
+                })
                 .collect()
         };
         let mut reports = names("report");

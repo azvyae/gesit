@@ -61,7 +61,7 @@ jobs:
                           apt-get install -y -qq --no-install-recommends /p/gesit-linux-x64.deb >/dev/null
                           gesit --version
                           test -f /usr/share/applications/gesit.desktop
-                          gst-inspect-1.0 --exists pipewiresrc
+                          gst-inspect-1.0 pipewiresrc >/dev/null
                           apt-get remove -y -qq gesit >/dev/null
                           ! test -e /usr/bin/gesit'
                   done
@@ -70,7 +70,7 @@ jobs:
                   docker run --rm -v "$PWD:/p:ro" fedora:43 sh -euc '
                       dnf install -y -q /p/gesit-linux-x64.rpm
                       gesit --version
-                      gst-inspect-1.0 --exists pipewiresrc
+                      gst-inspect-1.0 pipewiresrc >/dev/null
                       dnf remove -y -q gesit
                       ! test -e /usr/bin/gesit'
             - name: Run the AppImage
@@ -136,7 +136,9 @@ jobs:
                   persist-credentials: false
             - run: brew install librsvg
             - run: rustup toolchain install stable --profile minimal && rustup default stable
-            - run: cargo build --release --locked --features metal
+            # Whisper's Metal code asks which macOS it is on through the compiler's
+            # own library, which Rust leaves out when it links.
+            - run: cargo rustc --release --locked --features metal --bin gesit -- -C link-arg="$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a"
             - run: packaging/macos.sh
             - name: Mount the image, start the application, stop it
               run: |
