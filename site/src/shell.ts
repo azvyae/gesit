@@ -201,7 +201,7 @@ export const footer = (
 ${brand(locale)}
 <p>${escapeHtml(c.foot_about)}</p>
 <p><a class="button kofi" href="${kofi}">${icon("kofi")}<span>${escapeHtml(c.oss_kofi)}</span></a></p>
-<p><a class="button" href="https://pingpolls.com/p/${feedbackForm}" data-feedback="${escapeHtml(c.foot_feedback)}" data-form="${feedbackForm}" data-close="${escapeHtml(c.foot_close)}">${escapeHtml(c.foot_feedback)}</a></p>
+<p><a class="button" href="https://pingpolls.com/p/${feedbackForm}" data-feedback="${escapeHtml(c.foot_feedback)}" data-form="${feedbackForm}" data-close="${escapeHtml(c.foot_close)}" data-wait="${escapeHtml(c.foot_wait)}" data-tab="${escapeHtml(c.foot_tab)}">${escapeHtml(c.foot_feedback)}</a></p>
 </div>
 ${column(c.foot_product, [
     [c.nav_features, `${at}#features`],

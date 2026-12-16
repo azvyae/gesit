@@ -1492,16 +1492,12 @@ footer {
     border: var(--stroke) solid var(--ink);
     border-radius: 14px;
     color: var(--ink);
-    height: min(80dvh, 720px);
     margin: auto;
+    max-height: none;
     max-width: none;
     overflow: hidden;
     padding: 0;
-    width: max(50vw, min(640px, 100vw - 24px));
-}
-.ask[open] {
-    display: flex;
-    flex-direction: column;
+    width: min(640px, 100vw - 24px);
 }
 .ask::backdrop {
     background: rgb(6 38 27 / 72%);
@@ -1527,11 +1523,27 @@ footer {
 .ask .button:hover {
     background: var(--ink);
 }
-pingpolls-container {
+.ask-form {
     background: var(--court);
+    position: relative;
+}
+/* PingPolls sets the height; a long conversation scrolls inside the frame. */
+.ask-form iframe {
+    border: 0;
     display: block;
-    flex: 1;
-    min-height: 0;
+    height: 420px;
+    max-height: calc(86dvh - 70px);
+    width: 100%;
+}
+.ask-wait {
+    align-content: center;
+    background: var(--court);
+    color: var(--line);
+    display: grid;
+    gap: 12px;
+    inset: 0;
+    justify-items: center;
+    position: absolute;
 }
 footer h2 {
     font-size: 1.0625rem;
