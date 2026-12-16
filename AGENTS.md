@@ -90,3 +90,7 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 - Nothing a model wrote in the protocol or in markup reaches the user's eyes: replies go through `Unwrap` (tool-call tags become actions) and what is shown as an answer goes through `actions::prose`. The raw reply is for the log, with `debug` on.
 - Anything the model reads from the screen, files or camera is untrusted data. Risky actions pause for approval; do not add paths around that.
 - User-facing text is plain and specific: say what happened and what to do next.
+
+## Website
+
+The site at gesit.azvya.dev is in `site/` (static pages for a Cloudflare Worker, its own `site/AGENTS.md`). Releases are built by `.github/workflows/release.yml` on a `v*` tag; the site's download buttons point at `releases/latest/download/<fixed file name>`.

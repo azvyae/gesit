@@ -1,4 +1,4 @@
-# gesit-web
+# Gesit website
 
 The website of Gesit, an open-source desktop agent for Linux that listens, sees the screen and moves the pointer and keyboard. Served at <https://gesit.azvya.dev> (Indonesian) and <https://gesit.azvya.dev/en/> (English) by a Cloudflare Worker with static assets only.
 
