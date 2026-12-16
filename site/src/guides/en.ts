@@ -76,7 +76,7 @@ export const en: readonly Guide[] = [
         next: [
             "open-source-computer-use-agent",
             "control-computer-with-voice",
-            "bring-your-own-model-desktop-agent",
+            "ai-that-can-see-your-screen",
         ],
     },
     {
@@ -144,7 +144,7 @@ export const en: readonly Guide[] = [
         next: [
             "control-computer-with-voice",
             "windows-voice-access-alternative",
-            "jarvis-for-pc",
+            "voice-control-for-disabled-users",
         ],
     },
     {
@@ -705,7 +705,7 @@ export const en: readonly Guide[] = [
         next: [
             "ai-agent-that-controls-your-desktop",
             "open-source-computer-use-agent",
-            "jarvis-for-mac",
+            "can-chatgpt-control-my-computer",
         ],
     },
     {
@@ -937,7 +937,7 @@ export const en: readonly Guide[] = [
         next: [
             "private-voice-assistant",
             "bring-your-own-model-desktop-agent",
-            "voice-assistant-for-linux",
+            "ollama-computer-use",
         ],
     },
     {
@@ -1012,7 +1012,7 @@ export const en: readonly Guide[] = [
         ],
         next: [
             "jarvis-for-pc",
-            "voice-assistant-for-computer-pricing",
+            "organize-files-with-ai",
             "private-voice-assistant",
         ],
     },
@@ -1098,11 +1098,7 @@ export const en: readonly Guide[] = [
             },
             voiceAccess,
         ],
-        next: [
-            "siri-for-windows",
-            "jarvis-for-pc",
-            "control-pc-with-voice-windows",
-        ],
+        next: ["siri-for-windows", "jarvis-for-pc", "what-replaced-cortana"],
     },
     {
         slug: "siri-for-windows",
@@ -1168,7 +1164,7 @@ export const en: readonly Guide[] = [
         next: [
             "google-assistant-for-pc",
             "windows-voice-access-alternative",
-            "jarvis-for-pc",
+            "what-replaced-cortana",
         ],
     },
     {
@@ -1257,7 +1253,7 @@ export const en: readonly Guide[] = [
         next: [
             "control-pc-with-voice-windows",
             "hands-free-computer",
-            "control-computer-with-voice",
+            "voice-control-for-disabled-users",
         ],
     },
     {
@@ -1332,6 +1328,929 @@ export const en: readonly Guide[] = [
             "windows-voice-access-alternative",
             "google-assistant-for-pc",
             "jarvis-for-pc",
+        ],
+    },
+    {
+        slug: "use-computer-without-mouse",
+        label: "Use a computer without a mouse",
+        title: "How to use a computer without a mouse | Gesit",
+        description:
+            "How to use a computer without a mouse on Windows and Mac. The keys that matter, how to move the pointer from the keyboard, and when to use your voice.",
+        h1: "How to use a computer without a mouse",
+        lead: "You can do almost everything from the keyboard, including moving the pointer. Learn six keys for now, turn on Mouse Keys if you need to click, and use your voice for the long jobs.",
+        demo: "ask",
+        sections: [
+            {
+                h2: "The keys that get you through the day",
+                p: ["These work in nearly every app."],
+                table: {
+                    head: ["To do this", "Windows", "Mac"],
+                    rows: [
+                        ["Switch apps", "Alt and Tab", "Command and Tab"],
+                        [
+                            "Find and open anything",
+                            "Windows key, then type",
+                            "Command and Space, then type",
+                        ],
+                        ["Move to the next field or button", "Tab", "Tab"],
+                        [
+                            "Press the button you are on",
+                            "Space or Enter",
+                            "Space",
+                        ],
+                        [
+                            "Open the right-click menu",
+                            "Shift and F10",
+                            "Set a key under Pointer Control",
+                        ],
+                        ["Close the window", "Alt and F4", "Command and W"],
+                    ],
+                },
+            },
+            {
+                h2: "Move the pointer with the keyboard",
+                p: [
+                    "On Windows, open Settings, Accessibility, Mouse and turn on Mouse keys. The number pad then moves the pointer, 5 clicks and the plus sign double-clicks. It needs a number pad, which many small laptops lack.",
+                    "On a Mac, open System Settings, Accessibility, Pointer Control and turn on Mouse Keys. It works without a number pad. The keys around K move the pointer and I clicks. You cannot type while it is on.",
+                ],
+            },
+            {
+                h2: "Use your voice when there are many steps",
+                p: [
+                    "Keys are fine for one or two steps. Finding a file, opening it and copying a number into another window can take fifty presses of Tab. Windows 11 has Voice access and the Mac has Voice Control, both free, for clicking by command.",
+                    "With Gesit you say the result and it works out the steps. It moves the system pointer itself, so no mouse has to be plugged in.",
+                ],
+            },
+            {
+                h2: "If the touchpad just died",
+                p: ["Check these before you order a mouse."],
+                steps: [
+                    "Press the key with a touchpad symbol in the F row, alone or with Fn.",
+                    "Press Windows and I, go to Bluetooth & devices, then Touchpad, and turn it on with Space.",
+                    "Restart the laptop.",
+                    "Run Windows Update, since Microsoft names an old driver as a common cause.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "How do I right-click without a mouse?",
+                a: "On Windows press Shift and F10, or the menu key if your keyboard has one. On a Mac, turn on Alternate pointer actions under Accessibility, Pointer Control, and give a key to the right click.",
+            },
+            {
+                q: "How do I scroll without a mouse?",
+                a: "Page Up, Page Down and the arrow keys. Space scrolls down in most browsers.",
+            },
+            {
+                q: "Can I use a computer with neither mouse nor keyboard?",
+                a: "Yes, once voice control is set up. Voice access and Voice Control are made for that and are the safer choice if you depend on it.",
+            },
+            {
+                q: "Can I use my phone as a mouse?",
+                a: "There are apps for it. Pick a known maker, because such an app can control your computer.",
+            },
+        ],
+        sources: [
+            {
+                name: "Microsoft, Use Mouse keys",
+                url: "https://support.microsoft.com/en-us/accessibility/windows/use-mouse-keys-to-move-the-mouse-pointer",
+            },
+            {
+                name: "Apple, Use your keyboard like a mouse",
+                url: "https://support.apple.com/guide/mac-help/use-your-keyboard-like-a-mouse-mh27469/mac",
+            },
+            {
+                name: "Microsoft, Fix touchpad problems",
+                url: "https://support.microsoft.com/en-us/windows/hardware/input-devices/fix-touchpad-problems-in-windows",
+            },
+        ],
+        next: [
+            "hands-free-computer",
+            "voice-control-on-mac",
+            "windows-voice-access-alternative",
+        ],
+    },
+    {
+        slug: "can-chatgpt-control-my-computer",
+        label: "Can ChatGPT control my computer?",
+        title: "Can ChatGPT control my computer? Yes, with limits | Gesit",
+        description:
+            "ChatGPT can control your computer through Computer Use in its desktop app for Mac and Windows. How to turn it on, what it cannot do, and an open option.",
+        h1: "Can ChatGPT control my computer?",
+        lead: "Yes. The ChatGPT desktop app has a feature called Computer Use that sees your screen, clicks and types on macOS and Windows. The website in your browser cannot do that.",
+        demo: "ask",
+        sections: [
+            {
+                h2: "How to turn it on",
+                p: [
+                    "OpenAI offers it in supported regions. These steps are from its documentation in December 2026.",
+                ],
+                steps: [
+                    "Install the ChatGPT desktop app from `chatgpt.com/download`.",
+                    "Open a chat and pick a thinking effort above Instant.",
+                    "Go to Settings, Computer use, and turn on Any App under Control.",
+                    "On a Mac, allow Screen Recording and Accessibility.",
+                    "Mention `@Computer` in your request and say which app to use.",
+                ],
+            },
+            {
+                h2: "Mac and Windows are not the same",
+                p: [
+                    "The difference matters if you want to keep working meanwhile.",
+                ],
+                table: {
+                    head: ["", "Mac", "Windows"],
+                    rows: [
+                        ["Computer Use", "Yes", "Yes"],
+                        [
+                            "Works in the background",
+                            "Yes",
+                            "No, it takes over the pointer",
+                        ],
+                        [
+                            "Skydive, the fast voice version",
+                            "Rolling out to some paid plans",
+                            "Announced for later",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "What it can reach",
+                p: [
+                    "ChatGPT asks before it uses an app, and you can keep a list of apps that are always allowed. System permissions are separate from those approvals. In a company workspace an administrator can limit both.",
+                    "It sees what is on the screen in the apps you allow. Close anything private before you start a task.",
+                ],
+            },
+            {
+                h2: "If you want another model, Linux or open code",
+                p: [
+                    "Gesit does the same kind of job with the AI you choose. That can be Codex signed in with your OpenAI account, another maker's agent or a model on your own machine. You speak, and it clicks and types.",
+                    "It is an early version and OpenAI's feature is further along. Choose Gesit when the choice of model, Linux or readable source code matters more to you.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Can ChatGPT access the files on my computer?",
+                a: "Only what you give it or allow. In the desktop app, reading and changing files follows the approval settings of the task.",
+            },
+            {
+                q: "Can it control my computer by voice?",
+                a: "Skydive does that in the Mac app for the plans that have it. Gesit takes spoken requests on Windows, Mac and Linux.",
+            },
+            {
+                q: "Is it safe?",
+                a: "Treat it like a helper at your desk. Give it small jobs, read what it asks and keep banking out of sight.",
+            },
+            {
+                q: "Is Gesit related to OpenAI?",
+                a: "No. Gesit is independent. ChatGPT, Codex and Skydive are products of OpenAI.",
+            },
+        ],
+        sources: [
+            {
+                name: "OpenAI, Computer Use",
+                url: "https://learn.chatgpt.com/docs/computer-use",
+            },
+            ...skydive.slice(0, 1),
+        ],
+        next: [
+            "skydive-alternative",
+            "can-claude-control-my-computer",
+            "are-ai-agents-safe",
+        ],
+    },
+    {
+        slug: "can-claude-control-my-computer",
+        label: "Can Claude control my computer?",
+        title: "Can Claude control my computer? Plans and setup | Gesit",
+        description:
+            "Claude can control your computer on paid plans, in its desktop app for Mac and Windows. Which plans, how to enable it, what is blocked, and Linux options.",
+        h1: "Can Claude control my computer?",
+        lead: "Yes, on a paid plan. Claude can click, type and open apps through computer use in the Claude Desktop app for macOS and Windows. It asks before it touches each app.",
+        demo: "say",
+        sections: [
+            {
+                h2: "Where it works",
+                p: ["From Anthropic's help pages, checked in December 2026."],
+                table: {
+                    head: ["Where", "Computer use"],
+                    rows: [
+                        [
+                            "Claude Desktop, Mac and Windows",
+                            "Pro, Max and Ultra",
+                        ],
+                        [
+                            "Claude Code in the terminal",
+                            "Mac only, macOS 14 or later",
+                        ],
+                        ["Team and Enterprise", "Beta, an owner turns it on"],
+                        ["Free plan", "Not listed"],
+                    ],
+                },
+            },
+            {
+                h2: "Turn it on",
+                p: [
+                    "Look first, because on some paid accounts it is already on.",
+                ],
+                steps: [
+                    "Open Claude Desktop and go to Settings, Capabilities.",
+                    "Turn on Enable computer use.",
+                    "On a Mac, allow Accessibility and Screen Recording.",
+                    "Give it a task and approve the app it asks for.",
+                    "Press Stop whenever you want it to end.",
+                ],
+            },
+            {
+                h2: "What it will not do",
+                p: [
+                    "Claude tries a connector or the browser first and uses the screen last, since the screen is the slowest way. Through computer use it can look at browsers but not click in them, and it can click in terminals but not type.",
+                    "Anthropic also advises against using it for banking, health and legal matters. The help page says plainly that the safeguards are not perfect.",
+                ],
+            },
+            {
+                h2: "Claude with Gesit, on Linux too",
+                p: [
+                    "Gesit can use the Claude Code you are signed in to as its brain. You talk, Claude decides and Gesit does the clicking, with its own question before risky steps. This is the pair we have used most, on Linux.",
+                    "It counts against your own Claude plan. Anthropic's own feature is more mature on a Mac or a Windows PC, so start there if you have one of those.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Can Claude control my computer on the free plan?",
+                a: "The help page names only paid plans. Gesit is free, but it needs a model, and that can be one that runs on your own computer.",
+            },
+            {
+                q: "Can I keep working while Claude does?",
+                a: "On macOS 15 or later it works in background windows. Otherwise it needs the screen for itself.",
+            },
+            {
+                q: "Does it take screenshots?",
+                a: "Yes, that is how it sees. They are saved with the chat and can contain anything that was visible.",
+            },
+            {
+                q: "Is Gesit made by Anthropic?",
+                a: "No. Gesit is independent. Claude and Claude Code are products of Anthropic.",
+            },
+        ],
+        sources: [
+            {
+                name: "Anthropic, Let Claude use your computer",
+                url: "https://support.claude.com/en/articles/14128542-let-claude-use-your-computer-in-cowork",
+            },
+            {
+                name: "Anthropic, Computer use from the CLI",
+                url: "https://code.claude.com/docs/en/computer-use",
+            },
+        ],
+        next: [
+            "can-chatgpt-control-my-computer",
+            "are-ai-agents-safe",
+            "bring-your-own-model-desktop-agent",
+        ],
+    },
+    {
+        slug: "what-replaced-cortana",
+        label: "What replaced Cortana",
+        title: "What replaced Cortana in Windows, and what to use | Gesit",
+        description:
+            "Microsoft retired Cortana in Windows in 2023. Copilot answers questions and Voice access controls the PC. What each does, and what to use to get jobs done.",
+        h1: "What replaced Cortana in Windows?",
+        lead: "Two things did. Microsoft points to Copilot for questions and to Voice access for controlling the PC. Neither is a full copy of Cortana, so pick by what you used it for.",
+        demo: "say",
+        sections: [
+            {
+                h2: "What happened to it",
+                p: [
+                    "The Cortana app in Windows was retired in the spring of 2023. The versions in Teams mobile, Outlook mobile and Microsoft 365 mobile followed that autumn. The last pieces in Outlook mobile ended in June 2024.",
+                    "Programs that promise to bring Cortana back cannot restore the service behind it. Leave those alone.",
+                ],
+            },
+            {
+                h2: "Pick by what you miss",
+                p: [
+                    "The old assistant did a bit of everything. Its heirs each do one part.",
+                ],
+                table: {
+                    head: ["You used Cortana to", "Use now"],
+                    rows: [
+                        ["Ask questions", "Copilot"],
+                        [
+                            "Wake the PC with a phrase",
+                            "Hey Copilot in Windows 11",
+                        ],
+                        [
+                            "Open apps and click by voice",
+                            "Voice access in Windows 11",
+                        ],
+                        ["Dictate", "Windows and H"],
+                        ["Have a job done in an app", "Gesit"],
+                    ],
+                },
+            },
+            {
+                h2: "Turn on Hey Copilot",
+                p: [
+                    "It is off by default. Open the Copilot app, go to its settings and turn on the option to listen for Hey Copilot. The phrase is recognized in English, the app has to be running and the PC has to be unlocked.",
+                ],
+            },
+            {
+                h2: "An assistant with your own wake word",
+                p: [
+                    "Gesit works on Windows 10 as well, where Voice access is missing.",
+                ],
+                steps: [
+                    "Download the `.exe` and open it.",
+                    "Choose Parakeet or Qwen3-ASR under Voice.",
+                    "Connect an AI model that can read images under Model.",
+                    "Set a wake word. Cortana works, if you miss the name.",
+                    "Ask for something small, such as opening the calculator.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Can I still install Cortana?",
+                a: "No. Microsoft ended it and the service behind it is gone.",
+            },
+            {
+                q: "Is Copilot the new Cortana?",
+                a: "For questions, yes. For controlling the PC by voice, Microsoft points to Voice access.",
+            },
+            {
+                q: "What works on Windows 10?",
+                a: "Windows Speech Recognition is built in, and Gesit runs there too. Voice access needs Windows 11.",
+            },
+            {
+                q: "How tested is Gesit on Windows?",
+                a: "The installer has been started on test machines. Nobody has reported daily use yet, so treat it as early.",
+            },
+        ],
+        sources: [
+            {
+                name: "Microsoft, End of support for Cortana",
+                url: "https://support.microsoft.com/en-us/cortana/end-of-support-for-cortana",
+            },
+            {
+                name: "Microsoft, Hey Copilot wake word",
+                url: "https://support.microsoft.com/en-us/microsoft-copilot/copilot-wake-word-hey-copilot",
+            },
+            voiceAccess,
+        ],
+        next: [
+            "windows-voice-access-alternative",
+            "google-assistant-for-pc",
+            "jarvis-for-pc",
+        ],
+    },
+    {
+        slug: "ai-that-can-see-your-screen",
+        label: "AI that can see your screen",
+        title: "AI that can see your screen and help, or act | Gesit",
+        description:
+            "Want an AI that can see your screen and help? The difference between looking and acting, what gets sent where, and free ways to start on any computer.",
+        h1: "An AI that can see your screen, and do something about it",
+        lead: "Some assistants look at your screen and tell you what to press. Others press it. Decide which one you want, because the second needs more trust.",
+        demo: "local",
+        sections: [
+            {
+                h2: "Looking or acting",
+                p: ["Both start with a picture of your screen."],
+                table: {
+                    head: ["Kind", "What you get", "Good for"],
+                    rows: [
+                        [
+                            "A screenshot in a chat",
+                            "An answer about that picture",
+                            "One error message",
+                        ],
+                        [
+                            "Screen sharing with an assistant",
+                            "Spoken or written guidance",
+                            "Learning a new app",
+                        ],
+                        [
+                            "A desktop agent",
+                            "The steps carried out",
+                            "Jobs you already understand",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "The free way that works everywhere",
+                p: [
+                    "Take a screenshot and paste it into a chat assistant that reads images. Windows, Shift and S does it on Windows. Command, Shift, Control and 4 does it on a Mac. Select only the part that matters and nothing else leaves your computer.",
+                    "For a single question this beats every special app.",
+                ],
+            },
+            {
+                h2: "When it should act",
+                p: [
+                    "Gesit keeps the newest picture of the screen ready and sends it with your request to the model you chose. The model answers with clicks and keys, Gesit carries them out and then looks again. You can also just ask what is on the screen.",
+                    "Before it deletes, sends or pays, it stops and asks you.",
+                ],
+            },
+            {
+                h2: "What to hide first",
+                p: [
+                    "A picture of your screen holds everything on it, including the message that pops up in the corner. Close private windows and silence notifications.",
+                    "If the picture must never leave the computer, connect a local model that reads images. Gesit stores no pictures of your screen, but a model provider has rules of its own.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Is there a free AI that can see my screen?",
+                a: "Yes. Gesit is free and open source and works with a local model at no cost per request.",
+            },
+            {
+                q: "Does it watch all the time?",
+                a: "Gesit keeps the newest frame in memory while it runs and sends one only with a request. When the screen locks it stops.",
+            },
+            {
+                q: "Can it talk to me about what it sees?",
+                a: "Gesit answers in text. It does not speak yet.",
+            },
+            {
+                q: "Can I use it in an exam or a hidden way?",
+                a: "It is not made for that. Its windows are visible to anyone who sees your screen.",
+            },
+        ],
+        next: [
+            "private-voice-assistant",
+            "ai-agent-that-controls-your-desktop",
+            "are-ai-agents-safe",
+        ],
+    },
+    {
+        slug: "organize-files-with-ai",
+        label: "Organize files with AI",
+        title: "How to organize files with AI without losing any | Gesit",
+        description:
+            "Can AI organize your files? Yes, if you set the rules and keep a copy. A safe way to sort a messy Downloads folder by voice, and when a script is better.",
+        h1: "How to organize files with AI, without losing any",
+        lead: "AI is good at deciding what a file is and where it belongs. It is bad at knowing what you will look for next year. Give it your rules, and let it work on a copy first.",
+        demo: "say",
+        sections: [
+            {
+                h2: "Decide the folders yourself",
+                p: [
+                    "Ask an AI to tidy up without rules and you get twenty folders with clever names. Pick five or fewer that match how you search, such as Invoices, Photos, Work, Installers and Later.",
+                    "Write down one naming rule as well. A date first, then who it is from, is enough for most paperwork.",
+                ],
+            },
+            {
+                h2: "Match the tool to the pile",
+                p: [
+                    "An agent that uses the screen is not the answer to everything.",
+                ],
+                table: {
+                    head: ["The job", "Best tool"],
+                    rows: [
+                        ["Sort by type or date", "File Explorer or Finder"],
+                        [
+                            "Replace a word in many names",
+                            "PowerRename, or Rename in Finder",
+                        ],
+                        ["A dozen files that need reading", "Gesit"],
+                        [
+                            "Thousands of files",
+                            "A script, or a coding agent in that folder",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "A safe first run",
+                p: ["This takes ten minutes and can be undone."],
+                steps: [
+                    "Copy the messy folder and work on the copy.",
+                    "Create your five folders.",
+                    "Ask for one kind at a time, for example move every invoice from March into Invoices.",
+                    "Check the result before you ask for the next kind.",
+                    "Delete nothing until a week has passed.",
+                ],
+            },
+            {
+                h2: "How Gesit goes about it",
+                p: [
+                    "Gesit finds files in your home folder by name and reads text files when a request needs it. Moving and renaming happens on the screen, the way you would do it, and deleting waits for your yes.",
+                    "What it reads goes to the model you chose. Keep contracts and medical files out of it, or use a local model. Hidden folders and files that hold passwords are never read.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Can ChatGPT or Claude organize files on my computer?",
+                a: "Their desktop apps can work with files you allow on some plans. In the browser they only see what you upload.",
+            },
+            {
+                q: "Can AI rename files by what is in them?",
+                a: "Yes, for a handful. Ask for the pattern you want and check the first three.",
+            },
+            {
+                q: "Will it delete duplicates?",
+                a: "Use a duplicate finder for that. It compares the content exactly, while an AI guesses from the name.",
+            },
+            {
+                q: "Does it work on a Mac?",
+                a: "Gesit has a build for Apple Silicon that has only been started on a test machine. Be careful with it there.",
+            },
+        ],
+        sources: [
+            {
+                name: "Microsoft, PowerRename",
+                url: "https://learn.microsoft.com/en-us/windows/powertoys/powerrename",
+            },
+            {
+                name: "Apple, Rename files on Mac",
+                url: "https://support.apple.com/guide/mac-help/rename-files-folders-and-disks-on-mac-mchlp1144/mac",
+            },
+        ],
+        next: [
+            "ai-assistant-for-laptop",
+            "local-ai-on-pc",
+            "are-ai-agents-safe",
+        ],
+    },
+    {
+        slug: "are-ai-agents-safe",
+        label: "Are AI agents safe?",
+        title: "Are AI agents safe to use on your computer? | Gesit",
+        description:
+            "Are AI agents safe? What can go wrong when an AI controls your computer, what prompt injection is, and seven habits that keep the damage small.",
+        h1: "Are AI agents safe to use on your own computer?",
+        lead: "Safe enough for small jobs you watch, and not yet for jobs you would not hand to a stranger. The risk is in what the agent may do, so start by limiting that.",
+        demo: "ask",
+        sections: [
+            {
+                h2: "What can go wrong",
+                p: [
+                    "There are four different problems, and each needs its own answer.",
+                ],
+                table: {
+                    head: ["Problem", "Example", "What helps"],
+                    rows: [
+                        [
+                            "It misunderstands",
+                            "Renames the wrong file",
+                            "Small requests, a copy",
+                        ],
+                        [
+                            "It is tricked",
+                            "A web page gives it orders",
+                            "Approval before each risky step",
+                        ],
+                        [
+                            "It shows too much",
+                            "A private chat in the picture",
+                            "Close windows, local model",
+                        ],
+                        [
+                            "It is a fake",
+                            "A download that steals",
+                            "The maker's own site",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "Prompt injection in plain words",
+                p: [
+                    "An AI reads the screen, and it can take words on the screen for orders. Somebody can hide a line in a web page or an email that says to send your files somewhere. OWASP lists this as the first risk for apps built on language models and says it is unclear whether any method prevents it completely.",
+                    "So do not ask whether an agent is immune. Ask what it can still do once it has been fooled.",
+                ],
+            },
+            {
+                h2: "Seven habits",
+                p: ["They apply to any agent, ours included."],
+                steps: [
+                    "Keep the question before risky steps turned on.",
+                    "Read the question before you allow it.",
+                    "Watch the screen during a new kind of job.",
+                    "Log out of your bank first.",
+                    "Never tell it a password.",
+                    "Keep a backup that the agent cannot reach.",
+                    "Know the stop button before you start.",
+                ],
+            },
+            {
+                h2: "What Gesit does, and what it cannot promise",
+                p: [
+                    "Gesit asks before it sends, pays, deletes, installs, runs a command or changes a setting. No answer within a minute means no. It also checks commands by itself when the model did not mark them, and it stops when the screen locks.",
+                    "That is a second lock and no wall. A command that is hidden well enough can get past it. The code is open, so you can read exactly what it checks.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Is it safe to let AI control my computer?",
+                a: "For small tasks that you watch and can undo, yes. Keep money, health and passwords out of it.",
+            },
+            {
+                q: "Can an AI agent install a virus?",
+                a: "It could be talked into running something harmful. That is why installing and running commands should always need your approval.",
+            },
+            {
+                q: "Is a local model safer?",
+                a: "It is more private, because nothing is sent out. It can still be tricked or make mistakes, and small models make more of them.",
+            },
+            {
+                q: "Should I use a separate computer?",
+                a: "For experiments that is a good idea. A second user account or a virtual machine helps too.",
+            },
+        ],
+        sources: [
+            {
+                name: "OWASP, Prompt Injection",
+                url: "https://genai.owasp.org/llmrisk/llm01-prompt-injection/",
+            },
+        ],
+        next: [
+            "private-voice-assistant",
+            "ai-agent-that-controls-your-desktop",
+            "local-ai-on-pc",
+        ],
+    },
+    {
+        slug: "voice-control-on-mac",
+        label: "Voice Control on a Mac",
+        title: "How to use Voice Control on a Mac, with commands | Gesit",
+        description:
+            "How to turn on Voice Control on a Mac, the commands worth learning first, what to do when it does not work, and when an AI agent saves you the steps.",
+        h1: "How to use Voice Control on a Mac",
+        lead: "Voice Control is built into macOS and free. You can click, scroll, dictate and edit by voice with it. Learn five commands today and look up the rest by asking for them.",
+        demo: "say",
+        sections: [
+            {
+                h2: "Turn it on",
+                p: ["It is a different feature from Siri and from Dictation."],
+                steps: [
+                    "Open System Settings and choose Accessibility.",
+                    "Choose Voice Control and turn it on.",
+                    "Let the Mac download what it needs for your language.",
+                    "Choose Open Tutorial on the same page for a short practice.",
+                    "Say stop listening to pause it and start listening to go on.",
+                ],
+            },
+            {
+                h2: "Commands to learn first",
+                p: [
+                    "Pause for half a second between two commands. Apple recommends that too.",
+                ],
+                table: {
+                    head: ["Say", "What happens"],
+                    rows: [
+                        ["Open Mail", "Starts an app"],
+                        ["Click Done", "Presses a button by its name"],
+                        [
+                            "Show numbers",
+                            "Puts a number on everything you can click",
+                        ],
+                        ["Show grid", "Lets you reach any spot on the screen"],
+                        ["Command mode", "Stops your words from being typed"],
+                        ["Show commands", "Lists what you can say right now"],
+                    ],
+                },
+            },
+            {
+                h2: "If it does not listen",
+                p: [
+                    "Check the microphone on the Voice Control page and in Sound. If it types your commands as text, say command mode. If it hears the film you are playing, wear headphones.",
+                    "Your language matters as well. Apple lists about twenty, with several kinds of English, Spanish, Chinese, French and German among them.",
+                ],
+            },
+            {
+                h2: "When you want to skip the steps",
+                p: [
+                    "Voice Control does exactly what you say, one step at a time. That makes it dependable. A job with fifteen steps needs fifteen commands.",
+                    "Gesit takes the whole request and finds the steps, using an AI model you choose. On a Mac it needs Apple Silicon, and so far it has only been started on a test machine. Keep Voice Control as your main tool if you rely on voice.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "What is the difference between Voice Control and Siri?",
+                a: "Siri answers and handles set tasks. Voice Control operates whatever is on the screen.",
+            },
+            {
+                q: "Can I use Dictation at the same time?",
+                a: "Voice Control has its own dictation mode and takes over while it is on.",
+            },
+            {
+                q: "How do I turn Voice Control off?",
+                a: "Use the same switch in Accessibility. Saying stop listening only pauses it.",
+            },
+            {
+                q: "Can I make my own commands?",
+                a: "Yes, under Commands on the Voice Control page.",
+            },
+        ],
+        sources: [
+            {
+                name: "Apple, Use Voice Control commands",
+                url: "https://support.apple.com/guide/mac-help/use-voice-control-commands-mh40719/mac",
+            },
+            {
+                name: "Apple, macOS Feature Availability",
+                url: "https://www.apple.com/macos/feature-availability/",
+            },
+        ],
+        next: [
+            "jarvis-for-mac",
+            "use-computer-without-mouse",
+            "control-computer-with-voice",
+        ],
+    },
+    {
+        slug: "voice-control-for-disabled-users",
+        label: "Voice control for disabled users",
+        title: "Voice control software for people with disabilities | Gesit",
+        description:
+            "Voice control software for people with disabilities, compared by need. Free tools for Windows and Mac, Talon, and where an AI agent can and cannot help.",
+        h1: "Voice control software for people with disabilities",
+        lead: "Start with what your computer already has. It is free, made for this and works in nearly every app. Add other tools for the parts that stay tiring.",
+        demo: "ask",
+        sections: [
+            {
+                h2: "Compare by what you need",
+                p: [
+                    "All of these work without touching the keyboard once they are set up.",
+                ],
+                table: {
+                    head: ["Tool", "Runs on", "Strong at"],
+                    rows: [
+                        [
+                            "Voice access",
+                            "Windows 11",
+                            "Clicking, dictation, works offline",
+                        ],
+                        [
+                            "Voice Control",
+                            "Mac",
+                            "Clicking, grids, editing text",
+                        ],
+                        [
+                            "Talon",
+                            "Mac, Windows, some Linux",
+                            "Custom commands, coding, eye tracking",
+                        ],
+                        [
+                            "Gesit",
+                            "Windows, Mac, Linux",
+                            "Whole requests in normal sentences",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "What to look for",
+                p: [
+                    "A tool you depend on has to do the same thing every time. It should work at the login screen or have a plan for it, keep going without internet and let you undo a misheard word quickly.",
+                    "Test with your own voice on a tired day. A tool that only works when you speak clearly and loudly will fail when you need it most.",
+                ],
+            },
+            {
+                h2: "Where an AI agent can help",
+                p: [
+                    "Commands cost energy too. Opening a folder, finding a file and attaching it to an email may take twenty of them. With Gesit you say that as one sentence and answer its questions with a spoken yes or no. You can choose the AI model behind it, including one on your own computer.",
+                ],
+            },
+            {
+                h2: "Where Gesit falls short today",
+                p: [
+                    "Nobody who relies on assistive technology has tested Gesit yet. It needs a person to set it up, it stops at the lock screen, it does not read the screen aloud and it can misunderstand. It also needs fairly clear speech, as the speech engines were not trained for every voice.",
+                    "Please do not make it your only way to use a computer. If you try it next to your main tool, tell us what got in your way through Send feedback at the bottom of this page.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "What is the best free voice control for a disabled person?",
+                a: "On Windows 11 start with Voice access, on a Mac with Voice Control. Both are included.",
+            },
+            {
+                q: "Does voice control work for unclear speech?",
+                a: "It varies a lot between engines. Try several with your own sentences before you decide or pay.",
+            },
+            {
+                q: "Is there something for people who are blind?",
+                a: "You need a screen reader for that. Narrator and VoiceOver are built in, and NVDA is free for Windows.",
+            },
+            {
+                q: "Can somebody else set it up for me?",
+                a: "Yes, and it is a good idea. Let them choose the microphone, the model and a wake word together with you.",
+            },
+        ],
+        sources: [
+            voiceAccess,
+            {
+                name: "Apple, Use Voice Control commands",
+                url: "https://support.apple.com/guide/mac-help/use-voice-control-commands-mh40719/mac",
+            },
+            { name: "Talon", url: "https://talonvoice.com/" },
+            {
+                name: "NV Access, About NVDA",
+                url: "https://www.nvaccess.org/about-nvda/",
+            },
+        ],
+        next: [
+            "hands-free-computer",
+            "windows-voice-access-alternative",
+            "voice-control-on-mac",
+        ],
+    },
+    {
+        slug: "ollama-computer-use",
+        label: "Computer use with Ollama",
+        title: "Computer use with Ollama, a local desktop agent | Gesit",
+        description:
+            "Can an Ollama model control your computer? Yes, with a vision model and an agent that clicks. How to connect Ollama to Gesit and what to expect from it.",
+        h1: "Computer use with Ollama, on your own machine",
+        lead: "Ollama runs the model, and it has no hands. Add an agent that takes the pictures and does the clicking, pick a model that reads images, and the screen never leaves your computer.",
+        demo: "local",
+        sections: [
+            {
+                h2: "The three parts",
+                p: ["If one is missing, nothing moves."],
+                table: {
+                    head: ["Part", "Job", "Example"],
+                    rows: [
+                        ["Model server", "Loads and runs the model", "Ollama"],
+                        [
+                            "Vision model",
+                            "Reads the picture, decides",
+                            "One tagged vision on ollama.com",
+                        ],
+                        [
+                            "Agent",
+                            "Takes the picture, clicks, asks you",
+                            "Gesit",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "Connect them",
+                p: [
+                    "Gesit talks to any server that is compatible with the OpenAI API, and Ollama is one.",
+                ],
+                steps: [
+                    "Install Ollama and run a vision model, for example `ollama run gemma4`.",
+                    "Open the settings in Gesit and go to Model.",
+                    "Add a provider with the address `http://127.0.0.1:11434/v1`. A local server needs no key.",
+                    "Enter the exact name of the model.",
+                    "Ask it to open the calculator and watch.",
+                ],
+            },
+            {
+                h2: "Choose a model that can point",
+                p: [
+                    "Describing a picture and hitting a small button in it are different skills. Test a model with one click on a large button before you give it a real job. If it keeps missing, a larger model helps more than a better prompt.",
+                    "Models marked cloud on ollama.com run on Ollama's servers. They are fine to use, but the screen then leaves your machine.",
+                ],
+            },
+            {
+                h2: "What to expect",
+                p: [
+                    "Each step needs the model to read a fresh picture. On a computer without a strong graphics card that can take many seconds. Short requests with two or three steps are the place to start.",
+                    "We have tested this kind of connection against a stand-in server and not with Ollama itself yet. If something does not fit, open an issue on GitHub and name the model.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Which Ollama model is best for computer use?",
+                a: "We have not measured them, so we will not name one. Take the largest vision model that fits in your graphics memory and test it.",
+            },
+            {
+                q: "Does it work without internet?",
+                a: "Yes, after the downloads. Speech to text runs on your computer as well.",
+            },
+            {
+                q: "Can I use LM Studio or llama.cpp instead?",
+                a: "Yes. Both offer the same kind of address.",
+            },
+            {
+                q: "Can a text-only model do it?",
+                a: "No. Gesit works from what it sees on the screen.",
+            },
+        ],
+        sources: [
+            {
+                name: "Ollama, Vision",
+                url: "https://docs.ollama.com/capabilities/vision",
+            },
+            { name: "Ollama, Windows", url: "https://docs.ollama.com/windows" },
+        ],
+        next: [
+            "local-ai-on-pc",
+            "bring-your-own-model-desktop-agent",
+            "open-source-computer-use-agent",
         ],
     },
 ];
