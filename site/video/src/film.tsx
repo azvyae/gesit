@@ -816,7 +816,7 @@ const End = ({ tongue, length }: Scene) => {
                             borderRadius: 12,
                             color: ink,
                             padding: "40px 42px",
-                            transform: `translateY(${(1 - land(frame, Math.round(length * 0.2) + n * 9)) * 620}px)`,
+                            transform: `translateY(${(1 - land(frame, Math.round(length * 0.2) + n * 9)) * 900}px)`,
                         }}
                     >
                         <div style={{ ...heavy, fontSize: 74 }}>{name}</div>
@@ -842,7 +842,7 @@ const End = ({ tongue, length }: Scene) => {
                     marginTop: 70,
                     padding: "36px 0 44px",
                     textAlign: "center",
-                    transform: `translateY(${(1 - land(frame, address)) * 620}px)`,
+                    transform: `translateY(${(1 - land(frame, address)) * 900}px)`,
                 }}
             >
                 gesit.azvya.dev

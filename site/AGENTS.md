@@ -8,21 +8,21 @@ The public website of Gesit at gesit.azvya.dev: a home page per language, guide 
 
 ## Layout
 
-| Path | Holds |
-| --- | --- |
-| `src/copy/{id,en}.json` | Every word outside the guides, one slot per key, the same keys in both. Backticks mark a command |
-| `src/guides/{id,en}.ts` | The guide pages as data (`types.ts`). One page answers one search and exists in one language, so it has no alternate |
-| `src/site.ts` | Address, email, languages, the video file names |
-| `src/shell.ts` | What pages share: head, menu, footer, structured data |
-| `src/page.ts`, `src/guide.ts` | The home and 404 pages; the guide page |
-| `src/demos.ts`, `src/js/demos.js` | The four drawn animations: markup of the last frame, and the GSAP timelines that play it |
-| `src/js/court.js` | The court's hops and its two buttons |
-| `src/worker.ts` | Serves `/media/*.mp4` from the R2 bucket `gesit-web`, with ranges. Everything else is a static file |
-| `src/fonts/`, `src/img/` | Files that get a content hash in their name. A new one is added to `hashed` in `scripts/build.ts`, before the stylesheet |
-| `src/public/` | Files with a fixed address: icons and share images |
-| `scripts/build.ts` | Writes `./build`: pages, script bundle, captions, sitemaps, `robots.txt`, `_headers` |
-| `scripts/og.ts` | Draws the share images as pages to screenshot; run it again when `hero_h1` changes |
-| `video/` | The Remotion film, its own package. `src/script.ts` has the words and timing, also used for captions |
+| Path                              | Holds                                                                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `src/copy/{id,en}.json`           | Every word outside the guides, one slot per key, the same keys in both. Backticks mark a command                         |
+| `src/guides/{id,en}.ts`           | The guide pages as data (`types.ts`). One page answers one search and exists in one language, so it has no alternate     |
+| `src/site.ts`                     | Address, email, languages, the video file names                                                                          |
+| `src/shell.ts`                    | What pages share: head, menu, footer, structured data                                                                    |
+| `src/page.ts`, `src/guide.ts`     | The home and 404 pages; the guide page                                                                                   |
+| `src/demos.ts`, `src/js/demos.js` | The four drawn animations: markup of the last frame, and the GSAP timelines that play it                                 |
+| `src/js/court.js`                 | The court's hops and its two buttons                                                                                     |
+| `src/worker.ts`                   | Serves `/media/*.mp4` from the R2 bucket `gesit-web`, with ranges. Everything else is a static file                      |
+| `src/fonts/`, `src/img/`          | Files that get a content hash in their name. A new one is added to `hashed` in `scripts/build.ts`, before the stylesheet |
+| `src/public/`                     | Files with a fixed address: icons and share images                                                                       |
+| `scripts/build.ts`                | Writes `./build`: pages, script bundle, captions, sitemaps, `robots.txt`, `_headers`                                     |
+| `scripts/og.ts`                   | Draws the share images as pages to screenshot; run it again when `hero_h1` changes                                       |
+| `video/`                          | The Remotion film, its own package. `src/script.ts` has the words and timing, also used for captions                     |
 
 ## Video
 
