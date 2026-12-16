@@ -8,6 +8,8 @@ Open Gesit from your application menu. It sits in the system tray, sees your scr
 
 It knows the computer it runs on and the person it works for: which applications are installed, where your files are, and what it learned from earlier requests, such as a name the speech engine keeps getting wrong. In a meeting it listens to the call as well, shows captions, translates them, answers when you call it by name and writes the notes at the end.
 
+Use it as an assistant for everyday jobs, or for accessibility when a mouse and keyboard are slow, painful or out of reach. It has not been tested by people who rely on assistive technology yet and it does not read the screen aloud, so keep the tool you depend on as your main one for now.
+
 An open source desktop agent that works with the model you already have: the Claude API, the Claude Code, Codex, OpenCode or Antigravity CLI already on your computer, or any OpenAI-compatible endpoint (hosted or local). One small Rust binary. Your voice is turned into text on your own machine. It is made on and for Linux; the same source also builds for macOS and Windows, see [Build](#build).
 
 *Gesit* is Indonesian for nimble.

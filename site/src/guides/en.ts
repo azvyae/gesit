@@ -1250,7 +1250,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Is Gesit an accessibility tool?",
-                a: "It can help, but it is not tested as one. Keep Voice access as your main tool if you depend on it.",
+                a: "You can use it as one, because you ask by voice and can answer its questions by voice. People who rely on assistive technology have not tested it yet, so keep Voice access as your main tool if you depend on it.",
             },
         ],
         sources: [voiceAccess],

@@ -19,6 +19,7 @@ import {
 import {
     type Copy,
     copy,
+    guidePath,
     home,
     kofi,
     type Locale,
@@ -120,6 +121,23 @@ ${extra}
 </div>
 </section>`;
 
+/** The guide that goes further into using the computer by voice alone. */
+const handsFree: Record<Locale, string> = {
+    en: "hands-free-computer",
+    id: "pakai-laptop-tanpa-mouse",
+};
+
+const purposes = (
+    locale: Locale,
+    c: Copy,
+) => `<section class="needs wrap" id="for">
+<h2>${escapeHtml(c.for_h2)}</h2>
+<dl>
+${([1, 2, 3] as const).map((n) => `<div><dt>${escapeHtml(c[`for_${n}_t`])}</dt><dd>${inline(c[`for_${n}_p`])}</dd></div>`).join("\n")}
+</dl>
+<p class="actions"><a class="plain" href="${guidePath(locale, handsFree[locale])}">${escapeHtml(c.for_link)}</a></p>
+</section>`;
+
 export const renderHome = (
     locale: Locale,
     assets: Assets,
@@ -132,7 +150,7 @@ export const renderHome = (
         [c.needs_2_t, c.needs_2_p],
         [c.needs_3_t, c.needs_3_p],
     ] as const;
-    const faq = ([1, 7, 2, 3, 4, 5, 6] as const).map((n) => ({
+    const faq = ([1, 8, 7, 2, 3, 4, 5, 6] as const).map((n) => ({
         a: c[`faq_${n}_a`],
         q: c[`faq_${n}_q`],
     }));
@@ -206,6 +224,7 @@ ${joke(c)}
 <p class="note">${escapeHtml(c.vid_note)}</p>
 </div>
 </section>
+${purposes(locale, c)}
 <div id="features">
 ${feature(c, 1, "chore")}
 ${feature(

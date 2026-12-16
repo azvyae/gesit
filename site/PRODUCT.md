@@ -28,6 +28,8 @@ The home page sells three things, each as a pain and its way out: small chores t
 
 ## Positioning
 
+Two uses, said side by side: an assistant for everyday jobs, and accessibility for people for whom a mouse and keyboard are slow, painful or out of reach. Both work with whichever AI the person chooses. Accessibility is a goal, not a tested claim: nobody who relies on assistive technology has tried Gesit and it does not read the screen aloud, so every text that offers it says so and tells people to keep their current tool as the main one.
+
 Gesit starts on a request while the person is still finishing the sentence and holds every action until they have really stopped talking. It works with the model the person already has, hosted or local.
 
 ## Operating Context

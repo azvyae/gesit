@@ -1,13 +1,13 @@
 {
     "meta_title": "Gesit, asisten suara yang ngerjain kerjaan di laptopmu",
-    "meta_description": "Ngomong aja, Gesit yang ngeklik dan ngetik di laptopmu. Gratis dan open source buat Windows, Mac, dan Linux, dan selalu nanya dulu sebelum langkah berisiko.",
+    "meta_description": "Asisten suara yang juga bisa bantu accessibility di laptopmu. Ngomong aja, Gesit yang ngeklik dan ngetik. Gratis, open source, dan AI-nya kamu yang pilih.",
     "skip_link": "Langsung ke isi",
     "nav_features": "Fitur",
     "nav_use": "Cara pakai",
     "nav_dl": "Unduh",
     "nav_home": "Beranda",
     "hero_h1": "Tinggal ngomong, laptopmu yang ngerjain.",
-    "hero_lead": "Gesit dengerin permintaanmu, lihat layarnya, lalu ngeklik dan ngetik buat kamu di aplikasi yang udah kamu pakai. Sebelum langkah yang berisiko, dia nanya dulu.",
+    "hero_lead": "Pakai Gesit sebagai asisten buat kerjaan harian, atau buat accessibility kalau mouse dan keyboard bikin kamu susah. Dia lihat layarnya, lalu ngeklik dan ngetik di aplikasi yang udah kamu pakai. Sebelum langkah yang berisiko, dia nanya dulu.",
     "hero_cta_dl": "Unduh Gesit",
     "hero_cta_video": "Tonton demonya",
     "hero_note": "Gratis dan open source buat Windows, Mac, dan Linux.",
@@ -224,5 +224,15 @@
     "legal_other": "Dokumen lainnya",
     "faq_7_q": "Apa Gesit butuh password akun AI punyaku?",
     "faq_7_a": "Nggak. Kamu login langsung di aplikasi AI yang kamu pasang. Gesit cuma nyampein permintaan dan ngejalanin langkah di layar.",
-    "not_4": "Kamera."
+    "not_4": "Kamera.",
+    "for_h2": "Bisa kamu pakai buat apa",
+    "for_1_t": "Sebagai asisten",
+    "for_1_p": "Serahin kerjaan kecil yang makan belasan klik, misalnya nyari file, ganti namanya, atau ngisi angka. Kamu bilang hasil yang kamu mau, Gesit yang ngerjain langkahnya di layar.",
+    "for_2_t": "Buat accessibility",
+    "for_2_p": "Kalau pakai mouse dan keyboard itu lambat, sakit, atau nggak memungkinkan, kamu bisa minta pakai kalimat biasa dan jawab pertanyaannya dengan bilang ya atau nggak. Gesit nggak bacain isi layar dan belum pernah dites orang yang bergantung pada alat bantu, jadi untuk sekarang tetap pakai alat andalanmu sebagai yang utama.",
+    "for_3_t": "Pakai AI pilihanmu",
+    "for_3_p": "Dua-duanya jalan dengan aplikasi AI yang udah kamu punya, kunci API, atau model lokal, asal modelnya bisa baca gambar.",
+    "for_link": "Cara pakai laptop tanpa mouse",
+    "faq_8_q": "Gesit bisa dipakai buat accessibility?",
+    "faq_8_a": "Bisa, kamu bisa minta sesuatu dan jawab pertanyaannya lewat suara. Gesit masih versi awal dan belum dites orang yang bergantung pada alat bantu, jadi tetap pakai Voice Access, Voice Control, atau alat andalanmu sebagai yang utama. Kalau ada yang ngehalangin kamu, kasih tahu lewat tombol masukan."
 }
