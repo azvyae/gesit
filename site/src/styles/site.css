@@ -548,6 +548,52 @@ dt {
     background: var(--court);
 }
 
+.dl {
+    --focus: var(--ink);
+    background: url("../img/grain.webp") var(--sky);
+    color: var(--ink);
+    padding-block: var(--gap);
+}
+.dl h2 {
+    max-width: 16em;
+}
+.dl .big {
+    margin-top: 22px;
+    max-width: 40em;
+}
+.dl-grid {
+    display: grid;
+    gap: 24px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 44px;
+}
+.dl-grid article {
+    background: var(--line);
+    border: var(--stroke) solid var(--ink);
+    border-radius: var(--corner);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 26px;
+}
+.dl-grid code {
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.dl-grid h3 {
+    font-family: var(--display);
+}
+.dl-grid .button {
+    background: var(--ink);
+    color: var(--line);
+}
+.dl-grid .note {
+    font-size: 0.9375rem;
+    margin-top: auto;
+}
+.dl .sums {
+    margin-top: 32px;
+}
 .get {
     overflow: hidden;
     padding: var(--gap) var(--gutter) 0;
@@ -706,6 +752,12 @@ footer a:hover {
     .dome::before {
         border-inline-width: 0;
         inset-inline: 0;
+    }
+}
+
+@media (max-width: 900px) {
+    .dl-grid {
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 

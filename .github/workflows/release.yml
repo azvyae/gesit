@@ -61,5 +61,5 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-                      --title "Gesit ${GITHUB_REF_NAME#v}" --prerelease \
+                      --title "Gesit ${GITHUB_REF_NAME#v}" \
                       --notes "Early version. Run on one real Linux desktop (Ubuntu 26.04, GNOME 50, Wayland). The Windows build has never been run on Windows; macOS is built from source (see the README, Build)."

@@ -147,13 +147,14 @@ describe("copy", () => {
         expect(Object.keys(copy.en)).toEqual(Object.keys(copy.id));
     });
 
-    test("has no dashes, no colon reveals and no source address yet", () => {
+    test("has no dashes and no colon reveals, and names the repository only in the download slots", () => {
         for (const locale of locales) {
             for (const [slot, text] of Object.entries(copy[locale])) {
                 expect(text.trim(), slot).not.toBe("");
                 expect(text, slot).not.toMatch(/[–—]/);
                 expect(text, slot).not.toMatch(/:\s/);
-                expect(text, slot).not.toMatch(/github|git clone/i);
+                if (!slot.startsWith("dl_"))
+                    expect(text, slot).not.toMatch(/github|git clone/i);
             }
         }
     });

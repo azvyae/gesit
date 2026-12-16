@@ -14,7 +14,7 @@ Static HTML, CSS and a little JavaScript written by a small Bun script into `./b
 
 ## Users
 
-- People who run Linux on their desktop (GNOME or KDE on Wayland), are comfortable building a program from source, and want to ask their computer for things out loud. Indonesian first, English second.
+- People who run Linux on their desktop (GNOME or KDE on Wayland), or Windows, and are comfortable trying an early download or building from source, and want to ask their computer for things out loud. Indonesian first, English second.
 - People who heard the name from Azvya and want to know what it is, whether it works yet and what it needs. (assumed)
 
 ## Product Purpose
@@ -33,8 +33,8 @@ A Linux desktop, a microphone, a tray icon, a small bar at the edge of the scree
 
 ## Capabilities and Constraints
 
-- The source is not public yet. The site says it is being published and shows no GitHub address and no install command that fetches from one.
-- There are no ready-made downloads. Gesit is built on the machine it runs on.
+- The source is public at github.com/azvyae/gesit (MIT). Release v0.1.0 has a Linux x86_64 build (Whisper built in) and a Windows x64 build (cross-built from Linux, no Whisper, never run on Windows). macOS has no download and has never been run: build from source.
+- The download buttons point at `releases/latest/download/<fixed file name>`, so a new release needs the same file names.
 - Early: run on one real desktop (Ubuntu 26.04, GNOME 50, Wayland). KDE, macOS and Windows have not been run. Meeting and coding modes have not been run live, so the page does not sell them.
 - Speech to text runs on the machine with the default engine. The text of a request, a picture of the screen, Gesit's memory, the installed applications, the folder names in the home folder and any text file it reads go to the model the user chose. Say all of it.
 - MIT licence. No price, no waitlist, no account, no form.

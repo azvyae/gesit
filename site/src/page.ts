@@ -97,6 +97,9 @@ const list = (items: readonly string[]) =>
 export const renderHome = (locale: Locale, assets: Assets) => {
     const c = copy[locale];
     const other: Locale = locale === "id" ? "en" : "id";
+    const repoUrl = "https://github.com/azvyae/gesit";
+    const releaseFile = (name: string) =>
+        `${repoUrl}/releases/latest/download/${name}`;
     const mail = `mailto:${email}?subject=Gesit`;
     const needs = [
         [c.needs_1_t, c.needs_1_p],
@@ -118,7 +121,7 @@ ${head({ assets, description: c.meta_description, indexed: true, locale, title: 
 <a class="wide" href="#how">${escapeHtml(c.nav_how)}</a>
 <a class="wide" href="#needs">${escapeHtml(c.nav_needs)}</a>
 <a class="wide" href="#status">${escapeHtml(c.nav_status)}</a>
-<a href="#contact">${escapeHtml(c.nav_contact)}</a>
+<a href="#download">${escapeHtml(c.nav_dl)}</a>
 <a class="lang" href="${home[other]}" hreflang="${other}" lang="${other}">${languageName[other]}</a>
 </nav>
 </header>
@@ -127,7 +130,7 @@ ${head({ assets, description: c.meta_description, indexed: true, locale, title: 
 <h1>${escapeHtml(c.hero_h1)}</h1>
 <div class="intro">
 <p class="lead">${inline(c.hero_lead)}</p>
-<p class="actions"><a class="button" href="${mail}">${escapeHtml(c.hero_cta_contact)}</a>
+<p class="actions"><a class="button" href="#download">${escapeHtml(c.hero_cta_dl)}</a>
 <a class="plain" href="#needs">${escapeHtml(c.hero_cta_needs)}</a></p>
 </div>
 </section>
@@ -183,11 +186,39 @@ ${list([c.leave_1, c.leave_2, c.leave_3, c.leave_4, c.leave_5])}
 ${needs.map(([term, text]) => `<div><dt>${escapeHtml(term)}</dt><dd>${inline(text)}</dd></div>`).join("\n")}
 </dl>
 </section>
+<section class="dl" id="download">
+<div class="wrap">
+<h2>${escapeHtml(c.dl_h2)}</h2>
+<p class="big">${inline(c.dl_p)}</p>
+<div class="dl-grid">
+<article>
+<h3>${escapeHtml(c.dl_win_h3)}</h3>
+<p>${inline(c.dl_win_p)}</p>
+<p><a class="button" href="${releaseFile("gesit-windows-x64.zip")}">${escapeHtml(c.dl_win_btn)}</a></p>
+<p class="note">${inline(c.dl_win_note)}</p>
+</article>
+<article>
+<h3>${escapeHtml(c.dl_linux_h3)}</h3>
+<p>${inline(c.dl_linux_p)}</p>
+<p><a class="button" href="${releaseFile("gesit-linux-x64.tar.gz")}">${escapeHtml(c.dl_linux_btn)}</a></p>
+<p class="note">${inline(c.dl_linux_note)}</p>
+</article>
+<article>
+<h3>${escapeHtml(c.dl_src_h3)}</h3>
+<p>${inline(c.dl_src_p)}</p>
+<p><a class="button" href="${repoUrl}">${escapeHtml(c.dl_src_btn)}</a></p>
+<p class="note">${inline(c.dl_src_note)}</p>
+</article>
+</div>
+<p class="sums">${inline(c.dl_sums)} <a class="plain" href="${repoUrl}/releases/latest">${escapeHtml(c.dl_all)}</a></p>
+</div>
+</section>
 <section class="status" id="status">
 <div class="wrap">
 <div class="status-head">
 <h2>${escapeHtml(c.status_h2)}</h2>
 <p class="big">${inline(c.status_p)}</p>
+<p>${inline(c.dl_status_note)}</p>
 </div>
 <div class="runs">
 <div class="ran">
@@ -207,8 +238,7 @@ ${list([c.not_1, c.not_2, c.not_3])}
 </section>
 <section class="get" id="contact">
 <div class="dome">
-<h2>${escapeHtml(c.get_h2)}</h2>
-<p>${inline(c.get_p)}</p>
+<p class="lead">${inline(c.dl_contact)}</p>
 <p><a class="button" href="${mail}">${escapeHtml(c.get_cta)}</a></p>
 <p><a class="plain" href="https://azvya.dev/${locale === "en" ? "en" : ""}">${escapeHtml(c.get_follow)}</a></p>
 </div>
