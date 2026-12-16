@@ -2,7 +2,6 @@ import type { CSSProperties, ReactNode } from "react";
 import {
     AbsoluteFill,
     Audio,
-    Composition,
     Easing,
     interpolate,
     Sequence,
@@ -10,39 +9,42 @@ import {
     staticFile,
     useCurrentFrame,
 } from "remotion";
+import { director } from "./director";
+import { Host } from "./host";
 import { fps, type Name, scenes, seconds, type Tongue, words } from "./script";
 
-const ink = "#06261b";
-const line = "#f3fff9";
-const held = "#ffb938";
-const mint = "#c5f6dc";
-const sky = "#93dcff";
-const court = "#0a6b4c";
-const deep = "#064431";
-const display = "Anybody, sans-serif";
-const heavy: CSSProperties = {
+// Blue and amber: the film sits on green pages and must stand out from them.
+export const ink = "#10163a";
+export const line = "#ffffff";
+export const held = "#ffb938";
+export const sky = "#93dcff";
+const mint = "#d6efff";
+const court = "#2b3a8f";
+const deep = "#1d2868";
+export const display = "Anybody, sans-serif";
+export const heavy: CSSProperties = {
     fontFamily: display,
     fontStretch: "112%",
     fontWeight: 850,
     letterSpacing: "-0.025em",
     lineHeight: 1.04,
 };
-const fonts = `@font-face{font-family:Anybody;font-weight:500 900;font-stretch:100% 150%;src:url("${staticFile("anybody.woff2")}")}
+export const fonts = `@font-face{font-family:Anybody;font-weight:500 900;font-stretch:100% 150%;src:url("${staticFile("anybody.woff2")}")}
 @font-face{font-family:Atkinson;font-weight:400 700;src:url("${staticFile("atkinson-next.woff2")}")}`;
 
-const clamp = {
+export const clamp = {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
 } as const;
 
 /** Goes from 0 to 1 the way a foot lands: quickly, with a small overshoot. */
-const land = (frame: number, at: number, soft = false) =>
+export const land = (frame: number, at: number, soft = false) =>
     spring({
         config: { damping: soft ? 18 : 12, mass: 0.6, stiffness: 170 },
         fps,
         frame: frame - at,
     });
-const between = (
+export const between = (
     frame: number,
     from: number,
     to: number,
@@ -57,7 +59,7 @@ const between = (
               easing: Easing.inOut(Easing.cubic),
           });
 
-const Hand = ({
+export const Hand = ({
     x,
     y,
     press = 0,
@@ -91,7 +93,7 @@ const Hand = ({
 );
 
 /** A short dip at each moment the pointer presses. */
-const pressed = (frame: number, moments: readonly number[]) =>
+export const pressed = (frame: number, moments: readonly number[]) =>
     Math.max(
         0,
         ...moments.map((at) =>
@@ -99,7 +101,7 @@ const pressed = (frame: number, moments: readonly number[]) =>
         ),
     );
 
-const Win = ({
+export const Win = ({
     title,
     children,
     style,
@@ -142,7 +144,7 @@ const Win = ({
     </div>
 );
 
-const Pill = ({
+export const Pill = ({
     text,
     frame,
     start,
@@ -160,7 +162,7 @@ const Pill = ({
         <div
             style={{
                 alignItems: "center",
-                background: "#0d1917",
+                background: "#0d1130",
                 border: `6px solid ${mint}`,
                 borderRadius: 99,
                 display: "flex",
@@ -172,7 +174,7 @@ const Pill = ({
         >
             <i
                 style={{
-                    background: mint,
+                    background: "#c5f6dc",
                     borderRadius: 99,
                     height: 46,
                     transform: `scale(${beat})`,
@@ -200,7 +202,7 @@ const Pill = ({
     );
 };
 
-const Centre = ({
+export const Centre = ({
     children,
     style,
 }: {
@@ -306,7 +308,7 @@ const Pain = ({ tongue, length }: Scene) => {
     );
 };
 
-const Mark = ({ size, frame }: { size: number; frame: number }) => (
+export const Mark = ({ size, frame }: { size: number; frame: number }) => (
     <svg
         aria-hidden="true"
         height={size}
@@ -662,7 +664,7 @@ const Own = ({ tongue, length }: Scene) => {
                 style={{
                     background: deep,
                     borderRight: `10px dashed ${line}`,
-                    padding: "170px 100px 0 120px",
+                    padding: "170px 90px 0 170px",
                     width: 960,
                 }}
             >
@@ -785,7 +787,9 @@ const End = ({ tongue, length }: Scene) => {
     ] as const;
     const address = Math.round(length * 0.55);
     return (
-        <AbsoluteFill style={{ background: court, padding: "110px 120px" }}>
+        <AbsoluteFill
+            style={{ background: court, padding: "110px 110px 110px 170px" }}
+        >
             <div style={{ alignItems: "center", display: "flex", gap: 40 }}>
                 <Mark frame={frame} size={150} />
                 <span style={{ ...heavy, fontSize: 130 }}>Gesit</span>
@@ -847,16 +851,6 @@ const End = ({ tongue, length }: Scene) => {
             >
                 gesit.azvya.dev
             </div>
-            <div
-                style={{
-                    bottom: 44,
-                    fontSize: 28,
-                    position: "absolute",
-                    right: 120,
-                }}
-            >
-                {w.note}
-            </div>
         </AbsoluteFill>
     );
 };
@@ -887,36 +881,98 @@ const Enter = ({ children, skip }: { children: ReactNode; skip: boolean }) => {
     );
 };
 
-const Film = ({ tongue }: { tongue: Tongue }) => {
+/** A wall with a circle and steps drawn on it, and a floor. */
+export const Room = ({ wall = sky, floor = "#5fb9ee" }) => (
+    <AbsoluteFill style={{ background: wall, overflow: "hidden" }}>
+        <i
+            style={{
+                border: "14px solid rgb(255 255 255 / 55%)",
+                borderRadius: 999,
+                height: 900,
+                left: -190,
+                position: "absolute",
+                top: 110,
+                width: 900,
+            }}
+        />
+        <i
+            style={{
+                background: floor,
+                borderTop: `10px solid ${line}`,
+                bottom: 0,
+                height: "15%",
+                left: 0,
+                position: "absolute",
+                right: 0,
+            }}
+        />
+    </AbsoluteFill>
+);
+
+export const Film = ({ tongue }: { tongue: Tongue }) => {
+    const frame = useCurrentFrame();
     const total = Math.round(seconds(tongue) * fps);
     const all = scenes(tongue);
+    const { look, near } = director(tongue, frame);
+    const last = all.at(-1)?.start ?? 0;
     return (
         <AbsoluteFill
             style={{
-                background: ink,
+                background: sky,
                 color: line,
                 fontFamily: "Atkinson, sans-serif",
             }}
         >
             <style>{fonts}</style>
-            {all.map((scene, n) => {
-                const Picture = pictures[scene.name];
-                const from = Math.round(scene.start * fps);
-                const length =
-                    Math.round((scene.start + scene.length) * fps) - from;
-                // The scene stays under the next one while that slides in. Work follows Said without a slide.
-                return (
-                    <Sequence
-                        durationInFrames={length + (n < all.length - 1 ? 9 : 0)}
-                        from={from}
-                        key={scene.name}
-                    >
-                        <Enter skip={n === 0}>
-                            <Picture length={length} tongue={tongue} />
-                        </Enter>
-                    </Sequence>
-                );
-            })}
+            <Room />
+            <div
+                style={{
+                    border: `16px solid ${ink}`,
+                    borderRadius: 40,
+                    height: 807,
+                    left: 476,
+                    overflow: "hidden",
+                    position: "absolute",
+                    top: 64,
+                    width: 1410,
+                }}
+            >
+                <div
+                    style={{
+                        background: ink,
+                        height: 1080,
+                        position: "relative",
+                        transform: `scale(${1378 / 1920})`,
+                        transformOrigin: "0 0",
+                        width: 1920,
+                    }}
+                >
+                    {all.map((scene, n) => {
+                        const Picture = pictures[scene.name];
+                        const from = Math.round(scene.start * fps);
+                        const length =
+                            Math.round((scene.start + scene.length) * fps) -
+                            from;
+                        // The scene stays under the next one while that slides in.
+                        return (
+                            <Sequence
+                                durationInFrames={
+                                    length + (n < all.length - 1 ? 9 : 0)
+                                }
+                                from={from}
+                                key={scene.name}
+                            >
+                                <Enter skip={n === 0}>
+                                    <Picture length={length} tongue={tongue} />
+                                </Enter>
+                            </Sequence>
+                        );
+                    })}
+                </div>
+            </div>
+            <div style={{ left: -160, position: "absolute", top: 0 }}>
+                <Host height={1080} look={look} near={near} width={960} />
+            </div>
             {all.map((scene) => (
                 <Sequence
                     durationInFrames={Math.round((scene.to - scene.from) * fps)}
@@ -942,33 +998,22 @@ const Film = ({ tongue }: { tongue: Tongue }) => {
             />
             <div
                 style={{
-                    background: ink,
-                    bottom: 0,
-                    fontSize: 26,
-                    left: 0,
-                    padding: "8px 18px",
+                    bottom: 26,
+                    color: ink,
+                    display: "flex",
+                    fontSize: 24,
+                    fontWeight: 600,
+                    gap: 40,
+                    justifyContent: "space-between",
+                    left: 560,
                     position: "absolute",
+                    right: 40,
+                    whiteSpace: "nowrap",
                 }}
             >
-                {words[tongue].mark}
+                <span>{words[tongue].mark}</span>
+                {frame >= last * fps ? <span>{words[tongue].note}</span> : null}
             </div>
         </AbsoluteFill>
     );
 };
-
-export const Root = () => (
-    <>
-        {(["id", "en"] as const).map((tongue) => (
-            <Composition
-                component={Film}
-                defaultProps={{ tongue }}
-                durationInFrames={Math.round(seconds(tongue) * fps)}
-                fps={fps}
-                height={1080}
-                id={tongue}
-                key={tongue}
-                width={1920}
-            />
-        ))}
-    </>
-);
