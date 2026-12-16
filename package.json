@@ -1,0 +1,17 @@
+{
+    "name": "gesit-web",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "build": "bun scripts/build.ts",
+        "deploy": "bun run build && node node_modules/wrangler/bin/wrangler.js deploy",
+        "format": "biome check --write",
+        "lint": "biome check",
+        "preview": "bun run build && node node_modules/wrangler/bin/wrangler.js dev --port 4181"
+    },
+    "devDependencies": {
+        "@biomejs/biome": "^2.6.8",
+        "@types/bun": "^1.3.0",
+        "wrangler": "^4.163.0"
+    }
+}
