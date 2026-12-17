@@ -1,9 +1,9 @@
 /**
- * Nine moving pictures of Gesit at work. The markup is the last frame, so a page without script shows how it ends;
+ * Ten moving pictures of Gesit at work. The markup is the last frame, so a page without script shows how it ends;
  * `js/demos.js` plays them. They are drawn, and each one is labelled as an illustration.
  */
 import { escapeHtml, pointer, words } from "./shell";
-import { type Copy, copy, locales, packs } from "./site";
+import type { Copy } from "./site";
 
 const keys = "789+456-123x0.C=".split("");
 
@@ -74,45 +74,56 @@ const local = (c: Copy) => `<div class="desk flow" aria-hidden="true">
 </div>
 </div>`;
 
-/** Chess pieces as plain outlines on a 32 x 32 square. */
-const pieces: Record<string, string> = {
-    b: "M16 4l2 3c4 3 5 7 3 11h3v4H8v-4h3c-2-4-1-8 3-11zM8 24h16v4H8z",
-    k: "M14 3h4v3h3v4h-3v2c6-2 10 3 6 10H8c-4-7 0-12 6-10v-2h-3V6h3zM8 24h16v4H8z",
-    n: "M11 22c0-5 5-6 5-9l-6 4-4-4 7-8V3l4 2c7 1 9 8 8 17zM8 24h17v4H8z",
-    p: "M16 7a5 5 0 0 1 3 9l3 6H10l3-6a5 5 0 0 1 3-9zM9 24h14v4H9z",
-    q: "M5 9l6 5 5-9 5 9 6-5-4 13H9zM8 24h16v4H8z",
-    r: "M8 5h4v3h2V5h4v3h2V5h4v7l-3 2v8H11v-8l-3-2zM8 24h16v4H8z",
-};
-
-/** The board after two moves each. Capitals are the pale pieces, which Gesit plays. */
-const position = [
-    "r.bqkbnr",
-    "pppp.ppp",
-    "..n.....",
-    ".B..p...",
-    "....P...",
-    ".....N..",
-    "PPPP.PPP",
-    "RNBQK..R",
-];
-
-const squares = position
-    .flatMap((row, down) =>
-        [...row].map((name, across) => {
-            const shape = pieces[name.toLowerCase()];
-            const side = name === name.toLowerCase() ? "dark" : "pale";
-            return `<b data-at="${"abcdefgh"[across]}${8 - down}">${shape ? `<svg class="${side}" viewBox="0 0 32 32"><path d="${shape}"/></svg>` : ""}</b>`;
-        }),
-    )
-    .join("");
-
-const game = (c: Copy) => `<div class="desk" aria-hidden="true">
-<div class="win" data-win>
-<p class="bar-top"><i></i>${escapeHtml(c.demo_game_app)}</p>
-<div class="board">${squares}<span class="look" data-look></span></div>
+/** An order typed in an AI app, and the window in which Gesit carries it out. */
+const order = (c: Copy) => `<div class="desk work" aria-hidden="true">
+<div class="win chat" data-win>
+<p class="bar-top"><i></i>${escapeHtml(c.demo_order_app)}</p>
+<p class="mine" data-typed>${escapeHtml(c.demo_order_say)}</p>
+<p class="reply" data-reply>${escapeHtml(c.demo_order_done)}</p>
 </div>
-${pill(c.demo_game_say)}
+<div class="win sheet">
+<p class="bar-top"><i></i>${escapeHtml(c.demo_order_win)}</p>
+<ul>
+${([1, 2, 3] as const).map((n) => `<li><span>${escapeHtml(c[`demo_order_m${n}`])}</span><b${n === 3 ? " data-target" : ""}>${escapeHtml(c[`demo_order_n${n}`])}</b></li>`).join("\n")}
+</ul>
+</div>
 <span class="hand" data-hand>${pointer}</span>
+</div>`;
+
+/** The question is the last frame: nothing is sent until somebody answers. */
+const browser = (c: Copy) => `<div class="desk" aria-hidden="true">
+<div class="win page" data-win>
+<p class="tabs"><span class="given"><em>Agent</em><b>${escapeHtml(c.demo_browser_tab)}</b></span><span>${escapeHtml(c.demo_browser_other)}</span></p>
+<ul>
+${([1, 2, 3] as const).map((n) => `<li><small>${escapeHtml(c[`demo_browser_l${n}`])}</small><b data-field>${escapeHtml(c[`demo_browser_v${n}`])}</b></li>`).join("\n")}
+</ul>
+<p class="send"><b data-send>${escapeHtml(c.demo_browser_send)}</b></p>
+</div>
+<div class="pill asks" data-question>
+<span class="orb"></span>
+<p>${escapeHtml(c.demo_browser_q)}</p>
+<p class="answers"><span data-answer="no">Deny</span><span data-answer="yes">Allow</span></p>
+</div>
+<span class="hand" data-hand>${pointer}</span>
+</div>`;
+
+const assist = (c: Copy) => `<div class="desk talk" aria-hidden="true">
+<div class="heard-from" data-line>
+<small>${escapeHtml(c.demo_assist_who)}</small>
+<p data-words>${words(c.demo_assist_line)}</p>
+</div>
+<div class="win help" data-win>
+<p class="bar-top"><i></i>Assist</p>
+<div data-plain><small>${escapeHtml(c.demo_assist_plain_t)}</small><p>${escapeHtml(c.demo_assist_plain)}</p></div>
+<div data-reply><small>${escapeHtml(c.demo_assist_reply_t)}</small><p>${escapeHtml(c.demo_assist_reply)}</p></div>
+</div>
+</div>`;
+
+/** What Gesit Cloud makes of four sentences. Sky is what goes on to the user's own AI. */
+const decide = (c: Copy) => `<div class="desk sorted" aria-hidden="true">
+<ul>
+${([1, 2, 3, 4] as const).map((n) => `<li data-row><q>${words(c[`demo_decide_s${n}`])}</q><b data-end class="r${n}">${escapeHtml(c[`demo_decide_r${n}`])}</b></li>`).join("\n")}
+</ul>
 </div>`;
 
 /** Two requests on two roads. Only one of them passes the AI. */
@@ -143,48 +154,21 @@ ${pill(c.demo_write_say)}
 <p class="pill sent" data-sent><span class="orb"></span><span>${escapeHtml(c.demo_write_done)}</span></p>
 </div>`;
 
-const prices = (c: Copy) =>
-    locales.filter((locale) => copy[locale] === c).flatMap((l) => packs[l]);
+const scenes = {
+    ask,
+    assist,
+    browser,
+    chore,
+    decide,
+    fast,
+    local,
+    order,
+    say,
+    write,
+};
+export type Scene = keyof typeof scenes;
 
-const pay = (c: Copy) => `<div class="desk" aria-hidden="true">
-<div class="win purse" data-win>
-<p class="bar-top"><i></i>${escapeHtml(c.demo_pay_app)}</p>
-<ul class="packs">
-${prices(c)
-    .map(
-        (price, n) =>
-            `<li${n === 0 ? " data-pack" : ""}>${escapeHtml(price)}</li>`,
-    )
-    .join("\n")}
-</ul>
-<p>${escapeHtml(c.demo_pay_left)}</p>
-<p class="level"><i data-level></i></p>
-<ul class="uses">
-<li data-use>${escapeHtml(c.demo_pay_u1)}</li>
-<li data-use>${escapeHtml(c.demo_pay_u2)}</li>
-</ul>
-</div>
-<p class="pill" data-end><span class="orb"></span><span>${escapeHtml(c.demo_pay_end)}</span></p>
-<span class="hand" data-hand>${pointer}</span>
-</div>`;
-
-const steps = (title: string, names: readonly string[], way: string) =>
-    `<div data-way="${way}">
-<p>${escapeHtml(title)}</p>
-<ul>
-${names.map((name) => `<li data-step>${escapeHtml(name)}</li>`).join("\n")}
-</ul>
-</div>`;
-
-const start = (c: Copy) => `<div class="desk fork" aria-hidden="true">
-${steps(c.demo_start_own, [c.demo_start_own_1, c.demo_start_own_2], "own")}
-${steps(c.pay_cloud_t, [c.demo_start_cloud_1, c.demo_start_cloud_2], "cloud")}
-<p class="pill" data-end><span class="orb"></span><span>${escapeHtml(c.demo_start_end)}</span></p>
-</div>`;
-
-const scenes = { ask, chore, fast, game, local, pay, say, start, write };
-
-export const demo = (kind: keyof typeof scenes, c: Copy) =>
+export const demo = (kind: Scene, c: Copy) =>
     `<figure class="demo" data-demo="${kind}" data-play="${escapeHtml(c.demo_play)}" data-pause="${escapeHtml(c.demo_pause)}">
 ${scenes[kind](c)}
 <figcaption><span>${escapeHtml(c.demo_note)}.</span> ${escapeHtml(c[`demo_${kind}_alt`])}</figcaption>

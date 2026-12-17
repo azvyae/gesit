@@ -483,64 +483,6 @@ footer .mark g {
 .keys b:last-child {
     background: var(--court);
 }
-.board {
-    --seen: 0;
-    aspect-ratio: 1;
-    border-top: 3px solid var(--ink);
-    display: grid;
-    grid-template-columns: repeat(8, minmax(0, 1fr));
-    grid-template-rows: repeat(8, minmax(0, 1fr));
-    position: relative;
-}
-.board b {
-    position: relative;
-}
-.board b:nth-child(16n + 2),
-.board b:nth-child(16n + 4),
-.board b:nth-child(16n + 6),
-.board b:nth-child(16n + 8),
-.board b:nth-child(16n + 9),
-.board b:nth-child(16n + 11),
-.board b:nth-child(16n + 13),
-.board b:nth-child(16n + 15) {
-    background: var(--court);
-}
-/* What lights up when Gesit sees a move: the square, and a frame around the part it watches. */
-.board b::before,
-.look {
-    inset: 0;
-    opacity: var(--seen);
-    pointer-events: none;
-    position: absolute;
-}
-.board b::before {
-    background: var(--sky);
-    content: "";
-}
-.look {
-    border: var(--stroke) solid var(--sky);
-    z-index: 4;
-}
-.board svg {
-    display: block;
-    height: 100%;
-    padding: 3%;
-    position: relative;
-    width: 100%;
-    z-index: 1;
-}
-.board path {
-    stroke-linejoin: round;
-    stroke-width: 1.8;
-}
-.board .pale {
-    fill: var(--line);
-    stroke: var(--ink);
-}
-.board .dark {
-    fill: var(--ink);
-    stroke: var(--line);
-}
 .folder ul {
     padding: 8px;
 }
@@ -781,8 +723,7 @@ footer .mark g {
 .mail {
     grid-template-rows: auto 1fr auto;
 }
-.mail .win,
-.purse.win {
+.mail .win {
     width: 400px;
 }
 .to {
@@ -803,78 +744,188 @@ footer .mark g {
 .mail .asks {
     visibility: hidden;
 }
-.purse > p:not(.bar-top) {
-    font-weight: 650;
-    padding: 0 16px;
-}
-.packs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 16px;
-}
-.packs li {
-    border: 3px solid var(--ink);
-    border-radius: var(--corner);
-    flex: 1;
-    font: 750 1rem / 1.2 var(--display);
-    padding: 10px 8px;
-    text-align: center;
-    white-space: nowrap;
-}
-.packs [data-pack] {
-    background: var(--mint);
-}
-.purse > .level:not(.bar-top) {
-    border: 3px solid var(--ink);
-    border-radius: var(--corner);
-    height: 30px;
-    margin: 8px 16px 0;
-    padding: 3px;
-}
-.level i {
-    background: var(--court);
-    display: block;
-    height: 100%;
-    width: 90%;
-}
-.uses {
-    padding: 10px 8px;
-}
-.uses li {
-    border-radius: 6px;
-    padding: 7px 8px;
-}
-.fork {
+
+/* An order in the AI app, and the window Gesit works in. They overlap like real windows. */
+.work {
     align-content: center;
-    gap: 28px 20px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0;
     grid-template-rows: auto auto;
     justify-items: stretch;
 }
-.fork div > p {
-    font: 750 1.125rem / 1.2 var(--display);
+.work .win {
+    width: min(330px, 92%);
 }
-.fork ul {
-    display: grid;
-    gap: 12px;
-    margin-top: 16px;
+.chat {
+    padding-bottom: 16px;
 }
-.fork li {
+.chat .mine,
+.chat .reply {
+    border-radius: 14px;
+    margin: 12px 14px 0;
+    padding: 9px 14px;
+    width: fit-content;
+}
+.chat .mine {
+    background: var(--ink);
+    color: var(--line);
+    margin-left: auto;
+}
+.chat .reply {
     background: var(--mint);
-    border: 3px solid var(--mint);
+}
+.sheet {
+    border: 3px solid var(--ink);
+    justify-self: end;
+    margin-top: 18px;
+}
+.sheet li {
+    align-items: center;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.sheet li + li {
+    border-top: 2px solid var(--court-deep);
+}
+.sheet li > * {
+    font-variant-numeric: tabular-nums;
+    padding: 9px 16px;
+}
+.sheet b {
+    border-left: 2px solid var(--court-deep);
+    text-align: right;
+}
+.sheet [data-target] {
+    background: var(--mint);
+}
+
+/* A page in the group of tabs that was given to Gesit. */
+.page.win {
+    width: 430px;
+}
+.tabs {
+    align-items: end;
+    background: var(--court-deep);
+    color: var(--line);
+    display: flex;
+    font-size: 1rem;
+    gap: 14px;
+    padding: 9px 12px 0;
+}
+.tabs > span {
+    padding: 8px 4px;
+    white-space: nowrap;
+}
+.tabs .given {
+    border-bottom: 4px solid var(--held);
+    display: flex;
+    gap: 8px;
+    padding: 0;
+}
+.tabs em {
+    align-self: center;
+    background: var(--held);
+    border-radius: 6px;
+    color: var(--ink);
+    font-style: normal;
+    font-weight: 700;
+    padding: 3px 9px;
+}
+.tabs b {
+    background: var(--line);
+    border-radius: 8px 8px 0 0;
+    color: var(--ink);
+    padding: 8px 14px;
+}
+.page ul {
+    display: grid;
+    gap: 10px;
+    padding: 16px 18px 0;
+}
+.page small,
+.help small,
+.heard-from small {
+    display: block;
+    font-size: 1rem;
+}
+.page li b {
+    border: 2px solid var(--court-deep);
+    border-radius: var(--corner);
+    display: block;
+    font-weight: 600;
+    padding: 6px 12px;
+}
+.page .send {
+    padding: 14px 18px 18px;
+}
+.page .send b {
+    background: var(--court);
+    border-radius: var(--corner);
+    color: var(--line);
+    display: inline-block;
+    padding: 9px 18px;
+}
+
+/* What somebody says above, what helps below. */
+.talk {
+    align-content: center;
+    grid-template-rows: auto auto;
+}
+.heard-from {
+    border-left: var(--stroke) solid var(--mint);
+    padding-left: 16px;
+    width: min(430px, 100%);
+}
+.heard-from p {
+    font-size: 1.1875rem;
+    font-weight: 650;
+    line-height: 1.35;
+    margin-top: 4px;
+}
+.help.win {
+    width: min(430px, 100%);
+}
+.help > div {
+    padding: 14px 18px;
+}
+.help > div + div {
+    border-top: 3px solid var(--mint);
+}
+.help > div p {
+    font-weight: 650;
+    line-height: 1.35;
+    margin-top: 2px;
+}
+
+/* Four sentences and what each one is. Sky goes on to the user's own AI. */
+.sorted {
+    grid-template-rows: auto;
+}
+.sorted ul {
+    align-self: center;
+    display: grid;
+    gap: 22px;
+    width: 100%;
+}
+.sorted li {
+    align-items: center;
+    display: grid;
+    gap: 8px 16px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.sorted b {
+    background: var(--sky);
     border-radius: var(--corner);
     color: var(--ink);
-    font-weight: 650;
-    padding: 13px 14px;
+    line-height: 1.25;
+    padding: 11px 14px;
 }
-.fork [data-way="cloud"] li {
-    background: var(--sky);
-    border-color: var(--sky);
+.sorted .r1 {
+    background: var(--mint);
 }
-.fork .pill {
-    grid-column: 1 / -1;
-    justify-self: center;
+.sorted .r4 {
+    background: none;
+    border: 3px solid var(--line);
+    color: var(--line);
 }
 
 .pain {
@@ -959,6 +1010,9 @@ footer .mark g {
     gap: 44px 72px;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
+.tell > .actions {
+    margin-top: 28px;
+}
 .tell > p {
     margin-top: 20px;
     max-width: 60ch;
@@ -1030,6 +1084,15 @@ footer .mark g {
 .pair > div > .demo {
     margin-top: 28px;
 }
+/* Text beside a picture, when only one of the two has a picture. */
+.pricing .pair > div {
+    align-content: center;
+    display: block;
+    grid-row: auto;
+}
+.pricing .pair > div > p + p {
+    margin-top: 16px;
+}
 .pair > div > .demo:only-child {
     grid-row: 1 / -1;
     margin-top: 0;
@@ -1070,6 +1133,30 @@ footer .mark g {
     font: 850 clamp(1.5rem, 2.6vw, 2.25rem) / 1.1 var(--display);
     gap: 10px 28px;
     margin-top: 16px;
+}
+.plans small {
+    background: var(--held);
+    border-radius: var(--corner);
+    color: var(--ink);
+    font: 700 1rem / 1.2 var(--text);
+    margin-left: 8px;
+    padding: 5px 10px;
+    white-space: nowrap;
+}
+.plans .packs {
+    display: grid;
+    gap: 14px 28px;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+.plans .packs b {
+    display: block;
+    font: 850 clamp(1.5rem, 2.6vw, 2.25rem) / 1.1 var(--display);
+}
+.plans .packs span {
+    display: block;
+    font-size: 1rem;
+    line-height: 1.4;
+    margin-top: 8px;
 }
 .plans ul:not(.price) {
     margin-top: 22px;
@@ -1137,6 +1224,13 @@ footer .mark g {
     gap: 40px 56px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     margin-top: 56px;
+}
+.apps-how > div {
+    min-width: 0;
+}
+.apps-how code {
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 .apps-how h3 {
     font-size: 1.375rem;
@@ -1345,6 +1439,13 @@ table {
     border-collapse: collapse;
     min-width: 30rem;
     width: 100%;
+}
+table:not(:has(tr > :nth-child(3))) {
+    min-width: 0;
+}
+td code {
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 th,
 td {
@@ -1613,6 +1714,9 @@ figcaption {
     margin-top: 32px;
 }
 
+.lined {
+    border-top: var(--stroke) solid var(--line);
+}
 .needs {
     padding-block: var(--gap);
 }
