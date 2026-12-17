@@ -169,7 +169,8 @@ impl Default for Screen {
 pub struct Agent {
     /// Model turns allowed per task.
     pub max_steps: u32,
-    /// `ask` pauses on actions the model marks risky; `auto` runs them.
+    /// `ask` pauses on risky actions; `auto` runs them. What an AI app does
+    /// through `gesit mcp` is asked about either way.
     pub autonomy: Autonomy,
     /// Screenshots kept in the conversation when older ones are dropped.
     pub history_frames: usize,

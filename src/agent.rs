@@ -159,12 +159,33 @@ pub fn opening_words(
     ]
 }
 
+/// Whom a step comes from, which decides whether the user may have turned the
+/// question before a risky one off.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Origin {
+    /// A request the user gave Gesit, and the model or agent it runs for it.
+    Gesit,
+    /// An AI app Gesit did not start, through `gesit mcp`. It is always
+    /// checked: no setting and nothing in its call turns that off.
+    Outside,
+}
+
+/// What came of asking the user about a risky action.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Answer {
+    Yes,
+    No,
+    /// None in time, which counts as no.
+    Late,
+}
+
 pub struct Ctx {
     pub config: Config,
     pub provider: Provider,
     pub hub: Arc<FrameHub>,
     pub desktop: RwLock<Option<Arc<Desktop>>>,
-    /// Set from the tray: run risky actions without asking.
+    /// Set from the tray: run risky actions without asking. Read it through
+    /// [`Ctx::asks`]: it says nothing about what comes from outside.
     pub auto_approve: AtomicBool,
     /// The approval a paused task is waiting for.
     pub pending_confirm: std::sync::Mutex<Option<oneshot::Sender<bool>>>,
@@ -321,8 +342,19 @@ async fn carry_out(ctx: &Ctx, desktop: Option<&Arc<Desktop>>, action: &Action) -
 }
 
 impl Ctx {
-    /// Asks the user to approve a risky action; false on denial or timeout.
-    async fn confirm(&self, events: &mpsc::UnboundedSender<Event>, text: String) -> bool {
+    /// Whether the user is asked before something risky from there.
+    fn asks(&self, origin: Origin) -> bool {
+        match origin {
+            Origin::Outside => true,
+            Origin::Gesit => {
+                self.config.agent.autonomy == crate::config::Autonomy::Ask
+                    && !self.auto_approve.load(Ordering::Relaxed)
+            }
+        }
+    }
+
+    /// Asks the user to approve a risky action.
+    async fn confirm(&self, events: &mpsc::UnboundedSender<Event>, text: String) -> Answer {
         let (tx, rx) = oneshot::channel();
         *self.pending_confirm.lock().unwrap() = Some(tx);
         let caller = self.caller.lock().unwrap().clone();
@@ -332,7 +364,11 @@ impl Ctx {
         };
         let _ = events.send(Event::Confirm(text));
         let wait = Duration::from_secs(self.config.agent.confirm_timeout_s);
-        let answer = matches!(tokio::time::timeout(wait, rx).await, Ok(Ok(true)));
+        let answer = match tokio::time::timeout(wait, rx).await {
+            Ok(Ok(true)) => Answer::Yes,
+            Ok(_) => Answer::No,
+            Err(_) => Answer::Late,
+        };
         self.pending_confirm.lock().unwrap().take();
         answer
     }
@@ -771,6 +807,8 @@ struct TurnOutcome {
     problems: Vec<String>,
     done: Option<String>,
     denied: bool,
+    /// What was denied because nobody answered in time.
+    unanswered: Option<String>,
     aborted: bool,
     first_action_ms: Option<u128>,
     last_action_at: Option<Instant>,
@@ -1168,6 +1206,7 @@ pub async fn run_call(
             // Never changes: there is nothing to guess about a call.
             let (_go, mut gate) = watch::channel(Gate::Go);
             let mut turn = TurnState {
+                origin: Origin::Outside,
                 outcome: TurnOutcome::default(),
                 skipping: false,
                 started: Instant::now(),
@@ -1178,6 +1217,17 @@ pub async fn run_call(
             let outcome = turn.outcome;
             if let Some(text) = outcome.done.clone().filter(|text| !text.is_empty()) {
                 let _ = events.send(Event::Say(text));
+            }
+            if let Some(what) = &outcome.unanswered {
+                let before = match outcome.acted {
+                    0 => String::new(),
+                    1 => " The action before it was done.".into(),
+                    n => format!(" The {n} actions before it were done."),
+                };
+                anyhow::bail!(
+                    "Gesit asked the user to allow this and got no answer within {} s, so neither it nor anything after it was done: {what}.{before} Do not try another way",
+                    ctx.config.agent.confirm_timeout_s
+                );
             }
             if screen {
                 let parts = aftermath(ctx, &outcome, turn.started, hands, shown, events).await?;
@@ -1271,6 +1321,7 @@ async fn run_harness(
                     anyhow::bail!("stopped after {max} turns without finishing");
                 }
                 let mut turn = TurnState {
+                    origin: Origin::Gesit,
                     outcome: TurnOutcome::default(),
                     skipping: false,
                     started: Instant::now(),
@@ -1312,9 +1363,8 @@ async fn run_harness(
                 if !wait_for_go(&mut gate).await {
                     return Ok(None);
                 }
-                let free = ctx.config.agent.autonomy == crate::config::Autonomy::Auto
-                    || ctx.auto_approve.load(Ordering::Relaxed);
-                let yes = free || ctx.confirm(events, what).await;
+                let yes =
+                    !ctx.asks(Origin::Gesit) || ctx.confirm(events, what).await == Answer::Yes;
                 engaged += u32::from(yes);
                 let _ = answer.send(yes);
             }
@@ -1452,6 +1502,7 @@ async fn one_turn(
     };
 
     let mut turn = TurnState {
+        origin: Origin::Gesit,
         outcome: TurnOutcome::default(),
         skipping: false,
         started,
@@ -1495,6 +1546,7 @@ async fn one_turn(
 }
 
 struct TurnState {
+    origin: Origin,
     outcome: TurnOutcome,
     /// After "look", "watch", "screen", a denial or "done", the rest of the
     /// reply is read but not executed.
@@ -1542,6 +1594,7 @@ async fn handle_line(
         execute(
             ctx,
             hands,
+            turn.origin,
             step,
             &mut turn.outcome,
             &mut turn.skipping,
@@ -1555,6 +1608,7 @@ async fn handle_line(
 async fn execute(
     ctx: &Arc<Ctx>,
     hands: Option<&Hands>,
+    origin: Origin,
     step: Step,
     outcome: &mut TurnOutcome,
     skipping: &mut bool,
@@ -1605,6 +1659,15 @@ async fn execute(
             outcome.last_action_at = Some(Instant::now());
             return;
         }
+        // They act later, on a word of the user's, when nobody can tell any
+        // more who set them up.
+        Action::Live { .. } if origin == Origin::Outside => {
+            outcome
+                .problems
+                .push("live commands are agreed on with Gesit itself, not by an AI app".into());
+            *skipping = true;
+            return;
+        }
         _ => {}
     }
 
@@ -1616,8 +1679,7 @@ async fn execute(
         return;
     }
 
-    let asks = ctx.config.agent.autonomy == crate::config::Autonomy::Ask
-        && !ctx.auto_approve.load(Ordering::Relaxed);
+    let asks = ctx.asks(origin);
     // What the model calls risky, and what Gesit finds risky whatever the
     // model called it.
     let mut mark = None;
@@ -1645,12 +1707,14 @@ async fn execute(
             Some(why) => format!("{why} ({})", action.describe()),
             None => action.describe(),
         };
-        if !ctx.confirm(events, text).await {
+        let answer = ctx.confirm(events, text.clone()).await;
+        if answer != Answer::Yes {
             ctx.trail
                 .lock()
                 .unwrap()
                 .note(&action, ctx.picture(), Some("not allowed"));
             outcome.denied = true;
+            outcome.unanswered = (answer == Answer::Late).then_some(text);
             *skipping = true;
             return;
         }
@@ -1757,9 +1821,8 @@ async fn use_browser(
 /// Carries out a live command. False when the user has to be asked first,
 /// which takes the long way round, through the model.
 pub async fn act_live(ctx: &Ctx, action: &Action) -> Result<bool> {
-    let asks = ctx.config.agent.autonomy == crate::config::Autonomy::Ask
-        && !ctx.auto_approve.load(Ordering::Relaxed);
-    if asks && own_reason(ctx, action).is_some() {
+    // Only the user's own requests set them up (see `execute`).
+    if ctx.asks(Origin::Gesit) && own_reason(ctx, action).is_some() {
         return Ok(false);
     }
     let desktop = ctx.desktop.read().await.clone();
@@ -3225,7 +3288,7 @@ pub(crate) mod tests {
             self.ctx.knowledge(front.as_ref(), view, "do it").await
         }
 
-        fn home(&self) -> PathBuf {
+        pub fn home(&self) -> PathBuf {
             self.dir.join("home")
         }
 

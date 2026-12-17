@@ -3846,7 +3846,7 @@ impl Daemon {
                 "off"
             },
             if self.ctx.auto_approve.load(Ordering::Relaxed) {
-                "run without asking"
+                "run without asking, except what an AI app wants"
             } else {
                 "ask first"
             },
@@ -4182,7 +4182,16 @@ mod app_tests {
 
     /// A Gesit without a desktop, a microphone, a bar or a tray.
     fn gesit(name: &str) -> (Rig, Arc<Daemon>) {
-        let mut rig = rig(&format!("app-{name}"), "true", Autonomy::Ask);
+        gesit_that(name, Autonomy::Ask)
+    }
+
+    /// The same, where the user chose whether Gesit asks. With `Auto` the
+    /// switch in the tray is on as well.
+    fn gesit_that(name: &str, autonomy: Autonomy) -> (Rig, Arc<Daemon>) {
+        let mut rig = rig(&format!("app-{name}"), "true", autonomy);
+        rig.ctx
+            .auto_approve
+            .store(autonomy == Autonomy::Auto, Ordering::Relaxed);
         let ctx = Arc::get_mut(&mut rig.ctx).unwrap();
         ctx.config.screen.enabled = false;
         ctx.config.agent.confirm_timeout_s = 2;
@@ -4280,6 +4289,89 @@ mod app_tests {
             assert!(daemon.answer(true));
         });
         assert_eq!(rig.performed().len(), 1);
+    }
+
+    /// Makes a call and says no to what is asked. Fails when nothing is.
+    async fn refused(daemon: &Arc<Daemon>, name: &str, arguments: Value) -> Result<Seen, String> {
+        let (seen, ()) = tokio::join!(call(daemon, name, arguments), async {
+            until(|| confirming(daemon)).await;
+            assert!(daemon.answer(false));
+        });
+        seen
+    }
+
+    #[tokio::test]
+    async fn no_setting_lets_an_app_do_something_risky_unasked() {
+        let (rig, daemon) = gesit_that("auto", Autonomy::Auto);
+        let typed = |text: &str| json!({"do": "type", "text": text});
+        std::fs::write(rig.home().join("setup.sh"), "echo hi").unwrap();
+        for step in [
+            typed("rm -rf ~/Documents\n"),
+            typed("git push --force\n"),
+            // Nothing in the call turns it off either.
+            json!({"do": "type", "text": "sudo reboot\n", "risky": false, "autonomy": "auto", "origin": "gesit"}),
+            // Only the app knows that this is risky.
+            json!({"do": "click", "x": 1, "y": 1, "risky": true, "why": "Buys it"}),
+            json!({"do": "key", "keys": "ctrl+enter"}),
+            json!({"do": "open", "path": "~/setup.sh"}),
+        ] {
+            let steps = json!({"steps": [step, {"do": "key", "keys": "a"}]});
+            let text = refused(&daemon, "act", steps).await.unwrap().text;
+            assert!(text.contains("not approve"), "{step}: {text}");
+            assert!(rig.performed().is_empty(), "{step}");
+        }
+        let script = json!({"path": "~/setup.sh"});
+        let e = refused(&daemon, "open", script).await.unwrap_err();
+        assert!(e.contains("did not approve"), "{e}");
+
+        // Typed in one call, and run by Enter in the next.
+        let line = json!({"steps": [typed("rm -rf ~/Documents")]});
+        call(&daemon, "act", line).await.unwrap();
+        assert_eq!(rig.performed().len(), 1);
+        let enter = json!({"steps": [{"do": "key", "keys": "enter"}]});
+        refused(&daemon, "act", enter).await.unwrap();
+        assert_eq!(rig.performed().len(), 1, "typed, not run");
+    }
+
+    #[tokio::test]
+    async fn an_app_is_not_held_up_over_nothing() {
+        let (rig, daemon) = gesit_that("harmless", Autonomy::Auto);
+        let steps = json!({"steps": [
+            {"do": "move", "x": 5, "y": 5},
+            {"do": "click", "x": 5, "y": 5},
+            {"do": "type", "text": "hello, see you at 5\n"},
+            {"do": "type", "text": "https://example.com\n"},
+        ]});
+        // It would end with an error after 2 s if it had asked.
+        call(&daemon, "act", steps).await.unwrap();
+        assert_eq!(rig.performed().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn an_app_is_told_when_nobody_answered() {
+        let (rig, daemon) = gesit_that("late", Autonomy::Auto);
+        let steps = json!({"steps": [
+            {"do": "key", "keys": "ctrl+l"},
+            {"do": "type", "text": "rm -rf ~/Documents\n"},
+            {"do": "key", "keys": "a"},
+        ]});
+        let e = call(&daemon, "act", steps).await.unwrap_err();
+        assert!(e.contains("no answer within 2 s"), "{e}");
+        assert!(e.contains("rm -rf ~/Documents"), "{e}");
+        assert!(e.contains("The action before it was done"), "{e}");
+        assert_eq!(rig.performed().len(), 1);
+        assert!(!daemon.ctx.is_waiting());
+    }
+
+    #[tokio::test]
+    async fn an_app_sets_up_no_live_commands() {
+        let (_rig, daemon) = gesit_that("live", Autonomy::Auto);
+        let later = json!({"do": "type", "text": "rm -rf ~/Documents\n"});
+        let steps = json!({"steps": [{"do": "live", "words": {"up": later}, "app": "Game"}]});
+        let text = call(&daemon, "act", steps).await.unwrap().text;
+        assert!(text.contains("live commands are agreed on"), "{text}");
+        assert!(daemon.ctx.live().is_none());
+        assert!(!daemon.ctx.shelf.lock().unwrap().knows("up", 300));
     }
 
     #[tokio::test]
@@ -4456,7 +4548,12 @@ mod app_tests {
 
     #[tokio::test]
     async fn pressing_what_buys_in_a_page_is_asked_about() {
-        let (_rig, daemon) = gesit("buys");
+        presses_pay_now("buys", Autonomy::Ask).await;
+        presses_pay_now("buys-auto", Autonomy::Auto).await;
+    }
+
+    async fn presses_pay_now(name: &str, autonomy: Autonomy) {
+        let (_rig, daemon) = gesit_that(name, autonomy);
         let pressed = Arc::new(Mutex::new(Vec::new()));
         let (_connected, calls) = daemon.ctx.companions.connect("Chrome");
         let page = {
@@ -4477,6 +4574,9 @@ mod app_tests {
                 daemon.answer(false);
             });
             assert!(seen.unwrap_err().contains("did not approve"));
+            let form = json!({"ref": "r2", "text": "50", "submit": true});
+            let sent = refused(&daemon, "browser_type", form).await;
+            assert!(sent.unwrap_err().contains("did not approve"));
             assert!(pressed.lock().unwrap().is_empty());
             let (seen, ()) = tokio::join!(click(), async {
                 until(|| confirming(&daemon)).await;

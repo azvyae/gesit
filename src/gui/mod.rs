@@ -107,7 +107,7 @@ const WORDS: Words = if cfg!(target_os = "linux") {
         at_login: "Gesit waits in the tray, ready when you are.",
         listen_later: "Off: Gesit waits until you turn listening on, here or from the tray.",
         keep_running: "Gesit stays in the tray. Off: closing this window quits Gesit.",
-        asks: "Gesit stops and asks before it deletes, sends, buys or changes something that is hard to undo. Answer here, from the tray, or by saying yes or no.",
+        asks: "Gesit stops and asks before it deletes, sends, buys or changes something that is hard to undo. Answer here, from the tray, or by saying yes or no. What an AI app does through Gesit is always asked about.",
         quit: "It stops listening and leaves the tray. Open it again from the application menu.",
     }
 } else {
@@ -115,7 +115,7 @@ const WORDS: Words = if cfg!(target_os = "linux") {
         at_login: "Gesit waits in the background, ready when you are.",
         listen_later: "Off: Gesit waits until you turn listening on, here.",
         keep_running: "Gesit keeps running in the background. Off: closing this window quits Gesit.",
-        asks: "Gesit stops and asks before it deletes, sends, buys or changes something that is hard to undo. Answer here, in the dialog it shows, or by saying yes or no.",
+        asks: "Gesit stops and asks before it deletes, sends, buys or changes something that is hard to undo. Answer here, in the dialog it shows, or by saying yes or no. What an AI app does through Gesit is always asked about.",
         quit: "It stops listening and ends. Open it again like any other application.",
     }
 };
@@ -3351,35 +3351,33 @@ impl Window {
                 "Wait for an answer",
                 "After this long without one, the action is left undone.",
                 |ui| {
-                    ui.add_enabled_ui(asks, |ui| {
-                        let current = config.agent.confirm_timeout_s;
-                        let shown = WAITS
-                            .iter()
-                            .find(|(seconds, _)| *seconds == current)
-                            .map_or_else(
-                                || format!("{current} seconds"),
-                                |(_, label)| (*label).to_string(),
-                            );
-                        let mut picked = None;
-                        egui::ComboBox::from_id_salt("wait")
-                            .selected_text(shown)
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                for (seconds, label) in WAITS {
-                                    if ui.selectable_label(*seconds == current, *label).clicked() {
-                                        picked = Some(*seconds);
-                                    }
+                    let current = config.agent.confirm_timeout_s;
+                    let shown = WAITS
+                        .iter()
+                        .find(|(seconds, _)| *seconds == current)
+                        .map_or_else(
+                            || format!("{current} seconds"),
+                            |(_, label)| (*label).to_string(),
+                        );
+                    let mut picked = None;
+                    egui::ComboBox::from_id_salt("wait")
+                        .selected_text(shown)
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            for (seconds, label) in WAITS {
+                                if ui.selectable_label(*seconds == current, *label).clicked() {
+                                    picked = Some(*seconds);
                                 }
-                            });
-                        if let Some(seconds) = picked
-                            && seconds != current
-                        {
-                            self.set(
-                                &["agent", "confirm_timeout_s"],
-                                Change::Number(seconds as f64),
-                            );
-                        }
-                    });
+                            }
+                        });
+                    if let Some(seconds) = picked
+                        && seconds != current
+                    {
+                        self.set(
+                            &["agent", "confirm_timeout_s"],
+                            Change::Number(seconds as f64),
+                        );
+                    }
                 },
             );
             g.row(

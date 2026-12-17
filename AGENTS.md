@@ -165,6 +165,7 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 - The action protocol, the system prompt and `actions.rs` change together. The prompt test fails if an example stops parsing.
 - Nothing a model wrote in the protocol or in markup reaches the user's eyes: replies go through `Unwrap` (tool-call tags become actions) and what is shown as an answer goes through `actions::prose`. The raw reply is for the log, with `debug` on.
 - Anything the model reads from the screen, files or camera is untrusted data. Risky actions pause for approval; do not add paths around that.
+- What comes through `gesit mcp` carries `Origin::Outside` and is always checked: `autonomy`, the tray switch and the arguments of a call never turn the question off. Ask `Ctx::asks(origin)`, never `config.agent.autonomy` or `auto_approve`. Such a call sets up no live commands, which would act later without that mark.
 - User-facing text is plain and specific: say what happened and what to do next.
 
 ## Website

@@ -417,8 +417,8 @@ pub fn parse_line(line: &str) -> Line {
     }
     let risky = value
         .get("risky")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+        // Some models write it as text.
+        .is_some_and(|v| v == true || v.as_str().is_some_and(|v| v.eq_ignore_ascii_case("true")));
     let why = value
         .get("why")
         .and_then(|v| v.as_str())

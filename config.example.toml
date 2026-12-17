@@ -96,7 +96,8 @@ max_fps = 30           # the most frames a second the desktop is asked for
 
 [agent]
 max_steps = 30         # model turns per task
-autonomy = "ask"       # "ask" pauses on risky actions, "auto" runs them
+autonomy = "ask"       # "ask" pauses on risky actions, "auto" runs them;
+                       # what another AI app does through Gesit is always asked
 history_frames = 4     # screenshots kept in the conversation when older ones
                        # are dropped
 # How many pile up before they are dropped, all the older ones at once. The

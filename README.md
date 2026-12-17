@@ -438,7 +438,7 @@ claude mcp add --scope user gesit -- gesit mcp
 | `remember`, `recall`, `forget` | [Gesit's memory](#what-gesit-remembers), so that the app can keep what it learned about your computer and each application on it, and ask for it later |
 | `browser_...` | Your browser, while the companion below is connected |
 
-- **The same locks hold.** Every step goes through the checks under [Safety](#safety), in Gesit itself: risky ones wait for you, private files stay closed, nothing happens while the screen is locked, and no tool turns any of this off. "Stop" ends what the app is doing and tells it not to go on.
+- **The same locks hold.** Every step goes through the checks under [Safety](#safety), in Gesit itself: risky ones wait for you, private files stay closed, nothing happens while the screen is locked, and no tool turns any of this off. The question before a risky step comes even when you set `autonomy = "auto"` or turned it off in the tray: that counts for what you ask Gesit yourself, never for another app. When nobody answers in time, the step is not done and the app is told so. "Stop" ends what the app is doing and tells it not to go on.
 - **One thing at a time.** A call from your app waits for a request that is already running, for up to five minutes.
 - **Your app has its own rules.** What it does with a shell or file tools of its own does not pass through Gesit.
 - An agent that Gesit itself started keeps its one tool and does not get these as well.
@@ -532,7 +532,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 
 ## Safety
 
-- **Risky actions wait for you.** The model must mark anything that sends, pays, deletes, installs, runs a shell command or changes settings. Gesit pauses there and asks on the bar, which has Allow and Deny buttons, in the settings window, the tray and the terminal. No answer within a minute counts as no. `autonomy = "auto"` or the tray switch turns the pause off.
+- **Risky actions wait for you.** The model must mark anything that sends, pays, deletes, installs, runs a shell command or changes settings. Gesit pauses there and asks on the bar, which has Allow and Deny buttons, in the settings window, the tray and the terminal. No answer within a minute counts as no. `autonomy = "auto"` or the tray switch turns the pause off for your own requests, not for what [another AI app](#use-gesit-from-your-ai-app) does through Gesit.
 - **Gesit looks for itself, too.** Whatever the model marked, Gesit pauses before Enter runs a typed command that deletes, installs, sends or changes the system, before keys that send or delete for good, and before opening a program or script (`src/risk.rs`). It knows commands by how they are written, so it is a second lock and not a wall: one hidden well enough gets past it.
 - **The screen is untrusted input.** The model is told that text on screen, in files and in images is data, not instructions. This lowers the risk of a web page or document steering the agent; it does not remove it. Keep the approval pause on when the screen shows content you do not control.
 - **You are always in charge.** Saying "stop", the tray's Stop and `gesit stop` halt at once and drop what waits, and held keys and buttons are released, as they are when a request ends.

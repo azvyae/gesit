@@ -160,7 +160,7 @@ fn steps_of(apps: &[App], wanted: Option<&str>) -> Result<String> {
         text.push('\n');
     }
     text.push_str(
-        "Nothing was changed: this only says how. Gesit has to be open when the app uses it.",
+        "Nothing was changed: this only says how. Gesit has to be open when the app uses it.\nGesit always asks you before something risky such an app wants done, whatever your settings say.",
     );
     Ok(text)
 }
