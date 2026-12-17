@@ -22,7 +22,7 @@ gesit route "go left" --app 2048 --commands left,right  # what the local router 
 gesit mcp                       # Gesit's tools for any AI app, over stdio; needs a running Gesit
 gesit setup --mcp [app]         # prints, never runs, how that is registered in each AI app
 gesit setup --browser chrome    # writes that browser's native messaging manifest and prints how to load the companion (ask first: it is the user's real browser)
-node --test companion/          # the companion's plain logic
+node --test companion/*.test.js  # the companion's plain logic
 node companion/try-in-chrome.js <empty folder>  # the companion in a headless Chrome with a throwaway profile, through the debug build's `browser-host`; reaches no running Gesit
 gesit setup --router            # downloads the local router's model (410 MB) and prints its licence; turns nothing on
 gesit overlay-preview <dir>     # draws the on-screen bar's moments to JPEG files, in every theme: look at them after changing its drawing

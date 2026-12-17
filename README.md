@@ -625,7 +625,7 @@ For macOS and Windows see [Build](#build). On Linux:
 ```sh
 cargo test                                   # no desktop or network needed
 cargo clippy --all-targets -- -D warnings
-node --test companion/                       # the browser companion's own tests
+node --test companion/*.test.js               # the browser companion's own tests
 ```
 
 [`AGENTS.md`](AGENTS.md) has the layout and conventions.
