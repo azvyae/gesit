@@ -67,6 +67,58 @@ describe.each([...locales])("page in %s", (locale) => {
         ]);
     });
 
+    test("plays along in a game, with a labelled picture of it", async () => {
+        const c = copy[locale];
+        const html = await page(locale);
+        const block = html.match(
+            /<section class="feature f4" id="feature-4">.+?<\/section>/s,
+        )?.[0];
+        for (const slot of ["h2", "p1", "p2", "way1", "way2"] as const) {
+            expect(c[`f4_${slot}`].length, slot).toBeGreaterThan(20);
+            expect(block).toContain(c[`f4_${slot}`]);
+        }
+        expect(block).toContain(`<figure class="demo" data-demo="game"`);
+        expect(block).toContain(
+            `<figcaption><span>${c.demo_note}.</span> ${c.demo_game_alt}</figcaption>`,
+        );
+        expect(block).toContain(`</i>${c.demo_game_app}</p>`);
+        const heard = block
+            ?.match(/data-words>(.+?)<\/span><\/p>/)?.[1]
+            ?.replace(/<[^>]+>/g, "");
+        expect(heard).toBe(c.demo_game_say);
+    });
+
+    test("the board without a script shows how the game stands at the end", async () => {
+        const html = await page(locale);
+        const board = html.match(/<div class="board">(.+?)<\/div>/s)?.[1] ?? "";
+        const taken = new Map(
+            [...board.matchAll(/data-at="(\w\d)">(<svg class="(\w+)")?/g)].map(
+                (m) => [m[1], m[3]],
+            ),
+        );
+        expect(taken.size).toBe(64);
+        // Every piece the animation moves stands where its move ends, and left the square it came from.
+        for (const [from, to, side] of [
+            ["e7", "e5", "dark"],
+            ["g1", "f3", "pale"],
+            ["b8", "c6", "dark"],
+            ["f1", "b5", "pale"],
+        ]) {
+            expect(taken.get(from), from).toBeUndefined();
+            expect(taken.get(to), to).toBe(side);
+        }
+    });
+
+    test("the guide about games shows the game", async () => {
+        const slug = {
+            en: "ai-that-plays-games-with-you",
+            id: "ai-yang-bisa-main-game",
+        }[locale];
+        expect(await read(`${guidePath(locale, slug)}.html`)).toContain(
+            'data-demo="game"',
+        );
+    });
+
     test("offers exactly the files a release has", async () => {
         const html = await page(locale);
         const workflow = await Promise.all(

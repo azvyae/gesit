@@ -74,6 +74,49 @@ impl Drop for Open<'_> {
 fn tool() -> Value {
     let text = |about: &str| json!({"type": "string", "description": about});
     let number = |about: &str| json!({"type": "number", "description": about});
+    // By itself: one `json!` can only be nested so deep.
+    let mut of_a_step = json!({
+        "do": {
+            "type": "string",
+            "enum": ["click", "move", "drag", "scroll", "type", "key", "hold", "release", "turn", "pad", "watch", "wait", "look", "screen", "say", "done", "open", "find", "read", "remember", "forget", "set"],
+        },
+        "x": number("Pixels from the left of the newest screenshot."),
+        "y": number("Pixels from the top of the newest screenshot."),
+        "to_x": number("drag: where to."),
+        "to_y": number("drag: where to."),
+        "button": {"type": "string", "enum": ["left", "right", "middle"]},
+        "count": {"type": "integer", "description": "click: 2 for a double click."},
+        "dx": {"type": "integer", "description": "scroll: wheel notches sideways. turn: pixels to the right."},
+        "dy": {"type": "integer", "description": "scroll: wheel notches, positive is down. turn: pixels down."},
+        "w": number("watch: how wide the part to watch is."),
+        "h": number("watch: how high it is."),
+        "s": number("watch: the longest wait, in seconds."),
+        "text": text("type, say, done, remember, forget: the words."),
+        "keys": text("key, hold, release: such as ctrl+l."),
+        "ms": {"type": "integer", "description": "key, click, pad: how long to keep it down. wait: how long."},
+        "app": text("open: an application."),
+        "path": text("open, read: a file or folder."),
+        "url": text("open: a web address."),
+        "name": text("find: part of a file's name."),
+        "words": text("remember: names as they are spelled."),
+        "what": text("set: which setting."),
+        "to": text("set: its new value."),
+        "risky": {"type": "boolean", "description": "True for anything that sends, pays, deletes, installs or runs a command: the user is asked first."},
+        "why": text("What a risky action does, in a few words."),
+    });
+    let stick = json!({
+        "type": "array",
+        "items": {"type": "number"},
+        "minItems": 2,
+        "maxItems": 2,
+        "description": "pad: this stick, to the right and down, each from -1 to 1.",
+    });
+    of_a_step["left"] = stick.clone();
+    of_a_step["right"] = stick;
+    of_a_step["lt"] = number("pad: the left trigger, from 0 to 1.");
+    of_a_step["rt"] = number("pad: the right trigger, from 0 to 1.");
+    of_a_step["press"] = text("pad: buttons, such as a+rb.");
+    of_a_step["n"] = json!({"type": "integer", "description": "screen: which one, from 1."});
     json!({
         "name": "act",
         "title": "Act on the desktop",
@@ -86,32 +129,7 @@ fn tool() -> Value {
                     "description": "The actions, in order. {\"do\":\"look\"} only takes a screenshot.",
                     "items": {
                         "type": "object",
-                        "properties": {
-                            "do": {
-                                "type": "string",
-                                "enum": ["click", "move", "drag", "scroll", "type", "key", "wait", "look", "say", "done", "open", "find", "read", "remember", "forget", "set"],
-                            },
-                            "x": number("Pixels from the left of the newest screenshot."),
-                            "y": number("Pixels from the top of the newest screenshot."),
-                            "to_x": number("drag: where to."),
-                            "to_y": number("drag: where to."),
-                            "button": {"type": "string", "enum": ["left", "right", "middle"]},
-                            "count": {"type": "integer", "description": "click: 2 for a double click."},
-                            "dx": {"type": "integer"},
-                            "dy": {"type": "integer", "description": "scroll: wheel notches, positive is down."},
-                            "text": text("type, say, done, remember, forget: the words."),
-                            "keys": text("key: such as ctrl+l."),
-                            "ms": {"type": "integer"},
-                            "app": text("open: an application."),
-                            "path": text("open, read: a file or folder."),
-                            "url": text("open: a web address."),
-                            "name": text("find: part of a file's name."),
-                            "words": text("remember: names as they are spelled."),
-                            "what": text("set: which setting."),
-                            "to": text("set: its new value."),
-                            "risky": {"type": "boolean", "description": "True for anything that sends, pays, deletes, installs or runs a command: the user is asked first."},
-                            "why": text("What a risky action does, in a few words."),
-                        },
+                        "properties": of_a_step,
                         "required": ["do"],
                     },
                 },

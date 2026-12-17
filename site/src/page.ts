@@ -98,11 +98,11 @@ ${files
 <p class="note">${inline(c[`dl_${key}_note`])}</p>
 </article>`;
 
-/** One of the three promises: what hurts, the way out, and a picture of it. */
+/** One of the four promises: what hurts, the way out, and a picture of it. */
 const feature = (
     c: Copy,
-    n: 1 | 2 | 3,
-    kind: "chore" | "ask" | "local",
+    n: 1 | 2 | 3 | 4,
+    kind: "chore" | "ask" | "local" | "game",
     extra = "",
 ) => `<section class="feature f${n}" id="feature-${n}">
 <div class="wrap">
@@ -240,6 +240,7 @@ ${list([c.ctl_1, c.ctl_2, c.ctl_3])}
 </ul>`,
 )}
 ${feature(c, 3, "local")}
+${feature(c, 4, "game")}
 </div>
 ${apps(c)}
 <section class="use wrap" id="use">

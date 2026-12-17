@@ -1,6 +1,6 @@
 [package]
 name = "gesit"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A fast, model-agnostic desktop agent: say or type what you want, it sees the screen and acts"
@@ -56,6 +56,9 @@ whisper-rs-sys = { version = "0.15", optional = true }
 # portal, and shows itself through D-Bus and X11: all pure Rust.
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "remote_desktop", "screencast"] }
+# The game controller, as a virtual one the kernel makes (/dev/uinput). Pure
+# Rust, nothing is needed to build.
+evdev = "0.13"
 # On zbus's own runtime, not tokio: the settings window's accessibility bridge
 # shares that zbus and runs outside any tokio runtime.
 ksni = { version = "0.3", default-features = false, features = ["async-io"] }
@@ -74,6 +77,11 @@ rustix = { version = "1", features = ["process"] }
 cpal = "0.18"
 enigo = { version = "0.6", default-features = false }
 xcap = { version = "0.10", default-features = false }
+
+# The game controller on Windows, through the ViGEmBus driver where that is
+# installed. Pure Rust; the driver is looked for at run time.
+[target.'cfg(windows)'.dependencies]
+vigem-client = "0.1"
 
 [profile.release]
 opt-level = 3

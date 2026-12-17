@@ -14,6 +14,8 @@ cargo clippy --all-targets --no-default-features --target x86_64-pc-windows-gnu 
 cargo clippy --all-targets --features vulkan -- -D warnings   # Whisper on the graphics card; needs libvulkan-dev and glslc. Heavy: ask first
 ./install.sh                    # release build + install to ~/.local/bin + gesit setup
 gesit doctor                    # checks the runtime tools on this machine
+gesit screens --reshare         # drops the saved portal token and has the desktop ask which screens to share (ask first)
+gesit setup --pad               # prints, never runs, what lets Gesit add a game controller
 gesit transcribe file.wav       # speech to text on a 16 kHz mono WAV, with timing; no microphone needed
 gesit transcribe file.wav --words up,down  # the same for live commands: each word that would have been acted on
 gesit overlay-preview <dir>     # draws the on-screen bar's moments to JPEG files, in every theme: look at them after changing its drawing
@@ -30,13 +32,15 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 | `src/daemon.rs` | The background process: tray, socket, the one running task, voice loop |
 | `src/agent.rs` | The request loop: stream the reply, run actions as lines complete, wait for the screen to settle |
 | `src/actions.rs` | The JSON-lines action protocol, the unwrapping of actions a model wrote as tool-call tags (`Unwrap`), and coordinate mapping |
-| `src/desktop.rs` | Linux: XDG portal session, screen stream (through `gst-launch-1.0`) and pointer/keyboard input |
+| `src/desktop.rs` | Linux: XDG portal session, one stream for each shared screen (through `gst-launch-1.0`) and pointer/keyboard input |
 | `src/desktop_native.rs` | Windows and macOS: the same interface as `desktop.rs`, over `xcap` (screen) and `enigo` (input) |
+| `src/pad.rs` | The game controller (`pad`): reading and checking the action, and the virtual Xbox 360 pad, through uinput on Linux and ViGEmBus on Windows; macOS has none |
 | `src/mic.rs`, `src/mic_native.rs` | The microphone: `pw-record` on Linux, `cpal` elsewhere |
 | `src/resample.rs` | Any microphone format to 16 kHz mono frames (used off Linux, tested everywhere) |
 | `src/os.rs` | What each system does its own way with its own tools: notifications, the approval question, opening a file, light or dark, the lock check, fallback fonts, hiding console windows |
 | `src/pipe.rs` | The connection between the command, the settings window and the daemon: a Unix socket, or a named pipe on Windows |
-| `src/frames.rs` | Newest-frame store, change detection, settle rule, JPEG |
+| `src/frames.rs` | Newest-frame store, change detection, the settle rule and its exception for a screen that never rests (`is_moving`), waiting for a part of the screen to change (`wait_changed`), comparing less while nobody needs it (`attend`), several screens into one store (`Feed`), JPEG |
+| `src/front.rs` | The window in front, by its title and application: Windows, macOS and X11; Wayland does not say |
 | `src/voice.rs` | Speech detection with the early-pause event, WAV, the OpenAI-compatible speech-to-text client |
 | `src/stt.rs` | Speech to text: the engine choice, whisper.cpp in process (`local-stt` feature), model catalogue and download, transcript cleaning, wake word |
 | `src/sidecar.rs` | Speech engines that run as their own program: download, unpack, start on 127.0.0.1, wait for health; the record that lets a server be taken over or stopped (`Record`, `reap`) |
@@ -65,7 +69,7 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 
 ## Conventions
 
-- One native build dependency, and only one: whisper.cpp, through `whisper-rs`, behind the default `local-stt` feature. It is what lets voice work with nothing configured; it costs cmake and a C++ compiler at build time. `.cargo/config.toml` makes it use the bindings shipped with the crate, so libclang is not needed. Everything else builds without system libraries or headers: capture and audio go through tools a desktop already has (`gst-launch-1.0`, `pw-record`, `notify-send`), and on Windows and macOS through three crates that need nothing installed (`xcap`, `enigo`, `cpal`); D-Bus, TLS, X11 (`x11rb`) and the settings window (`eframe`, which opens the desktop's GL and Wayland libraries at run time) are pure Rust. Qwen3-ASR and Parakeet run in their makers' own servers, downloaded as programs, never linked.
+- One native build dependency, and only one: whisper.cpp, through `whisper-rs`, behind the default `local-stt` feature. It is what lets voice work with nothing configured; it costs cmake and a C++ compiler at build time. `.cargo/config.toml` makes it use the bindings shipped with the crate, so libclang is not needed. Everything else builds without system libraries or headers: capture and audio go through tools a desktop already has (`gst-launch-1.0`, `pw-record`, `notify-send`), and on Windows and macOS through three crates that need nothing installed (`xcap`, `enigo`, `cpal`); the game controller is pure Rust as well (`evdev`, `vigem-client`); D-Bus, TLS, X11 (`x11rb`) and the settings window (`eframe`, which opens the desktop's GL and Wayland libraries at run time) are pure Rust. Qwen3-ASR and Parakeet run in their makers' own servers, downloaded as programs, never linked.
 - The product is the menu entry: opened from the application menu, Gesit must end up in the tray, sharing the screen and listening, with its settings window open, no terminal and no further setup. Anything that only works from a shell (an exported key, a PATH entry) is a bug there; `config::env_var` and `~/.config/gesit/env` exist for that reason.
 - Two processes, one binary: the daemon (tray, bar, voice, agent) and the settings window (`gesit settings`). The window only reads and writes the config file and talks to the daemon over the socket; closing it must never stop the daemon unless `app.close_to_tray` is false.
 - The bar must not disturb the work: it takes no input except on the Allow and Deny buttons of a question that is waiting (`Timeline::asking`; the task that asked is blocked for as long, so the model cannot press them itself), shrinks to a dot while Gesit acts, and its zone is left out of the screen-settled check (`FrameHub::ignore`). The system prompt tells the model the bar is not part of any application.
@@ -94,6 +98,13 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 - The bar's scale comes from `Xft.dpi`, which the desktop sets a moment after login. A bar opened before that guesses 1x: `overlay::run` waits briefly for the value before the first thing it shows and reads it again at every show (`Bar::rescale`). Do not cache the scale anywhere else.
 - The speech detector learns the room's noise (`voice::NoiseFloor`): never compare the microphone level with the fixed threshold alone, a steady hiss above it is speech that never ends.
 - A speech engine that is downloaded as a program is a fixed release with a SHA-256 where its makers publish fixed releases (`parakeet.rs`); bump the version, sizes and checksums together.
+- The hub compares every frame only while somebody needs it: while anyone waits on it, and for as long as `FrameHub::attend` asked (a request, a live command). Otherwise the newest frame is put aside and compared when it is asked for, so `latest()` is never stale and a video the user watches costs next to nothing. New code that reacts to changes must wait through the hub or call `attend`.
+- Waiting is for an event, never for a guessed time: `watch` wakes on the hub's channel, and no loop polls the screen.
+- What `hold` keeps down is in `Desktop::held` and, for the risk check, in `risk::Watch::held`. `Ctx::let_go` empties both and puts the game controller to rest; it runs at the end of every task, at a stop and when live commands end. A new way to end a task must call it.
+- One screen at a time is seen and acted on. Both `Desktop` types give the same `image`, `screens` and `show`, and coordinates always belong to the active screen. Only its frames reach the hub; on Linux the other screens' captures keep their newest frame uncompared, and elsewhere the other screens are not read at all. The bar's zone counts only while its own screen is active (`Feed::place_bar`).
+- The game controller is made by the first `pad` action and kept for the life of the daemon (`Ctx::pad`): one that comes and goes confuses games. `unplug` runs at the end of `daemon::run`, since on Windows the driver keeps a controller whose program did not take it away.
+- Gesit never asks for the administrator password and never runs `sudo`. What needs it is printed for the user to run (`setup::pad_steps`).
+- The capture rate is a wish put to the compositor (`max-framerate` in the pipeline's caps), never a `videorate` element, which could drop the final state.
 - No `unsafe`.
 - Logic lives in pure functions with unit tests (parsers, the settle rule, speech detection, request bodies); code that needs a desktop or a network stays thin around them.
 - The action protocol, the system prompt and `actions.rs` change together. The prompt test fails if an example stops parsing.

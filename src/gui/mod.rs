@@ -706,6 +706,7 @@ fn flatten(image: &egui::ColorImage) -> crate::frames::Frame {
         width: image.size[0] as u32,
         height: image.size[1] as u32,
         rgb,
+        bar: None,
     }
 }
 

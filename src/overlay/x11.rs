@@ -38,6 +38,46 @@ pub struct Monitor {
     pub height: i32,
 }
 
+/// The primary monitor, or the first one where none is. None when none is
+/// reported.
+fn primary(conn: &RustConnection, root: u32) -> Option<Monitor> {
+    let monitors = conn
+        .randr_get_monitors(root, true)
+        .ok()?
+        .reply()
+        .ok()?
+        .monitors;
+    monitors
+        .iter()
+        .find(|m| m.primary)
+        .or_else(|| monitors.first())
+        .map(|m| Monitor {
+            x: m.x as i32,
+            y: m.y as i32,
+            width: m.width as i32,
+            height: m.height as i32,
+        })
+}
+
+/// The monitor the bar is drawn on, asked of the display now. None without
+/// an X11 display, where there is no bar either.
+pub fn bar_monitor() -> Option<Monitor> {
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    primary(&conn, conn.setup().roots.get(screen)?.root)
+}
+
+/// Whether a screen with this place and size, in the desktop's own units, is
+/// that monitor. X11 may count in finer units, the same for every monitor.
+pub fn is_monitor((x, y): (i32, i32), (width, height): (i32, i32), monitor: Monitor) -> bool {
+    if width <= 0 || monitor.width <= 0 {
+        return false;
+    }
+    let scale = f64::from(monitor.width) / f64::from(width);
+    [(x, monitor.x), (y, monitor.y), (height, monitor.height)]
+        .iter()
+        .all(|&(ours, theirs)| (f64::from(ours) * scale - f64::from(theirs)).abs() <= 8.0)
+}
+
 /// Where the window goes on a monitor: its top left corner, and the part of
 /// the monitor it covers.
 pub fn place(
@@ -278,23 +318,7 @@ impl Bar {
 
     /// The monitor the bar belongs on: the primary one.
     fn monitor(&self) -> Monitor {
-        let monitors = self
-            .conn
-            .randr_get_monitors(self.root, true)
-            .ok()
-            .and_then(|cookie| cookie.reply().ok())
-            .map(|reply| reply.monitors)
-            .unwrap_or_default();
-        monitors
-            .iter()
-            .find(|m| m.primary)
-            .or_else(|| monitors.first())
-            .map_or(self.screen, |m| Monitor {
-                x: m.x as i32,
-                y: m.y as i32,
-                width: m.width as i32,
-                height: m.height as i32,
-            })
+        primary(&self.conn, self.root).unwrap_or(self.screen)
     }
 
     /// Puts the window on the screen, where the primary monitor is now.
@@ -427,6 +451,24 @@ mod tests {
         width: 5120,
         height: 2880,
     };
+
+    #[test]
+    fn the_monitor_of_the_bar_is_found_among_the_shared_screens() {
+        // A laptop at twice the size, left of a monitor of the same size.
+        let monitor = Monitor {
+            x: 2560,
+            y: 0,
+            width: 3840,
+            height: 2160,
+        };
+        assert!(!is_monitor((0, 0), (1280, 800), monitor));
+        assert!(is_monitor((1280, 0), (1920, 1080), monitor));
+        // Counted in the same units as the desktop's.
+        assert!(is_monitor((2560, 0), (3840, 2160), monitor));
+        // The same size somewhere else, and nothing at all.
+        assert!(!is_monitor((0, 0), (3840, 2160), monitor));
+        assert!(!is_monitor((0, 0), (0, 0), monitor));
+    }
 
     #[test]
     fn the_scale_comes_from_the_dpi_and_stays_sane() {

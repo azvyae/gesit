@@ -9,7 +9,7 @@
 mod paint;
 mod text;
 #[cfg(target_os = "linux")]
-mod x11;
+pub mod x11;
 #[cfg(not(target_os = "linux"))]
 #[path = "no_window.rs"]
 mod x11;
@@ -919,6 +919,7 @@ pub fn preview(dir: &std::path::Path) -> Result<()> {
                     width: canvas.width as u32,
                     height: canvas.height as u32,
                     rgb: canvas.over(backdrop),
+                    bar: None,
                 };
                 let file = dir.join(format!("bar-{}-{name}-{ground}-{scale}x.jpg", theme.key()));
                 std::fs::write(&file, crate::frames::encode_jpeg(&frame, 95)?)?;

@@ -2,6 +2,7 @@
 //! request never waits for a capture, and frame differences tell the agent
 //! when the screen has stopped changing instead of sleeping a fixed time.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,20 @@ use tokio::sync::watch;
 /// A fraction of sampled pixels above this counts as a real change. A
 /// blinking caret or a clock tick stays below it.
 pub const SIGNIFICANT_CHANGE: f32 = 0.0004;
+/// The same for one part of the screen that is watched for an event: more
+/// than a hover or a caret there, less than a piece moved on a board.
+pub const WATCH_CHANGE: f32 = 0.01;
+
+/// Changes that follow each other within this time are one movement.
+const MOVING_GAP: Duration = Duration::from_millis(250);
+/// A screen that has been moving for this long does not come to rest by
+/// itself: a game, a video.
+const MOVING_FOR: Duration = Duration::from_millis(800);
+/// How often frames are compared while nobody needs to know.
+const UNATTENDED_GAP: Duration = Duration::from_millis(250);
+/// A look at the screen older than this may miss what is on it now, where
+/// the screen is looked at every so often (see [`FrameHub::looked`]).
+const OLD_LOOK: Duration = Duration::from_millis(450);
 
 pub struct Frame {
     pub seq: u64,
@@ -17,6 +32,8 @@ pub struct Frame {
     pub height: u32,
     /// Packed RGB, `width * height * 3` bytes.
     pub rgb: Vec<u8>,
+    /// Where Gesit's own bar was on it, if it was.
+    pub bar: Option<Zone>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -25,18 +42,43 @@ pub struct HubState {
     pub seq: u64,
     /// When the screen last changed significantly.
     pub last_change: Instant,
+    /// When the changes began that have followed each other closely up to
+    /// `last_change`.
+    pub moving_since: Option<Instant>,
 }
 
 /// A part of the screen, as fractions of its width and height: left, top,
 /// right, bottom.
 pub type Zone = [f32; 4];
 
+/// The newest frame that came while nobody needed to know what changed,
+/// kept as it came. Its buffer stays and is used for the next one.
+#[derive(Default)]
+struct Pending {
+    width: u32,
+    height: u32,
+    rgb: Vec<u8>,
+    /// When it came. None when there is nothing to compare.
+    at: Option<Instant>,
+    /// When a frame was last compared.
+    compared: Option<Instant>,
+}
+
 pub struct FrameHub {
     latest: Mutex<Option<Arc<Frame>>>,
+    /// Also keeps two threads from comparing at the same time.
+    pending: Mutex<Pending>,
+    /// Somebody needs to know about every change until then.
+    attention: Mutex<Instant>,
+    /// When the screen was last looked at, where that happens every so
+    /// often. None where every change arrives by itself.
+    looked: Mutex<Option<Instant>>,
     state: watch::Sender<HubState>,
     /// Where Gesit's own bar is drawn while it shows. Its animation is not
     /// the screen changing, and must not keep the screen from settling.
     ignored: Mutex<Option<Zone>>,
+    /// False while the frames come from a screen the bar is not on.
+    bar_here: AtomicBool,
 }
 
 impl FrameHub {
@@ -45,11 +87,16 @@ impl FrameHub {
         let (state, _) = watch::channel(HubState {
             seq: 0,
             last_change: now,
+            moving_since: None,
         });
         Arc::new(Self {
             latest: Mutex::new(None),
+            pending: Mutex::default(),
+            attention: Mutex::new(now),
+            looked: Mutex::new(None),
             state,
             ignored: Mutex::new(None),
+            bar_here: AtomicBool::new(true),
         })
     }
 
@@ -58,7 +105,26 @@ impl FrameHub {
         *self.ignored.lock().unwrap() = zone;
     }
 
+    /// Says whether the bar is on the screen the frames come from. It is on
+    /// one monitor only; on any other one its place is like the rest.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn bar_is_here(&self, here: bool) {
+        self.bar_here.store(here, Ordering::Relaxed);
+    }
+
+    /// The part of this screen whose changes do not count.
+    fn bar(&self) -> Option<Zone> {
+        let here = self.bar_here.load(Ordering::Relaxed);
+        self.ignored.lock().unwrap().filter(|_| here)
+    }
+
+    /// The newest frame there is.
     pub fn latest(&self) -> Option<Arc<Frame>> {
+        self.fold();
+        self.stored()
+    }
+
+    fn stored(&self) -> Option<Arc<Frame>> {
         self.latest.lock().unwrap().clone()
     }
 
@@ -66,16 +132,72 @@ impl FrameHub {
         *self.state.borrow()
     }
 
+    /// Asks for every change to be noticed for this long. Otherwise frames
+    /// are compared a few times a second only, which is what keeps the
+    /// processor free while the user merely watches a video.
+    pub fn attend(&self, for_how_long: Duration) {
+        let until = Instant::now() + for_how_long;
+        {
+            let mut attention = self.attention.lock().unwrap();
+            *attention = until.max(*attention);
+        }
+        self.fold();
+    }
+
+    /// Whether somebody needs to know about every change: for the time
+    /// asked for, and as long as anybody waits for one.
+    pub fn attended(&self) -> bool {
+        self.state.receiver_count() > 0 || *self.attention.lock().unwrap() > Instant::now()
+    }
+
+    /// Notes that the screen was looked at just now, for systems where that
+    /// happens every so often instead of whenever something changes.
+    #[cfg(any(not(target_os = "linux"), test))]
+    pub fn looked(&self) {
+        *self.looked.lock().unwrap() = Some(Instant::now());
+    }
+
     /// Takes a freshly captured frame. `rgb` is swapped with a buffer of the
     /// same size when the frame is kept: the one of the frame it replaces,
-    /// unless somebody still looks at that. Its content is left as it was.
+    /// unless somebody still looks at that. What is in it then is of no use.
     pub fn offer(&self, width: u32, height: u32, rgb: &mut Vec<u8>) {
         let now = Instant::now();
-        let previous = self.latest();
+        let mut pending = self.pending.lock().unwrap();
+        let just_compared = pending
+            .compared
+            .is_some_and(|at| now.duration_since(at) < UNATTENDED_GAP);
+        // Asked while the slot is held, so that whoever starts to wait finds
+        // this frame there or makes the next one be compared.
+        if just_compared && !self.attended() {
+            pending.rgb.resize(rgb.len(), 0);
+            std::mem::swap(&mut pending.rgb, rgb);
+            (pending.width, pending.height) = (width, height);
+            pending.at = Some(now);
+            return;
+        }
+        pending.at = None;
+        pending.compared = Some(now);
+        self.keep(width, height, rgb, now);
+    }
+
+    /// Compares the frame that was put aside, if there is one.
+    fn fold(&self) {
+        let mut pending = self.pending.lock().unwrap();
+        if let Some(at) = pending.at.take() {
+            pending.compared = Some(at);
+            let (width, height) = (pending.width, pending.height);
+            self.keep(width, height, &mut pending.rgb, at);
+        }
+    }
+
+    /// Compares a frame that came at `now` with the newest one and keeps it
+    /// if it differs. Called with the pending slot held.
+    fn keep(&self, width: u32, height: u32, rgb: &mut Vec<u8>, now: Instant) {
+        let previous = self.stored();
+        let bar = self.bar();
         let fraction = match &previous {
             Some(prev) if prev.width == width && prev.height == height => {
-                let ignored = *self.ignored.lock().unwrap();
-                changed_fraction(&prev.rgb, rgb, width, height, ignored)
+                changed_fraction(&prev.rgb, rgb, width, height, bar)
             }
             _ => 1.0,
         };
@@ -89,6 +211,7 @@ impl FrameHub {
                 width,
                 height,
                 rgb: kept,
+                bar,
             };
             drop(previous);
             let old = self.latest.lock().unwrap().replace(Arc::new(frame));
@@ -99,22 +222,32 @@ impl FrameHub {
                 .unwrap_or_else(|| vec![0; size]);
         }
         if fraction > SIGNIFICANT_CHANGE {
+            state.moving_since = Some(movement_start(&state, now));
             state.last_change = now;
         }
         self.state.send_replace(state);
     }
 
-    /// Waits for the first frame after startup.
+    /// Waits for the first frame after startup. Later it returns at once,
+    /// unless the last look at the screen is too old to answer with.
     pub async fn wait_first(&self, max: Duration) -> Option<Arc<Frame>> {
         let mut rx = self.state.subscribe();
-        let deadline = tokio::time::Instant::now() + max;
-        while self.latest().is_none() {
+        self.fold();
+        let now = tokio::time::Instant::now();
+        let deadline = now + max;
+        while self.stored().is_none() {
             if tokio::time::timeout_at(deadline, rx.changed())
                 .await
                 .is_err()
             {
                 break;
             }
+        }
+        let old = matches!(*self.looked.lock().unwrap(), Some(at) if at.elapsed() > OLD_LOOK);
+        if old {
+            rx.mark_unchanged();
+            // Waiting is what makes the screen be looked at again.
+            let _ = tokio::time::timeout_at(deadline.min(now + OLD_LOOK), rx.changed()).await;
         }
         self.latest()
     }
@@ -125,13 +258,25 @@ impl FrameHub {
     /// The compositor sends a frame only when the screen changes, and every
     /// one of them reaches the hub, so "no change for `quiet`" needs no
     /// polling: the newest frame is the final state.
+    ///
+    /// A screen that was already moving at `since` will not become quiet.
+    /// With `moving` the wait is then just that long, and what comes back is
+    /// a snapshot.
     pub async fn wait_settled(
         &self,
         since: Instant,
         quiet: Duration,
         max: Duration,
+        moving: Option<Duration>,
     ) -> Option<Arc<Frame>> {
         let mut rx = self.state.subscribe();
+        self.fold();
+        if let Some(moving) = moving
+            && is_moving(&self.state(), since)
+        {
+            tokio::time::sleep_until((since + moving).into()).await;
+            return self.latest();
+        }
         let deadline = since + max;
         loop {
             let state = *rx.borrow_and_update();
@@ -149,6 +294,152 @@ impl FrameHub {
         }
         self.latest()
     }
+
+    /// Waits until the screen differs from `from` inside `zone`, or anywhere
+    /// when there is none. False when it did not within `max`. Gesit's own
+    /// bar does not count.
+    pub async fn wait_changed(&self, from: &Arc<Frame>, zone: Option<Zone>, max: Duration) -> bool {
+        let mut rx = self.state.subscribe();
+        self.fold();
+        let deadline = tokio::time::Instant::now() + max;
+        let enough = match zone {
+            Some(_) => WATCH_CHANGE,
+            None => SIGNIFICANT_CHANGE,
+        };
+        let mut seen = from.seq;
+        let mut bar = from.bar;
+        loop {
+            rx.mark_unchanged();
+            // Where the bar was still counts as its place once it is gone.
+            bar = self.bar().or(bar);
+            if let Some(frame) = self.stored().filter(|frame| frame.seq != seen) {
+                seen = frame.seq;
+                let same_size = (frame.width, frame.height) == (from.width, from.height);
+                let (width, height) = (from.width, from.height);
+                if !same_size
+                    || changed_in(&from.rgb, &frame.rgb, width, height, zone, bar) > enough
+                {
+                    return true;
+                }
+            }
+            if !matches!(
+                tokio::time::timeout_at(deadline, rx.changed()).await,
+                Ok(Ok(()))
+            ) {
+                return false;
+            }
+        }
+    }
+}
+
+/// Several screens for one hub. Only the screen that is looked at gives it
+/// frames, and only those are compared. Of every other one the newest
+/// picture is put aside, so that switching to it needs no wait.
+#[cfg(any(target_os = "linux", test))]
+pub struct Feed {
+    hub: Arc<FrameHub>,
+    /// The size of each screen's frames.
+    sizes: Vec<(u32, u32)>,
+    /// Which screen the bar is on. None when that is not known: then it
+    /// counts as being on all of them, for a bar that is taken for the
+    /// screen moving costs more than a strip that is left out.
+    bar_on: Option<usize>,
+    slots: Mutex<Slots>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+struct Slots {
+    /// The screen that is looked at, counted from 0.
+    active: usize,
+    /// The newest picture of every other one, once it has given any.
+    newest: Vec<Option<Vec<u8>>>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Feed {
+    /// Starts with the first screen.
+    pub fn new(hub: Arc<FrameHub>, sizes: Vec<(u32, u32)>, bar_on: Option<usize>) -> Self {
+        let newest = vec![None; sizes.len()];
+        let feed = Self {
+            hub,
+            sizes,
+            bar_on,
+            slots: Mutex::new(Slots { active: 0, newest }),
+        };
+        feed.place_bar(0);
+        feed
+    }
+
+    fn place_bar(&self, active: usize) {
+        self.hub
+            .bar_is_here(self.bar_on.is_none_or(|bar| bar == active));
+    }
+
+    pub fn active(&self) -> usize {
+        self.slots.lock().unwrap().active
+    }
+
+    /// Takes a frame of one screen. As with [`FrameHub::offer`], `rgb` may
+    /// come back as another buffer of the same size.
+    pub fn frame(&self, screen: usize, rgb: &mut Vec<u8>) {
+        let mut slots = self.slots.lock().unwrap();
+        if slots.active == screen {
+            let (width, height) = self.sizes[screen];
+            self.hub.offer(width, height, rgb);
+            return;
+        }
+        match &mut slots.newest[screen] {
+            Some(kept) => std::mem::swap(kept, rgb),
+            none => {
+                let empty = vec![0; rgb.len()];
+                *none = Some(std::mem::replace(rgb, empty));
+            }
+        }
+    }
+
+    /// Looks at another screen from now on, and hands the hub its newest
+    /// picture at once. False when there is none yet; then nothing changes.
+    pub fn show(&self, screen: usize) -> bool {
+        let mut slots = self.slots.lock().unwrap();
+        let before = slots.active;
+        if screen == before {
+            return true;
+        }
+        let Some(mut rgb) = slots.newest.get_mut(screen).and_then(Option::take) else {
+            return false;
+        };
+        // A screen that rests sends nothing, so what it showed last is kept
+        // for coming back to it.
+        let size = self.sizes[before];
+        slots.newest[before] = self
+            .hub
+            .latest()
+            .filter(|frame| (frame.width, frame.height) == size)
+            .map(|frame| frame.rgb.clone());
+        slots.active = screen;
+        self.place_bar(screen);
+        let (width, height) = self.sizes[screen];
+        self.hub.offer(width, height, &mut rgb);
+        true
+    }
+}
+
+/// When the movement began that a significant change at `now` belongs to:
+/// with the change before it when that was a moment ago, else with this one.
+fn movement_start(state: &HubState, now: Instant) -> Instant {
+    state
+        .moving_since
+        .filter(|_| now.saturating_duration_since(state.last_change) < MOVING_GAP)
+        .unwrap_or(now)
+}
+
+/// Whether the screen was moving by itself at this moment: it had been for a
+/// while, and had not stopped.
+pub fn is_moving(state: &HubState, at: Instant) -> bool {
+    state.moving_since.is_some_and(|start| {
+        at.saturating_duration_since(start) >= MOVING_FOR
+            && at.saturating_duration_since(state.last_change) < MOVING_GAP
+    })
 }
 
 /// The moment the screen counts as settled: `quiet` after the later of the
@@ -222,34 +513,55 @@ pub fn shrink_rgba(
 }
 
 /// The fraction of sampled pixels that differ noticeably between two frames
-/// of the same size. Samples every fourth pixel of every fourth row, and
-/// leaves out the `ignored` part of the screen.
+/// of the same size, leaving out the `ignored` part of the screen.
 pub fn changed_fraction(a: &[u8], b: &[u8], width: u32, height: u32, ignored: Option<Zone>) -> f32 {
+    changed_in(a, b, width, height, None, ignored)
+}
+
+/// A zone in pixels, widened to whole ones: left, top, right, bottom.
+fn in_pixels([left, top, right, bottom]: Zone, w: usize, h: usize) -> [usize; 4] {
+    [
+        (left * w as f32).floor().max(0.0) as usize,
+        (top * h as f32).floor().max(0.0) as usize,
+        (right * w as f32).ceil().max(0.0) as usize,
+        (bottom * h as f32).ceil().max(0.0) as usize,
+    ]
+}
+
+/// The same for the pixels inside `zone` only, or all of them without one.
+/// Samples every fourth pixel of every fourth row.
+pub fn changed_in(
+    a: &[u8],
+    b: &[u8],
+    width: u32,
+    height: u32,
+    zone: Option<Zone>,
+    ignored: Option<Zone>,
+) -> f32 {
     const STEP: usize = 4;
     const TOLERANCE: u8 = 12;
     let (w, h) = (width as usize, height as usize);
     if a.len() != b.len() || a.len() < w * h * 3 || w == 0 || h == 0 {
         return 1.0;
     }
-    // The ignored zone in pixels, widened to whole pixels.
-    let (left, top, right, bottom) =
-        ignored.map_or((0, 0, 0, 0), |[left, top, right, bottom]: Zone| {
-            (
-                (left * w as f32).floor().max(0.0) as usize,
-                (top * h as f32).floor().max(0.0) as usize,
-                (right * w as f32).ceil().max(0.0) as usize,
-                (bottom * h as f32).ceil().max(0.0) as usize,
-            )
-        });
+    let [left, top, right, bottom] = ignored.map_or([0; 4], |zone| in_pixels(zone, w, h));
+    let [from, first, to, last] = zone.map_or([0, 0, w, h], |zone| in_pixels(zone, w, h));
+    // The first sampled pixel of a row, and where the row ends.
+    let to = to.min(w);
+    let from = from.next_multiple_of(STEP).min(to);
     let mut changed = 0usize;
     let mut total = 0usize;
-    for y in (0..h).step_by(STEP) {
+    for y in (first.next_multiple_of(STEP)..last.min(h)).step_by(STEP) {
         // What is looked at of this row: all of it, or what stands left and
-        // right of the zone, the latter from the next sampled pixel on.
+        // right of the ignored part, the latter from the next sampled pixel
+        // on.
         let spans = if left < right && (top..bottom).contains(&y) {
-            [0..left.min(w), right.next_multiple_of(STEP).min(w)..w]
+            [
+                from..left.clamp(from, to),
+                right.next_multiple_of(STEP).clamp(from, to)..to,
+            ]
         } else {
-            [0..w, w..w]
+            [from..to, to..to]
         };
         for span in spans {
             let bytes = (y * w + span.start) * 3..(y * w + span.end) * 3;
@@ -455,6 +767,7 @@ mod tests {
     #[test]
     fn the_buffer_of_a_replaced_frame_is_used_again() {
         let hub = FrameHub::new();
+        hub.attend(Duration::from_secs(60));
         hub.offer(16, 8, &mut solid(16, 8, 10));
         let mut next = solid(16, 8, 100);
         hub.offer(16, 8, &mut next);
@@ -482,6 +795,7 @@ mod tests {
     #[test]
     fn hub_keeps_changed_frames_and_drops_identical_ones() {
         let hub = FrameHub::new();
+        hub.attend(Duration::from_secs(60));
         let mut buf = solid(16, 8, 10);
         hub.offer(16, 8, &mut buf);
         assert_eq!(hub.state().seq, 1);
@@ -508,6 +822,7 @@ mod tests {
         let idle = HubState {
             seq: 3,
             last_change: t0 - ms(900),
+            moving_since: None,
         };
         assert_eq!(settled_at(&idle, t0, quiet), t0 + ms(150));
 
@@ -515,6 +830,7 @@ mod tests {
         let reacting = HubState {
             seq: 4,
             last_change: t0 + ms(80),
+            moving_since: None,
         };
         assert_eq!(settled_at(&reacting, t0, quiet), t0 + ms(230));
     }
@@ -527,8 +843,13 @@ mod tests {
         let waiter = {
             let hub = hub.clone();
             tokio::spawn(async move {
-                hub.wait_settled(since, Duration::from_millis(80), Duration::from_secs(2))
-                    .await
+                hub.wait_settled(
+                    since,
+                    Duration::from_millis(80),
+                    Duration::from_secs(2),
+                    Some(Duration::from_millis(20)),
+                )
+                .await
             })
         };
         // The desktop reacts 40 ms after the action.
@@ -564,9 +885,14 @@ mod tests {
         };
         let max = Duration::from_millis(300);
         assert!(
-            hub.wait_settled(since, Duration::from_millis(100), max)
-                .await
-                .is_some()
+            hub.wait_settled(
+                since,
+                Duration::from_millis(100),
+                max,
+                Some(Duration::from_millis(20))
+            )
+            .await
+            .is_some()
         );
         let waited = since.elapsed();
         assert!(
@@ -574,6 +900,277 @@ mod tests {
             "returned after {waited:?}"
         );
         busy.abort();
+    }
+
+    #[test]
+    fn a_screen_is_moving_once_its_changes_have_followed_closely_for_a_while() {
+        let ms = Duration::from_millis;
+        let t0 = Instant::now();
+        let mut state = HubState {
+            seq: 1,
+            last_change: t0,
+            moving_since: None,
+        };
+        let change = |state: &mut HubState, at: Instant| {
+            state.moving_since = Some(movement_start(state, at));
+            state.last_change = at;
+        };
+        for step in 1..=10 {
+            change(&mut state, t0 + ms(step * 100));
+        }
+        assert_eq!(state.moving_since, Some(t0 + ms(100)));
+        assert!(!is_moving(&state, t0 + ms(850)), "not for long enough");
+        assert!(is_moving(&state, t0 + ms(1000)));
+        assert!(is_moving(&state, t0 + ms(1200)));
+        assert!(!is_moving(&state, t0 + ms(1250)), "it has stopped");
+        // After a pause the next change is a new beginning.
+        change(&mut state, t0 + ms(1300));
+        assert_eq!(state.moving_since, Some(t0 + ms(1300)));
+        assert!(!is_moving(&state, t0 + ms(1400)));
+        // What started with the action is the answer to it, not a game.
+        assert!(!is_moving(&state, t0 + ms(1200)));
+    }
+
+    /// A video playing: the screen changes every 20 ms.
+    fn playing(hub: &Arc<FrameHub>) -> tokio::task::JoinHandle<()> {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            for i in 0..500u32 {
+                let value = if i % 2 == 0 { 255 } else { 0 };
+                hub.offer(16, 8, &mut solid(16, 8, value));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn a_screen_that_was_moving_before_is_not_waited_for() {
+        let hub = FrameHub::new();
+        hub.attend(Duration::from_secs(60));
+        let video = playing(&hub);
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let since = Instant::now();
+        let (quiet, max) = (Duration::from_millis(150), Duration::from_millis(700));
+        let moving = Duration::from_millis(60);
+        hub.wait_settled(since, quiet, max, Some(moving))
+            .await
+            .unwrap();
+        let waited = since.elapsed();
+        assert!(
+            waited >= moving && waited < Duration::from_millis(400),
+            "returned after {waited:?}"
+        );
+        // Unless the caller knows that its own actions are what moved it.
+        let since = Instant::now();
+        hub.wait_settled(since, quiet, max, None).await.unwrap();
+        assert!(since.elapsed() >= max);
+        video.abort();
+    }
+
+    #[test]
+    fn unattended_frames_are_put_aside_and_the_newest_is_found_when_asked() {
+        let hub = FrameHub::new();
+        hub.offer(16, 8, &mut solid(16, 8, 10));
+        assert!(!hub.attended());
+        for value in [60, 110, 160] {
+            let mut rgb = solid(16, 8, value);
+            hub.offer(16, 8, &mut rgb);
+            assert_eq!(rgb.len(), 16 * 8 * 3, "the caller gets a buffer back");
+        }
+        assert_eq!(hub.state().seq, 1, "none of them was compared");
+        assert_eq!(hub.latest().unwrap().rgb, solid(16, 8, 160));
+        assert_eq!(hub.state().seq, 2, "only the newest was");
+        // Asking for attention looks at what was put aside as well.
+        hub.offer(16, 8, &mut solid(16, 8, 210));
+        assert_eq!(hub.state().seq, 2);
+        hub.attend(Duration::from_secs(60));
+        assert_eq!(hub.state().seq, 3);
+        assert!(hub.attended());
+        for (value, seq) in [(20, 4), (70, 5)] {
+            hub.offer(16, 8, &mut solid(16, 8, value));
+            assert_eq!(hub.state().seq, seq, "every frame counts now");
+        }
+        // A shorter wish does not end a longer one.
+        hub.attend(Duration::ZERO);
+        assert!(hub.attended());
+    }
+
+    #[tokio::test]
+    async fn a_look_that_is_too_old_is_taken_again() {
+        let hub = FrameHub::new();
+        hub.offer(16, 8, &mut solid(16, 8, 10));
+        hub.looked();
+        tokio::time::sleep(OLD_LOOK + Duration::from_millis(50)).await;
+        let eyes = {
+            let hub = hub.clone();
+            tokio::spawn(async move {
+                while !hub.attended() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                hub.looked();
+                hub.offer(16, 8, &mut solid(16, 8, 200));
+            })
+        };
+        let frame = hub.wait_first(Duration::from_secs(3)).await.unwrap();
+        assert_eq!(frame.rgb[0], 200);
+        eyes.await.unwrap();
+    }
+
+    #[test]
+    fn only_the_watched_part_counts() {
+        let a = solid(64, 32, 0);
+        let mut b = a.clone();
+        // The bottom right quarter changes.
+        for y in 16..32 {
+            for x in 32..64 {
+                let i = (y * 64 + x) * 3;
+                b[i..i + 3].fill(255);
+            }
+        }
+        assert_eq!(changed_in(&a, &b, 64, 32, None, None), 0.25);
+        assert_eq!(
+            changed_in(&a, &b, 64, 32, Some([0.5, 0.5, 1.0, 1.0]), None),
+            1.0
+        );
+        assert_eq!(
+            changed_in(&a, &b, 64, 32, Some([0.0, 0.0, 0.5, 1.0]), None),
+            0.0
+        );
+        assert_eq!(
+            changed_in(&a, &b, 64, 32, Some([0.0, 0.5, 1.0, 1.0]), None),
+            0.5
+        );
+        // Nothing in it, or beyond the edge: no change, and no panic.
+        assert_eq!(
+            changed_in(&a, &b, 64, 32, Some([0.5, 0.5, 0.5, 0.5]), None),
+            0.0
+        );
+        assert_eq!(
+            changed_in(&a, &b, 64, 32, Some([2.0, 2.0, 3.0, 3.0]), None),
+            0.0
+        );
+        // The bar over part of it does not count.
+        let half = Some([0.0, 0.5, 1.0, 1.0]);
+        let bar = Some([0.5, 0.5, 1.0, 1.0]);
+        assert_eq!(changed_in(&a, &b, 64, 32, half, bar), 0.0);
+        assert_eq!(changed_in(&a, &b[..9], 64, 32, None, None), 1.0);
+    }
+
+    #[tokio::test]
+    async fn watching_ends_with_a_change_in_the_right_place() {
+        let hub = FrameHub::new();
+        let start = solid(64, 32, 0);
+        hub.offer(64, 32, &mut start.clone());
+        let from = hub.latest().unwrap();
+        let right = Some([0.5, 0.0, 1.0, 1.0]);
+        let painted = |columns: std::ops::Range<usize>| {
+            let mut rgb = start.clone();
+            for y in 0..32 {
+                for x in columns.clone() {
+                    let i = (y * 64 + x) * 3;
+                    rgb[i..i + 3].fill(255);
+                }
+            }
+            rgb
+        };
+        let screen = {
+            let (hub, left, all) = (hub.clone(), painted(0..16), painted(0..48));
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                hub.offer(64, 32, &mut left.clone());
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                hub.offer(64, 32, &mut all.clone());
+            })
+        };
+        let began = Instant::now();
+        assert!(hub.wait_changed(&from, right, Duration::from_secs(5)).await);
+        let waited = began.elapsed();
+        assert!(
+            waited >= Duration::from_millis(110) && waited < Duration::from_secs(2),
+            "returned after {waited:?}"
+        );
+        screen.await.unwrap();
+        // It had changed before the watch began: that is an answer too.
+        assert!(hub.wait_changed(&from, None, Duration::from_secs(5)).await);
+        // A screen that rests is watched to the end.
+        let now = hub.latest().unwrap();
+        let began = Instant::now();
+        assert!(
+            !hub.wait_changed(&now, None, Duration::from_millis(60))
+                .await
+        );
+        assert!(began.elapsed() >= Duration::from_millis(60));
+        // Another size is another screen.
+        hub.offer(32, 32, &mut solid(32, 32, 0));
+        assert!(hub.wait_changed(&now, right, Duration::from_secs(5)).await);
+    }
+
+    #[tokio::test]
+    async fn a_bar_that_has_gone_since_is_not_the_change_that_was_watched_for() {
+        let hub = FrameHub::new();
+        let lower = Some([0.0, 0.5, 1.0, 1.0]);
+        hub.ignore(lower);
+        hub.offer(16, 8, &mut solid(16, 8, 10));
+        let shown = hub.latest().unwrap();
+        assert_eq!(shown.bar, lower);
+        // The bar goes, and what was under it shows again.
+        hub.ignore(None);
+        let mut without = solid(16, 8, 10);
+        without[16 * 4 * 3..].fill(200);
+        hub.offer(16, 8, &mut without);
+        let moment = Duration::from_millis(30);
+        assert!(!hub.wait_changed(&shown, None, moment).await);
+        hub.offer(16, 8, &mut solid(16, 8, 90));
+        assert!(hub.wait_changed(&shown, None, moment).await);
+    }
+
+    #[test]
+    fn only_the_screen_that_is_looked_at_gives_frames() {
+        let hub = FrameHub::new();
+        hub.attend(Duration::from_secs(60));
+        let feed = Feed::new(hub.clone(), vec![(16, 8), (8, 4)], Some(0));
+        feed.frame(0, &mut solid(16, 8, 10));
+        assert!(!feed.show(1), "it has given no picture yet");
+        assert!(!feed.show(7), "there is no such screen");
+        assert_eq!(feed.active(), 0);
+        for value in [50, 100, 150] {
+            let mut rgb = solid(8, 4, value);
+            feed.frame(1, &mut rgb);
+            assert_eq!(rgb.len(), 8 * 4 * 3, "the caller gets a buffer back");
+        }
+        assert_eq!(hub.state().seq, 1, "the other screen was not compared");
+
+        assert!(feed.show(1));
+        assert_eq!(feed.active(), 1);
+        let frame = hub.latest().unwrap();
+        assert_eq!((frame.width, frame.height), (8, 4));
+        assert_eq!(frame.rgb, solid(8, 4, 150), "the newest of it");
+        // Back to one that rested all the while.
+        assert!(feed.show(0));
+        assert_eq!(hub.latest().unwrap().rgb, solid(16, 8, 10));
+        // Or that moved on in the meantime.
+        assert!(feed.show(1));
+        feed.frame(0, &mut solid(16, 8, 77));
+        assert!(feed.show(0) && feed.show(0));
+        assert_eq!(hub.latest().unwrap().rgb, solid(16, 8, 77));
+    }
+
+    #[test]
+    fn the_bar_counts_only_on_the_screen_it_is_on() {
+        let half = Some([0.0, 0.0, 0.5, 1.0]);
+        let on = |bar_on| {
+            let hub = FrameHub::new();
+            hub.ignore(half);
+            let feed = Feed::new(hub.clone(), vec![(16, 8), (16, 8)], bar_on);
+            feed.frame(0, &mut solid(16, 8, 10));
+            feed.frame(1, &mut solid(16, 8, 20));
+            let first = hub.bar();
+            assert!(feed.show(1));
+            (first, hub.bar())
+        };
+        assert_eq!(on(Some(0)), (half, None));
+        assert_eq!(on(Some(1)), (None, half));
+        assert_eq!(on(None), (half, half));
     }
 
     #[test]
@@ -593,6 +1190,7 @@ mod tests {
             width: 16,
             height: 8,
             rgb: solid(16, 8, 128),
+            bar: None,
         };
         let jpeg = encode_jpeg(&frame, 70).unwrap();
         assert_eq!(&jpeg[..3], &[0xff, 0xd8, 0xff]);

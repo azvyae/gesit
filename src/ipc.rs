@@ -44,6 +44,12 @@ pub enum Request {
     Help,
     /// Open the panel, or bring it to the front.
     Panel,
+    /// Which screens Gesit can look at. `reshare` has the desktop ask the
+    /// user anew which ones to share.
+    Screens {
+        #[serde(default)]
+        reshare: bool,
+    },
     /// Show on the bar where Gesit's feedback appears.
     Preview,
     /// An agent working on a request wants something done on the desktop
