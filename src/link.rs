@@ -23,7 +23,7 @@ use crate::providers::cloud::{self, Me};
 
 /// What the user agrees to before anything is sent. Shown by the command and
 /// the settings window, word for word.
-pub const NOTICE: &str = "When you use Gesit Cloud, the text of what you say or type is sent over the internet to Gesit Cloud and its AI provider. So is what a request needs besides it: a screenshot when the task has to see your screen, the titles of your windows, the names of your applications and home folders, what Gesit remembers about you, and files it reads for you. The server of Gesit Cloud passes this on and does not store it. With captions or meeting help on, that includes the text of what others say. Your voice itself stays on this computer. Linking also sends this computer's name and system.";
+pub const NOTICE: &str = "When you use Gesit Cloud, the text of what you say or type is sent over the internet to Gesit Cloud and its AI provider. So is what a request needs besides it: a screenshot when the task has to see your screen, the titles of your windows, the names of your applications and home folders, what Gesit remembers about you, your earlier requests and the steps of the running task, other words Gesit heard in the last minutes, and files it reads for you. The server of Gesit Cloud passes this on and does not store it. With captions or meeting help on, that includes the text of what others say. Your voice itself stays on this computer. Linking also sends this computer's name and system.";
 /// Who may use it, and where. Shown beside [`NOTICE`].
 pub const OFFERED: &str = "You have to be at least 18 years old. Gesit Cloud is not offered in the European Economic Area, the United Kingdom and Switzerland. With your own AI, Gesit works everywhere.";
 
