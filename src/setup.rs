@@ -667,7 +667,7 @@ pub fn fetch_router() -> Result<()> {
             .block_on(route::install(&http, gpu, report))?;
     }
     println!(
-        "Try it with `gesit route \"go left\" --commands left,right`. To use it, write kind = \"local\" under [router] in {}, then quit Gesit and open it again.",
+        "Try it with `gesit route \"go left\" --commands left,right`. To use it, choose it under Decision model on the Model page of the settings, or write kind = \"local\" under [router] in {} and open Gesit again.",
         config::config_path().display()
     );
     Ok(())
@@ -1007,7 +1007,7 @@ fn router_check(config: &Config) -> Option<Check> {
             route::ready(router),
             false,
             "local router (experimental)",
-            "run `gesit setup --router` to download its model, or write the path of a .gguf file as router.model",
+            "download its model on the Model page of the settings or with `gesit setup --router`, or write the path of a .gguf file as router.model",
         )
     })
 }

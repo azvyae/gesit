@@ -611,6 +611,17 @@ pub enum RouterKind {
     Remote,
 }
 
+impl RouterKind {
+    /// How the settings file writes it.
+    pub fn key(self) -> &'static str {
+        match self {
+            RouterKind::Off => "off",
+            RouterKind::Local => "local",
+            RouterKind::Remote => "remote",
+        }
+    }
+}
+
 /// The step between hearing something and starting on it. Experimental.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -637,7 +648,7 @@ impl Default for Routing {
         Self {
             kind: RouterKind::Off,
             threshold: 0.8,
-            timeout_ms: 400,
+            timeout_ms: 800,
             cloud_timeout_ms: 1500,
             screen: false,
             model: crate::route::MODEL_NAME.into(),
@@ -1118,7 +1129,7 @@ mod tests {
         };
         let router = with("").unwrap().router;
         assert_eq!(router.kind, RouterKind::Off);
-        assert_eq!((router.threshold, router.timeout_ms), (0.8, 400));
+        assert_eq!((router.threshold, router.timeout_ms), (0.8, 800));
         assert!(!router.gpu);
         assert_eq!(
             with("kind = \"local\"").unwrap().router.kind,

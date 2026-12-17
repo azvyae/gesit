@@ -228,11 +228,13 @@ learn = true           # let it write down what helps next time: your name,
 # shared = true
 
 # A quick decision before your AI is asked: one of the commands at hand is done
-# at once, talk that was not for Gesit is left alone, everything else goes on as
-# before. It only picks; what is risky is still asked about. Off by default.
+# at once, everything else goes on as before. It only picks; what is risky is
+# still asked about. Off by default; the Model page of the settings has it as
+# "Decision model".
 #
 # "local" (experimental): a small model on this computer that looks at the words
-# you said. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB)
+# you said. It misses many commands, and leaves talk that was not for Gesit to
+# your AI. The settings, or `gesit setup --router`, download d1-omni-600M by Liquid AI (410 MB)
 # under the LFM Open License v1.0, which leaves out commercial use by
 # organisations with a yearly revenue of 10 million US dollars or more:
 # https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE
@@ -247,7 +249,7 @@ learn = true           # let it write down what helps next time: your name,
 kind = "off"           # "local" or "remote"
 threshold = 0.8        # how sure the local one has to be, 0 to 1; below that
                        # your AI decides. "remote" judges that itself
-timeout_ms = 400       # how long the local one may take; after that your AI
+timeout_ms = 800       # how long the local one may take; after that your AI
                        # decides
 cloud_timeout_ms = 1500  # the same for "remote", which crosses the internet
 screen = false         # true: "remote" also gets a small picture of the screen

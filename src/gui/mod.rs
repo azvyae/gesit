@@ -23,7 +23,7 @@ use eframe::egui::{
 };
 
 use crate::config::{
-    self, Autonomy, Config, Edge, Engine, Pace, ProviderConfig, QwenSize, Replies,
+    self, Autonomy, Config, Edge, Engine, Pace, ProviderConfig, QwenSize, Replies, RouterKind,
     Theme as BarTheme,
 };
 use crate::edit::{self, Change};
@@ -35,7 +35,7 @@ use crate::providers::cloud::{Cloud, Me};
 use crate::providers::{catalog, harness};
 use crate::stt::{self, Download};
 use crate::wishes::{Control, Mode};
-use crate::{link, pipe, setup, system_stt, update};
+use crate::{link, pipe, route, setup, system_stt, update};
 use theme::Theme;
 use widgets::{Entry, Group, Kind, Tone};
 
@@ -82,6 +82,25 @@ const ENGINES: [(Engine, &str, &str); 5] = [
         Engine::Endpoint,
         "A speech server",
         "Any OpenAI-compatible transcription service, on your network or online. Your voice leaves this computer.",
+    ),
+];
+
+/// What can decide before the user's own AI is asked.
+const DECIDERS: [(RouterKind, &str, &str); 3] = [
+    (
+        RouterKind::Off,
+        "None",
+        "Your own AI is asked about everything you say.",
+    ),
+    (
+        RouterKind::Local,
+        "d1-omni, on this computer",
+        "Experimental and free. A small model reads the words you said and starts a command it is sure of. Everything else goes to your own AI. It misses many commands, and Indonesian is not one of its languages.",
+    ),
+    (
+        RouterKind::Remote,
+        "Gesit Cloud",
+        "It hears what you say while your computer still turns it into text, and names a command you can say or passes it on. The thinking and the writing stay with your own AI above. It uses credits.",
     ),
 ];
 
@@ -197,11 +216,28 @@ impl Page {
     }
 }
 
-/// A speech engine being downloaded: with its server's build for the
-/// graphics card, or the ordinary one.
+/// What can be downloaded from this window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Item {
+    Speech(Download),
+    /// The decision model for this computer.
+    Decider,
+}
+
+impl Item {
+    fn missing_bytes(self, gpu: bool) -> u64 {
+        match self {
+            Item::Speech(engine) => engine.missing_bytes(gpu),
+            Item::Decider => route::missing_bytes(gpu),
+        }
+    }
+}
+
+/// Something being downloaded: with its server's build for the graphics
+/// card, or the ordinary one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Fetch {
-    what: Download,
+    what: Item,
     gpu: bool,
 }
 
@@ -374,7 +410,12 @@ fn fetch(wanted: Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<(
         ctx.request_repaint();
     };
     let http = crate::providers::http_client()?;
-    runtime()?.block_on(wanted.what.install(&http, wanted.gpu, &mut report))
+    runtime()?.block_on(async {
+        match wanted.what {
+            Item::Speech(engine) => engine.install(&http, wanted.gpu, &mut report).await,
+            Item::Decider => route::install(&http, wanted.gpu, &mut report).await,
+        }
+    })
 }
 
 /// The background thread: carries requests to Gesit and keeps asking what
@@ -1183,7 +1224,7 @@ struct Window {
     asked_account: bool,
     /// Gesit Cloud was switched on, and this computer has to be linked first
     /// or the user has to agree.
-    cloud_open: bool,
+    decider: Option<RouterKind>,
     /// This computer has a token for it.
     linked: bool,
     /// The user agreed to what is sent, as it is now.
@@ -1274,7 +1315,7 @@ impl Window {
             asked_checks: false,
             asked_apps: false,
             asked_account: false,
-            cloud_open: false,
+            decider: None,
             linked: link::is_linked(),
             agreed: link::has_agreed(),
             stop_linking: Default::default(),
@@ -1469,7 +1510,10 @@ impl Window {
             match outcome {
                 // Saved again even when it is in use already: Gesit starts
                 // over and picks up the build that was just downloaded.
-                Ok(()) => self.put_to_use(what.what),
+                Ok(()) => match what.what {
+                    Item::Speech(engine) => self.put_to_use(engine),
+                    Item::Decider => self.decide_with(RouterKind::Local),
+                },
                 Err(e) => {
                     self.notice = Some(format!("The download did not finish. {}", sentence(&e)));
                 }
@@ -2474,7 +2518,7 @@ impl Window {
                 let fetching = shared
                     .fetch
                     .as_ref()
-                    .filter(|fetching| fetching.what.what == size)
+                    .filter(|fetching| fetching.what.what == Item::Speech(size))
                     .map(|fetching| (fetching.done, fetching.total))
                     .or(own.filter(|_| chosen));
                 let title = match size {
@@ -2496,7 +2540,10 @@ impl Window {
                             let missing = size_label(size.missing_bytes(gpu));
                             let label = format!("Download \u{b7} {missing}");
                             if widgets::button(ui, &theme, Kind::Primary, &label).clicked() {
-                                self.start_fetch(Fetch { what: size, gpu });
+                                self.start_fetch(Fetch {
+                                    what: Item::Speech(size),
+                                    gpu,
+                                });
                             }
                         });
                     } else {
@@ -2687,7 +2734,7 @@ impl Window {
         }
 
         self.quick_model(ui, config);
-        self.quick_decisions(ui, config, shared);
+        self.decision_model(ui, config, shared);
         self.other_apps(ui);
 
         ui.add_space(16.0);
@@ -2737,10 +2784,10 @@ impl Window {
         }
     }
 
-    /// The quick decisions of Gesit Cloud: a switch, and what goes with it.
-    fn quick_decisions(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
+    /// What decides before the user's own AI is asked: nothing, a small model
+    /// on this computer, or Gesit Cloud; and what the chosen one needs.
+    fn decision_model(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let theme = self.theme.clone();
-        let on = config.uses_cloud();
         // The browser has answered.
         let answered = shared
             .linking
@@ -2752,52 +2799,137 @@ impl Window {
             self.agreed = link::has_agreed();
             self.asked_account = false;
             if linked {
-                self.decide_in_cloud(true);
+                self.decide_with(RouterKind::Remote);
             }
             self.notice = (!linked).then_some(said);
             return;
         }
-        widgets::section(ui, &theme, "Quick decisions");
-        let mut wanted = on || self.cloud_open;
-        let mut pressed = false;
+        widgets::section(ui, &theme, "Decision model");
+        let in_use = config.router.kind;
+        let shown = self.decider.unwrap_or(in_use);
+        let mut picked = None;
         widgets::group(ui, &theme, |g| {
-            g.row(
-                "Let Gesit Cloud decide first",
-                "It hears what you say while your computer still turns it into text, and names a command you can say or passes it on. The thinking and the writing stay with your own AI above. It uses credits, and it is optional.",
-                |ui| {
-                    pressed = widgets::toggle(
-                        ui,
-                        &theme,
-                        &mut wanted,
-                        "Let Gesit Cloud decide first",
-                    )
-                    .changed();
-                },
-            );
-        });
-        if pressed && !wanted {
-            self.stop_link();
-            self.cloud_open = false;
-            if on {
-                self.decide_in_cloud(false);
+            for (kind, title, note) in DECIDERS {
+                let tag = (in_use == kind).then_some(("In use", theme.accent));
+                if g.choice(shown == kind, true, title, note, tag).clicked() {
+                    picked = Some(kind);
+                }
             }
+        });
+        if let Some(kind) = picked {
+            self.pick_decider(kind, config);
             return;
         }
-        if pressed && self.linked && self.agreed {
-            self.decide_in_cloud(true);
-            return;
-        }
-        self.cloud_open |= pressed;
-        if wanted {
-            ui.add_space(12.0);
-            self.cloud(ui, config, shared);
+        match shown {
+            RouterKind::Off => {}
+            RouterKind::Local => {
+                ui.add_space(12.0);
+                self.local_decider(ui, config, shared);
+            }
+            RouterKind::Remote => {
+                ui.add_space(12.0);
+                self.cloud(ui, config, shared);
+            }
         }
     }
 
-    fn decide_in_cloud(&mut self, on: bool) {
-        self.cloud_open = false;
-        let kind = if on { "remote" } else { "off" };
-        self.set(&["router", "kind"], Change::Text(kind.into()));
+    /// Choosing one shows what it needs; it is put to use at once when it can
+    /// work as it is. The one in use goes on until then.
+    fn pick_decider(&mut self, kind: RouterKind, config: &Config) {
+        if kind != RouterKind::Remote {
+            self.stop_link();
+        }
+        let ready = match kind {
+            RouterKind::Off => true,
+            RouterKind::Local => route::ready(&config.router),
+            RouterKind::Remote => self.linked && self.agreed,
+        };
+        if ready && config.router.kind != kind {
+            self.decide_with(kind);
+        } else {
+            self.decider = Some(kind);
+        }
+    }
+
+    fn decide_with(&mut self, kind: RouterKind) {
+        self.decider = None;
+        self.set(&["router", "kind"], Change::Text(kind.key().into()));
+    }
+
+    /// The model on this computer: downloading it, and the graphics card.
+    fn local_decider(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
+        let theme = self.theme.clone();
+        let gpu = config.router.gpu;
+        let own_file = !route::is_on_offer(&config.router);
+        let ready = route::ready(&config.router);
+        let missing = route::missing_bytes(gpu);
+        let fetching = shared
+            .fetch
+            .as_ref()
+            .filter(|fetching| fetching.what.what == Item::Decider)
+            .map(|fetching| (fetching.done, fetching.total));
+        let busy = shared.fetch.is_some();
+        let (mut download, mut licence, mut card) = (false, false, None);
+        widgets::group(ui, &theme, |g| {
+            let title = if own_file {
+                config.router.model.as_str()
+            } else {
+                route::MODEL_TITLE
+            };
+            let note = if own_file {
+                "A model file of your own, named in the settings file.".to_string()
+            } else {
+                format!("{}. {}", route::LICENCE, route::LICENCE_LIMIT)
+            };
+            g.row(title, &note, |ui| {
+                if let Some((done, total)) = fetching {
+                    fetch_progress(ui, &theme, done, total);
+                } else if own_file && !ready {
+                    widgets::remark(ui, theme.quiet, "Not found");
+                } else if !own_file && missing > 0 {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        let label = format!("Download \u{b7} {}", size_label(missing));
+                        download = widgets::button(ui, &theme, Kind::Primary, &label).clicked();
+                    });
+                } else if config.router.kind == RouterKind::Local {
+                    widgets::remark(ui, theme.accent, "In use");
+                }
+                if !own_file && fetching.is_none() {
+                    licence = widgets::button(ui, &theme, Kind::Plain, "Licence").clicked();
+                }
+            });
+            let note = format!(
+                "Runs the decision model on it, through {GPU_WAY}. How much quicker that is depends on the card."
+            );
+            g.row("Use the graphics card", &note, |ui| {
+                let mut on = gpu;
+                if widgets::toggle(ui, &theme, &mut on, "Use the graphics card").changed() {
+                    card = Some(on);
+                }
+            });
+        });
+        if download {
+            self.start_fetch(Fetch {
+                what: Item::Decider,
+                gpu,
+            });
+        }
+        if licence {
+            self.open_page(route::LICENCE_URL);
+        }
+        if let Some(on) = card {
+            self.set(&["router", "gpu"], Change::Flag(on));
+        }
+        if ready && !own_file && missing > 0 && fetching.is_none() {
+            ui.add_space(12.0);
+            widgets::callout(
+                ui,
+                &theme,
+                Tone::Info,
+                "On the processor for now",
+                "The graphics card takes its own copy of the program that runs the model. Until it is downloaded, the processor does the work.",
+            );
+        }
     }
 
     fn stop_link(&mut self) {
@@ -2902,7 +3034,7 @@ impl Window {
                 Ok(_) => {
                     (self.linked, self.agreed) = (false, false);
                     self.shared.lock().unwrap().account = None;
-                    self.decide_in_cloud(false);
+                    self.decide_with(RouterKind::Off);
                 }
                 Err(e) => self.notice = Some(sentence(&format!("{e:#}"))),
             }
@@ -2928,7 +3060,7 @@ impl Window {
                 match link::agree() {
                     Ok(()) => {
                         self.agreed = true;
-                        self.decide_in_cloud(true);
+                        self.decide_with(RouterKind::Remote);
                     }
                     Err(e) => self.notice = Some(sentence(&format!("{e:#}"))),
                 }
@@ -2959,8 +3091,10 @@ impl Window {
                     stop: self.stop_linking.clone(),
                 });
             }
-            if self.cloud_open && widgets::button(ui, &theme, Kind::Plain, "Not now").clicked() {
-                self.cloud_open = false;
+            if self.decider.is_some()
+                && widgets::button(ui, &theme, Kind::Plain, "Not now").clicked()
+            {
+                self.decider = None;
             }
         });
     }

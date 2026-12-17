@@ -1,6 +1,6 @@
 [package]
 name = "gesit"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.91"
 description = "A fast, model-agnostic desktop agent: say or type what you want, it sees the screen and acts"
