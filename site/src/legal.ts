@@ -1,6 +1,6 @@
 /** Privacy, data processing and terms. Each exists in both languages. What they say comes from the program and this site: change both together. */
 import type { Guide } from "./guides/types";
-import { home, type Locale } from "./site";
+import { cloud, home, type Locale } from "./site";
 
 export type LegalKey = "privacy" | "data" | "terms";
 
@@ -29,9 +29,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Kebijakan privasi",
             title: "Kebijakan privasi Gesit, aplikasi dan situsnya",
             description:
-                "Gesit nggak punya akun, pelacak, atau server yang nerima datamu. Ini yang tetap di komputermu, yang dikirim ke AI pilihanmu, dan yang dicatat situs ini.",
+                "Aplikasi Gesit jalan tanpa akun dan tanpa pelacak. Ini yang tetap di komputermu, yang dikirim ke AI pilihanmu, dan yang beda kalau kamu pakai Gesit Cloud.",
             h1: "Kebijakan privasi",
-            lead: "Singkatnya, pembuat Gesit nggak nerima data dari aplikasi ini. Nggak ada akun, nggak ada pelacak, dan nggak ada server milik Gesit di tengahnya.",
+            lead: "Kalau kamu pakai AI-mu sendiri, pembuat Gesit nggak nerima data dari aplikasi ini. Nggak ada akun, nggak ada pelacak, dan nggak ada server milik kami di tengahnya. Kalau kamu milih Gesit Cloud yang berbayar, kamu perlu akun dan permintaanmu lewat server Gesit Cloud.",
             sections: [
                 {
                     h2: "Siapa yang bertanggung jawab",
@@ -53,6 +53,28 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         "Buat ngerjain permintaan, Gesit nerusin beberapa hal ke AI yang kamu pilih di pengaturan. Isinya teks permintaanmu, gambar layar, isi ingatan Gesit, daftar aplikasi, nama folder di folder home, dan isi file teks yang dibutuhin.",
                         "Kalau kamu nyalain fitur dengerin suara komputer atau mode rapat, teks obrolan beberapa menit terakhir ikut dikirim. Dua fitur itu mati sampai kamu nyalain.",
                         "Setelah sampai di sana, data itu ngikutin kebijakan privasi penyedia AI tersebut. Beberapa model gratis bisa makai kiriman buat melatih modelnya, jadi cek dulu aturannya sebelum ngerjain hal yang rahasia. Kalau modelnya jalan lokal, semua itu nggak keluar dari komputermu.",
+                    ],
+                },
+                {
+                    h2: "Kalau kamu pilih Gesit Cloud",
+                    p: [
+                        "Gesit Cloud itu layanan berbayar yang terpisah dan mati sampai kamu sendiri yang nyambungin. Sebelum disambungin, aplikasinya nunjukin dulu apa aja yang bakal dikirim dan nunggu kamu setuju.",
+                        "Sesudah itu, yang tertulis di bagian sebelumnya dikirim ke Gesit Cloud, lalu ke penyedia AI-nya. Gambar layar ikut kalau tugasnya perlu lihat layar. Suaramu sendiri tetap diubah jadi teks di komputermu. Waktu nyambungin, nama komputer dan sistemnya ikut dikirim.",
+                        "Komputermu nyimpen satu token buat tanda sambungannya, di file yang cuma bisa dibaca penggunamu. Akun, pembelian, dan lama penyimpanan data di sana diatur dokumen Gesit Cloud sendiri.",
+                    ],
+                    links: [
+                        {
+                            name: "Kebijakan privasi Gesit Cloud",
+                            url: cloud.id.privacy,
+                        },
+                        {
+                            name: "Syarat dan ketentuan Gesit Cloud",
+                            url: cloud.id.terms,
+                        },
+                        {
+                            name: "Kebijakan refund Gesit Cloud",
+                            url: cloud.id.refund,
+                        },
                     ],
                 },
                 {
@@ -97,7 +119,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data di aplikasi Gesit",
                     p: [
-                        "Semua pengolahan di tabel ini terjadi atas perintahmu. Nggak ada satu pun yang lewat server pembuat Gesit.",
+                        "Semua pengolahan di tabel ini terjadi atas perintahmu. Selama kamu pakai AI-mu sendiri, nggak ada satu pun yang lewat server pembuat Gesit. Kalau AI pilihanmu itu Gesit Cloud, baca juga bagian sesudahnya.",
                     ],
                     table: {
                         head: ["", "Diolah di", "Buat apa", "Disimpan"],
@@ -139,7 +161,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Di folder Documents sampai kamu hapus",
                             ],
                             [
-                                "Kunci API",
+                                "Kunci API dan token Gesit Cloud",
                                 "Komputermu",
                                 "Nyambung ke penyedia yang kamu atur",
                                 "Di file pengaturan sampai kamu hapus",
@@ -148,9 +170,30 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     },
                 },
                 {
+                    h2: "Data di Gesit Cloud",
+                    p: [
+                        "Kalau kamu milih Gesit Cloud, data yang di tabel tadi tertulis diolah AI pilihanmu dikirim ke server Gesit Cloud, lalu ke penyedia AI-nya. Gesit Cloud juga nyimpen akun, komputer yang tersambung, pembelian, dan sisa kreditmu.",
+                        "Rinciannya, termasuk berapa lama disimpan dan siapa aja penyedianya, ada di dokumen Gesit Cloud.",
+                    ],
+                    links: [
+                        {
+                            name: "Kebijakan privasi Gesit Cloud",
+                            url: cloud.id.privacy,
+                        },
+                        {
+                            name: "Syarat dan ketentuan Gesit Cloud",
+                            url: cloud.id.terms,
+                        },
+                        {
+                            name: "Kebijakan refund Gesit Cloud",
+                            url: cloud.id.refund,
+                        },
+                    ],
+                },
+                {
                     h2: "Siapa berperan apa",
                     p: [
-                        "Kamu, atau organisasimu, yang nentuin data apa yang diolah dan buat apa. Pembuat Gesit cuma nyediain programnya dan nggak nerima datanya, jadi bukan pengolah data buat kamu.",
+                        "Kamu, atau organisasimu, yang nentuin data apa yang diolah dan buat apa. Selama kamu pakai AI-mu sendiri, pembuat Gesit cuma nyediain programnya dan nggak nerima datanya. Di Gesit Cloud kami ikut mengolah datanya, dan perannya dijelasin di dokumen Gesit Cloud.",
                         "Penyedia AI yang kamu pilih mengolah data yang dikirim ke sana berdasarkan perjanjianmu dengan mereka. Kalau organisasimu butuh perjanjian pemrosesan data, buat perjanjian itu langsung dengan penyedia AI tersebut.",
                     ],
                 },
@@ -178,6 +221,11 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Nyimpen file model",
                             ],
                             [
+                                "Gesit Cloud",
+                                "Cuma kalau kamu milih dan nyambunginnya",
+                                "Nyediain AI dan ngitung kredit",
+                            ],
+                            [
                                 "Ko-fi",
                                 "Cuma kalau kamu buka halaman dukungannya",
                                 "Nerima dukungan",
@@ -199,7 +247,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Pengamannya",
                     p: [
-                        "File pengaturan dan ingatan cuma bisa dibaca penggunamu. Kunci API cuma dikirim lewat koneksi terenkripsi, kecuali ke komputer atau jaringanmu sendiri.",
+                        "File pengaturan dan ingatan cuma bisa dibaca penggunamu. Kunci API dan token Gesit Cloud cuma dikirim lewat koneksi terenkripsi, kecuali ke komputer atau jaringanmu sendiri.",
                         "File yang kelihatan berisi password atau kunci privat nggak dibaca. Langkah berisiko berhenti dan nunggu jawabanmu.",
                         "Nggak ada pengaman yang sempurna. Tutup dulu jendela yang rahasia sebelum minta tolong, karena gambar layarnya ikut dikirim.",
                     ],
@@ -213,7 +261,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             description:
                 "Aturan main makai Gesit, dari lisensi MIT, tanggung jawab waktu dia ngeklik buat kamu, aturan penyedia AI, sampai dukungan sukarela lewat Ko-fi.",
             h1: "Ketentuan penggunaan",
-            lead: "Gesit gratis dan open source. Dengan makai Gesit atau situs ini, kamu setuju sama ketentuan di bawah.",
+            lead: "Aplikasi Gesit gratis dan open source, dan halaman ini berlaku buat aplikasi dan situs ini. Gesit Cloud punya ketentuan sendiri. Dengan makai Gesit atau situs ini, kamu setuju sama ketentuan di bawah.",
             sections: [
                 {
                     h2: "Lisensi",
@@ -232,8 +280,29 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "AI pilihanmu punya aturan sendiri",
                     p: [
-                        "Gesit nggak nyediain model atau akun AI. Kamu masang, login, dan bayar langsung ke penyedianya, dan pemakaianmu tunduk ke ketentuan mereka, termasuk soal kuota.",
+                        "Aplikasi Gesit nggak nyertain model atau akun AI. Kalau kamu pakai AI-mu sendiri, kamu masang, login, dan bayar langsung ke penyedianya, dan pemakaianmu tunduk ke ketentuan mereka, termasuk soal kuota.",
                         "Gesit ngejalanin aplikasi AI itu apa adanya di komputermu. Jangan pakai Gesit buat bagi-bagi akun, jual akses, atau ngelewatin batas paket.",
+                    ],
+                },
+                {
+                    h2: "Aplikasi gratis dan Gesit Cloud",
+                    p: [
+                        "Aplikasinya gratis, kodenya terbuka, dan jalan tanpa akun. Gesit Cloud itu layanan berbayar yang terpisah buat yang nggak mau nyiapin AI sendiri. Kamu perlu akun di sana, beli kredit dengan sekali bayar, dan nggak ada langganan atau perpanjangan. Kodenya nggak termasuk yang dirilis dengan lisensi MIT.",
+                        "Pembelian, kredit, dan pengembalian uang diatur dokumen Gesit Cloud. Kalau isinya beda dengan halaman ini soal Gesit Cloud, dokumen itu yang berlaku.",
+                    ],
+                    links: [
+                        {
+                            name: "Kebijakan privasi Gesit Cloud",
+                            url: cloud.id.privacy,
+                        },
+                        {
+                            name: "Syarat dan ketentuan Gesit Cloud",
+                            url: cloud.id.terms,
+                        },
+                        {
+                            name: "Kebijakan refund Gesit Cloud",
+                            url: cloud.id.refund,
+                        },
                     ],
                 },
                 {
@@ -252,7 +321,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Dukungan lewat Ko-fi",
                     p: [
-                        "Dukungan sifatnya sukarela dan diproses oleh Ko-fi. Itu nggak beli fitur, prioritas, atau layanan tertentu, karena semua fitur Gesit memang gratis.",
+                        "Dukungan sifatnya sukarela dan diproses oleh Ko-fi. Itu nggak beli fitur, prioritas, kredit Gesit Cloud, atau layanan tertentu. Semua fitur aplikasinya memang gratis.",
                     ],
                 },
                 {
@@ -270,9 +339,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Privacy policy",
             title: "Privacy policy for the Gesit app and website",
             description:
-                "Gesit has no accounts, no tracking and no server that receives your data. What stays on your computer, what goes to the AI you pick, and what this site sees.",
+                "The Gesit app needs no account and has no tracking. What stays on your computer, what goes to the AI you pick, and what changes if you use Gesit Cloud.",
             h1: "Privacy policy",
-            lead: "In short, the maker of Gesit receives no data from the app. There is no account, no tracking and no Gesit server in between.",
+            lead: "With your own AI, the maker of Gesit receives no data from the app. There is no account, no tracking and no server of ours in between. If you choose Gesit Cloud, the paid option, you need an account and your requests pass through its server.",
             sections: [
                 {
                     h2: "Who is responsible",
@@ -294,6 +363,28 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         "To carry out a request, Gesit passes a few things to the AI chosen in your settings. These are the text of your request, a picture of the screen, Gesit's memory, the list of applications, the folder names in your home folder, and the text files the request needs.",
                         "If you turn on listening to the computer's sound or meeting mode, the text of the last minutes of talk is sent as well. Both are off until you turn them on.",
                         "Once there, that data follows the privacy policy of that AI provider. Some free models may use what they are sent for training, so check their rules before you work on something confidential. With a model that runs locally, none of this leaves your computer.",
+                    ],
+                },
+                {
+                    h2: "If you choose Gesit Cloud",
+                    p: [
+                        "Gesit Cloud is a separate paid service, and it stays off until you connect it yourself. Before that, the app shows what will be sent and waits for you to agree.",
+                        "From then on, what the section above lists goes to Gesit Cloud and then to its AI provider. A picture of the screen goes along when the task has to see it. Your voice itself is still turned into text on your computer. Connecting also sends the computer's name and system.",
+                        "Your computer keeps one token for this connection, in a file that only your user can read. The account, purchases and how long data is kept there are covered by the documents of Gesit Cloud.",
+                    ],
+                    links: [
+                        {
+                            name: "Gesit Cloud privacy policy",
+                            url: cloud.en.privacy,
+                        },
+                        {
+                            name: "Gesit Cloud terms of service",
+                            url: cloud.en.terms,
+                        },
+                        {
+                            name: "Gesit Cloud refund policy",
+                            url: cloud.en.refund,
+                        },
                     ],
                 },
                 {
@@ -338,7 +429,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data in the Gesit app",
                     p: [
-                        "Everything in this table is processed because you asked for it. None of it passes through a server of Gesit's maker.",
+                        "Everything in this table is processed because you asked for it. As long as you use your own AI, none of it passes through a server of Gesit's maker. If the AI you pick is Gesit Cloud, read the next section too.",
                     ],
                     table: {
                         head: ["", "Processed on", "What for", "Kept"],
@@ -380,7 +471,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "In your Documents folder until you delete them",
                             ],
                             [
-                                "API keys",
+                                "API keys and the Gesit Cloud token",
                                 "Your computer",
                                 "Reaching the provider you set up",
                                 "In the settings files until you delete them",
@@ -389,9 +480,30 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     },
                 },
                 {
+                    h2: "Data in Gesit Cloud",
+                    p: [
+                        "If you choose Gesit Cloud, the data that the table above says is processed on the AI you pick goes to the Gesit Cloud server and then to its AI provider. Gesit Cloud also keeps your account, the computers you linked, your purchases and the credits you have left.",
+                        "The details, such as how long it is kept and which providers are involved, are in the documents of Gesit Cloud.",
+                    ],
+                    links: [
+                        {
+                            name: "Gesit Cloud privacy policy",
+                            url: cloud.en.privacy,
+                        },
+                        {
+                            name: "Gesit Cloud terms of service",
+                            url: cloud.en.terms,
+                        },
+                        {
+                            name: "Gesit Cloud refund policy",
+                            url: cloud.en.refund,
+                        },
+                    ],
+                },
+                {
                     h2: "Who has which role",
                     p: [
-                        "You, or your organisation, decide which data is processed and why. The maker of Gesit supplies the program and receives none of that data, and so is not your data processor.",
+                        "You, or your organisation, decide which data is processed and why. As long as you use your own AI, the maker of Gesit only supplies the program and receives none of that data. With Gesit Cloud we do process it, and its documents explain our role.",
                         "The AI provider you pick processes what is sent to it under your agreement with them. If your organisation needs a data processing agreement, make it with that provider directly.",
                     ],
                 },
@@ -419,6 +531,11 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Holds the model files",
                             ],
                             [
+                                "Gesit Cloud",
+                                "Only when you choose and connect it",
+                                "Supplies the AI and counts credits",
+                            ],
+                            [
                                 "Ko-fi",
                                 "Only when you open the support page",
                                 "Receives the support",
@@ -440,7 +557,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "How it is protected",
                     p: [
-                        "Settings and memory can be read by your user only. API keys are sent over encrypted connections, except to your own computer or network.",
+                        "Settings and memory can be read by your user only. API keys and the Gesit Cloud token are sent over encrypted connections, except to your own computer or network.",
                         "Files that appear to hold passwords or private keys are not read. Risky steps stop and wait for your answer.",
                         "No protection is perfect. Close confidential windows before you ask for help, because the picture of the screen is sent along.",
                     ],
@@ -454,7 +571,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             description:
                 "The rules for using Gesit, from the MIT license and your part when it clicks for you, to the terms of your AI provider and voluntary support on Ko-fi.",
             h1: "Terms of use",
-            lead: "Gesit is free and open source. By using Gesit or this site you agree to the terms below.",
+            lead: "The Gesit app is free and open source, and this page covers the app and this site. Gesit Cloud has terms of its own. By using Gesit or this site you agree to the terms below.",
             sections: [
                 {
                     h2: "License",
@@ -473,8 +590,29 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Your AI has its own terms",
                     p: [
-                        "Gesit does not supply an AI model or account. You install it, sign in and pay the provider directly, and your use follows their terms, limits included.",
+                        "The Gesit app comes without an AI model or account. With your own AI, you install it, sign in and pay the provider directly, and your use follows their terms, limits included.",
                         "Gesit runs that AI app unchanged on your computer. Do not use Gesit to share accounts, sell access or get past the limits of a plan.",
+                    ],
+                },
+                {
+                    h2: "The free app and Gesit Cloud",
+                    p: [
+                        "The app is free, its code is open and it runs without an account. Gesit Cloud is a separate paid service for people who do not want to set up an AI. It needs an account, you buy credits with one payment, and there is no subscription or renewal. Its code is not part of what is released under the MIT license.",
+                        "Purchases, credits and refunds are covered by the documents of Gesit Cloud. Where they differ from this page about Gesit Cloud, they apply.",
+                    ],
+                    links: [
+                        {
+                            name: "Gesit Cloud privacy policy",
+                            url: cloud.en.privacy,
+                        },
+                        {
+                            name: "Gesit Cloud terms of service",
+                            url: cloud.en.terms,
+                        },
+                        {
+                            name: "Gesit Cloud refund policy",
+                            url: cloud.en.refund,
+                        },
                     ],
                 },
                 {
@@ -493,7 +631,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Support on Ko-fi",
                     p: [
-                        "Support is voluntary and handled by Ko-fi. It does not buy a feature, priority or a service, because everything in Gesit is free.",
+                        "Support is voluntary and handled by Ko-fi. It does not buy a feature, priority, Gesit Cloud credits or a service. Every feature of the app is free.",
                     ],
                 },
                 {

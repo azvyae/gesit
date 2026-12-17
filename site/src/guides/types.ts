@@ -17,6 +17,7 @@ export interface Guide {
             head: readonly string[];
             rows: readonly (readonly string[])[];
         };
+        links?: readonly { name: string; url: string }[];
     }[];
     faq: readonly { q: string; a: string }[];
     sources?: readonly { name: string; url: string }[];

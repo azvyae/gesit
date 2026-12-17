@@ -28,6 +28,31 @@ export const languageName: Record<Locale, string> = {
     id: "Bahasa Indonesia",
 };
 
+/** Gesit Cloud, the paid side. It has a website of its own, with its own account, prices and legal documents. */
+const cloudAt = "https://gesit-cloud.azvya.dev";
+export const cloud: Record<
+    Locale,
+    { pricing: string; privacy: string; refund: string; terms: string }
+> = {
+    en: {
+        pricing: `${cloudAt}/en/pricing`,
+        privacy: `${cloudAt}/en/privacy-policy`,
+        refund: `${cloudAt}/en/refund-policy`,
+        terms: `${cloudAt}/en/terms-of-service`,
+    },
+    id: {
+        pricing: `${cloudAt}/pricing`,
+        privacy: `${cloudAt}/kebijakan-privasi`,
+        refund: `${cloudAt}/kebijakan-refund`,
+        terms: `${cloudAt}/syarat-ketentuan`,
+    },
+};
+/** What a pack of credits costs, as the price page there says it. Each is one payment. */
+export const packs: Record<Locale, readonly string[]> = {
+    en: ["$10", "$25"],
+    id: ["Rp 49.000", "Rp 99.000", "Rp 249.000"],
+};
+
 /** The demo videos live in the R2 bucket `gesit-web`, served by `worker.ts`. A changed video gets a new name because browsers keep it. */
 export const media = "/media";
 export const video: Record<Locale, { file: string; uploaded: string }> = {

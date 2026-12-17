@@ -202,7 +202,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Is there telemetry?",
-                a: "No. There is no account and no analytics. Requests go to the model you configured.",
+                a: "No. There is no analytics, and the free app needs no account. Requests go to the model you configured.",
             },
             {
                 q: "How mature is it?",
@@ -284,7 +284,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Do I need an account?",
-                a: "No. Gesit has no accounts. A hosted AI model has its own sign-in with its provider.",
+                a: "Not for the free app. A hosted AI model has its own sign-in with its provider, and so does Gesit Cloud, the paid option for people who do not want to set up an AI.",
             },
             {
                 q: "Can I check these claims?",
@@ -376,7 +376,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Does Gesit take a cut?",
-                a: "No. You pay the provider directly, and Gesit itself is free.",
+                a: "No. You pay the provider directly, and the app itself is free. Only if you choose Gesit Cloud instead of your own model do you pay us, once per pack of credits.",
             },
         ],
         next: [
@@ -461,7 +461,7 @@ export const en: readonly Guide[] = [
         description:
             "What does a voice assistant for your computer cost? The app, the AI model and the hardware are three separate bills. Gesit is free, and here is the rest.",
         h1: "What a voice assistant for your computer really costs",
-        lead: "Gesit costs nothing. There is no plan, trial or account. What you may pay for is the AI model behind it, and this page shows how to keep that small.",
+        lead: "The Gesit app costs nothing. There is no plan or trial, and it needs no account. What you may pay for is the AI model behind it, and this page shows how to keep that small.",
         demo: "local",
         sections: [
             {
@@ -509,6 +509,12 @@ export const en: readonly Guide[] = [
                 ],
             },
             {
+                h2: "If you do not want to set up an AI",
+                p: [
+                    "Gesit Cloud is the paid option. You sign in, buy a pack of credits for $10 or $25 and use an AI that is already set up. It is one payment without a subscription, nothing renews and the credits do not expire. Each request uses some of them.",
+                ],
+            },
+            {
                 h2: "Is free a catch?",
                 p: [
                     "There are no ads and no data sales, and the code is public so you can check. Gesit is made by one developer in Indonesia and can be supported with a tip on Ko-fi. The real price is that it is early software without a support desk.",
@@ -522,7 +528,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Will there be a paid version?",
-                a: "There is none today and nothing in the app is locked.",
+                a: "The app stays free and nothing in it is locked. What costs money is Gesit Cloud, a separate service for people who do not want to bring an AI of their own.",
             },
             {
                 q: "Are the built-in assistants free?",

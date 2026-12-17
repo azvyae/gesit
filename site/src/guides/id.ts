@@ -541,8 +541,9 @@ export const id: readonly Guide[] = [
             {
                 h2: "Apa yang gratis dari Gesit",
                 p: [
-                    "Semua fiturnya, buat pribadi maupun kerjaan. Nggak ada akun, iklan, atau paket berbayar. Suara jadi teks juga jalan di laptopmu tanpa biaya.",
+                    "Semua fitur aplikasinya, buat pribadi maupun kerjaan. Nggak perlu akun dan nggak ada iklan. Suara jadi teks juga jalan di laptopmu tanpa biaya.",
                     "Yang bisa berbayar cuma model AI-nya. Kalau kamu udah punya langganan agen CLI atau kunci API, pakai itu. Kalau laptopmu kuat, pakai model lokal dan nggak ada tagihan pemakaian.",
+                    "Nggak mau nyiapin AI sendiri? Ada Gesit Cloud yang berbayar. Kamu masuk pakai akun, beli kredit sekali bayar mulai Rp 49.000, dan nggak ada langganan. Kreditnya nggak bisa hangus.",
                 ],
             },
             {
@@ -563,7 +564,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Gratis berarti dataku dijual?",
-                a: "Di Gesit nggak. Dia nggak punya akun atau analitik, dan kodenya bisa dicek siapa aja.",
+                a: "Di Gesit nggak. Aplikasinya jalan tanpa akun dan tanpa analitik, dan kodenya bisa dicek siapa aja.",
             },
             {
                 q: "Ada yang gratis dan bisa offline?",
@@ -727,7 +728,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Gesit perlu akun Google?",
-                a: "Nggak. Gesit nggak punya akun sama sekali.",
+                a: "Nggak. Aplikasi Gesit jalan tanpa akun. Akun baru perlu kalau kamu milih Gesit Cloud yang berbayar.",
             },
             {
                 q: "Gesit buatan Google?",

@@ -15,7 +15,13 @@ import {
 } from "./shell";
 import { copy, guidePath, home, type Locale, origin } from "./site";
 
-export const section = ({ h2, p, steps, table }: Guide["sections"][number]) =>
+export const section = ({
+    h2,
+    links,
+    p,
+    steps,
+    table,
+}: Guide["sections"][number]) =>
     `<section>
 <h2>${inline(h2)}</h2>
 ${p.map((text) => `<p>${inline(text)}</p>`).join("\n")}
@@ -30,6 +36,7 @@ ${table.rows.map(([first = "", ...rest]) => `<tr><th scope="row">${inline(first)
 </table></div>`
         : ""
 }
+${links ? `<ul>\n${links.map(({ name, url }) => `<li><a href="${url}">${escapeHtml(name)}</a></li>`).join("\n")}\n</ul>` : ""}
 </section>`;
 
 export const renderGuide = (locale: Locale, guide: Guide, assets: Assets) => {
