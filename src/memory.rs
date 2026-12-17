@@ -176,6 +176,38 @@ impl Memory {
         dropped
     }
 
+    /// One line of at most `room` letters about this computer and the
+    /// application in front, for who has to decide quickly. `front` is how the
+    /// system names that application. None when nothing fits.
+    pub fn short_note(&self, front: &str, room: usize) -> Option<String> {
+        const COMPUTER: [&str; 8] = [
+            "computer", "laptop", "screen", "screens", "monitor", "monitors", "desktop", "keyboard",
+        ];
+        let words = |text: &str| key(text).split(' ').map(str::to_string).collect::<Vec<_>>();
+        let front: Vec<String> = words(front)
+            .into_iter()
+            .filter(|word| word.chars().count() > 3)
+            .collect();
+        let about =
+            |fact: &&String, wanted: &dyn Fn(&String) -> bool| words(fact).iter().any(wanted);
+        let of_front = |word: &String| front.contains(word);
+        let of_computer = |word: &String| COMPUTER.contains(&word.as_str());
+        let newest = || self.facts.iter().rev();
+        let mut note = String::new();
+        for fact in newest()
+            .filter(|fact| about(fact, &of_front))
+            .chain(newest().filter(|fact| !about(fact, &of_front) && about(fact, &of_computer)))
+        {
+            let so_far = note.chars().count();
+            let apart = if note.is_empty() { "" } else { "; " };
+            if so_far + apart.len() + fact.chars().count() <= room {
+                note.push_str(apart);
+                note.push_str(fact);
+            }
+        }
+        (!note.is_empty()).then_some(note)
+    }
+
     /// What the model is told before a request. Empty when nothing is
     /// remembered.
     pub fn note(&self) -> String {
@@ -291,6 +323,28 @@ pub fn shared_note(dirs: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quick_note_is_about_the_application_in_front_and_the_computer() {
+        let memory = Memory {
+            facts: vec![
+                "This laptop has two screens".into(),
+                "The user likes tea".into(),
+                "In Firefox the mail is the first tab".into(),
+            ],
+            words: vec![],
+        };
+        assert_eq!(
+            memory.short_note("Inbox - Mozilla Firefox", 600).unwrap(),
+            "In Firefox the mail is the first tab; This laptop has two screens"
+        );
+        assert_eq!(
+            memory.short_note("Files", 30).unwrap(),
+            "This laptop has two screens"
+        );
+        assert_eq!(memory.short_note("Files", 10), None);
+        assert_eq!(Memory::default().short_note("Firefox", 600), None);
+    }
 
     #[test]
     fn a_fact_is_kept_once_and_on_one_line() {
