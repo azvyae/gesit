@@ -51,7 +51,7 @@ In the X film (`src/quick.tsx`) every cut and every spoken line starts on a beat
 - The systems are Windows, Mac and Linux. Never write the name of a desktop environment or display system on the site (a test checks); detailed requirements live in the README.
 - What is asked of a visitor is a coffee on Ko-fi (`kofi` in `src/site.ts`) and, only in the pricing section, credits for Gesit Cloud. Prices there must match its own price page. The code on GitHub is always one click away.
 - What the privacy and data pages say must stay true of the program and of this site. Change them in the same commit as the behaviour, with `legalDate`.
-- "Free", "open source" and "no account" are said of the app, never of Gesit Cloud. Never say how many requests a pack gives, and any number in a drawing is labelled an example.
+- "Free", "open source" and "no account" are said of the app, never of Gesit Cloud. Never say how many requests a pack gives, and any number in a drawing is labelled an example. Credits are "kredit tersisa" and "beli kredit", "credits left" and "buy credits"; never saldo, balance, wallet, dompet, top up, isi saldo, deposit or token.
 - No waitlist, testimonials or benchmarks. Comparisons only in guides, with sources and with what the other one does better.
 - One guide per intent. Searches that want the same answer share a page; do not copy a page to catch another wording.
 - Every animation is labelled as an illustration, can be paused, and its markup is the last frame.

@@ -162,10 +162,12 @@ ${demo(kind, c)}
 const payQuestions = (locale: Locale, c: Copy) =>
     ([9, 10, 11, 12] as const).map((n) => ({
         a: c[`faq_${n}_a`],
-        link:
-            n === 11
-                ? { text: c.faq_11_link, url: cloud[locale].refund }
-                : undefined,
+        link: {
+            9: undefined,
+            10: { text: c.faq_10_link, url: cloud[locale].terms },
+            11: { text: c.faq_11_link, url: cloud[locale].refund },
+            12: undefined,
+        }[n],
         q: c[`faq_${n}_q`],
     }));
 
@@ -193,6 +195,7 @@ ${packs[locale].map((price) => `<li>${escapeHtml(price)}</li>`).join("\n")}
 <ul>
 ${list([c.pay_cloud_1, c.pay_cloud_2, c.pay_cloud_3, c.pay_cloud_4])}
 </ul>
+<p class="where">${escapeHtml(c.pay_where)}</p>
 <p class="actions"><a class="button" href="${cloud[locale].pricing}">${escapeHtml(c.pay_buy)}</a></p>
 </div>
 </div>

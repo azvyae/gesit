@@ -1,3 +1,4 @@
+import { cloud } from "../site";
 import type { Guide } from "./types";
 
 const voiceAccess = {
@@ -376,7 +377,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Does Gesit take a cut?",
-                a: "No. You pay the provider directly, and the app itself is free. Only if you choose Gesit Cloud instead of your own model do you pay us, once per pack of credits.",
+                a: "No. You pay the provider directly, and the app itself is free. The exception is Gesit Cloud, which you can choose instead of your own model. There you buy a pack of credits with one payment.",
             },
         ],
         next: [
@@ -512,6 +513,17 @@ export const en: readonly Guide[] = [
                 h2: "If you do not want to set up an AI",
                 p: [
                     "Gesit Cloud is the paid option. You sign in, buy a pack of credits for $10 or $25 and use an AI that is already set up. It is one payment without a subscription, nothing renews and the credits do not expire. Each request uses some of them.",
+                    "You can cancel within 14 days and get the price of unused credits back. Gesit Cloud is for people aged 18 and over, and it is not offered in the European Economic Area, the United Kingdom and Switzerland. The free app works there too.",
+                ],
+                links: [
+                    {
+                        name: "Gesit Cloud terms of service",
+                        url: cloud.en.terms,
+                    },
+                    {
+                        name: "Gesit Cloud refund policy",
+                        url: cloud.en.refund,
+                    },
                 ],
             },
             {

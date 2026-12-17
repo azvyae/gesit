@@ -127,7 +127,8 @@ describe.each([...locales])("page in %s", (locale) => {
                 id: "https://gesit-cloud.azvya.dev/pricing",
             }[locale],
         ]);
-        expect(block).toContain(`href="${cloud[locale].refund}"`);
+        for (const kind of ["terms", "refund"] as const)
+            expect(block).toContain(`href="${cloud[locale][kind]}"`);
         expect(html).not.toMatch(/per month|a month|per bulan|sebulan/i);
     });
 

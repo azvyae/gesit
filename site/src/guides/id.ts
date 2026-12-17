@@ -543,7 +543,7 @@ export const id: readonly Guide[] = [
                 p: [
                     "Semua fitur aplikasinya, buat pribadi maupun kerjaan. Nggak perlu akun dan nggak ada iklan. Suara jadi teks juga jalan di laptopmu tanpa biaya.",
                     "Yang bisa berbayar cuma model AI-nya. Kalau kamu udah punya langganan agen CLI atau kunci API, pakai itu. Kalau laptopmu kuat, pakai model lokal dan nggak ada tagihan pemakaian.",
-                    "Nggak mau nyiapin AI sendiri? Ada Gesit Cloud yang berbayar. Kamu masuk pakai akun, beli kredit sekali bayar mulai Rp 49.000, dan nggak ada langganan. Kreditnya nggak bisa hangus.",
+                    "Nggak mau nyiapin AI sendiri? Ada Gesit Cloud yang berbayar. Kamu masuk pakai akun, beli kredit sekali bayar mulai Rp 49.000, dan nggak ada langganan. Kreditnya nggak bisa hangus, dan dalam 14 hari pembeliannya masih bisa dibatalin buat dapat balik harga kredit yang belum dipakai. Umurmu harus minimal 18 tahun.",
                 ],
             },
             {
