@@ -1,5 +1,5 @@
 /**
- * Four moving pictures of Gesit at work. The markup is the last frame, so a page without script shows how it ends;
+ * Five moving pictures of Gesit at work. The markup is the last frame, so a page without script shows how it ends;
  * `js/demos.js` plays them. They are drawn, and each one is labelled as an illustration.
  */
 import { escapeHtml, pointer, words } from "./shell";
@@ -74,7 +74,48 @@ const local = (c: Copy) => `<div class="desk flow" aria-hidden="true">
 </div>
 </div>`;
 
-const scenes = { ask, chore, local, say };
+/** Chess pieces as plain outlines on a 32 x 32 square. */
+const pieces: Record<string, string> = {
+    b: "M16 4l2 3c4 3 5 7 3 11h3v4H8v-4h3c-2-4-1-8 3-11zM8 24h16v4H8z",
+    k: "M14 3h4v3h3v4h-3v2c6-2 10 3 6 10H8c-4-7 0-12 6-10v-2h-3V6h3zM8 24h16v4H8z",
+    n: "M11 22c0-5 5-6 5-9l-6 4-4-4 7-8V3l4 2c7 1 9 8 8 17zM8 24h17v4H8z",
+    p: "M16 7a5 5 0 0 1 3 9l3 6H10l3-6a5 5 0 0 1 3-9zM9 24h14v4H9z",
+    q: "M5 9l6 5 5-9 5 9 6-5-4 13H9zM8 24h16v4H8z",
+    r: "M8 5h4v3h2V5h4v3h2V5h4v7l-3 2v8H11v-8l-3-2zM8 24h16v4H8z",
+};
+
+/** The board after two moves each. Capitals are the pale pieces, which Gesit plays. */
+const position = [
+    "r.bqkbnr",
+    "pppp.ppp",
+    "..n.....",
+    ".B..p...",
+    "....P...",
+    ".....N..",
+    "PPPP.PPP",
+    "RNBQK..R",
+];
+
+const squares = position
+    .flatMap((row, down) =>
+        [...row].map((name, across) => {
+            const shape = pieces[name.toLowerCase()];
+            const side = name === name.toLowerCase() ? "dark" : "pale";
+            return `<b data-at="${"abcdefgh"[across]}${8 - down}">${shape ? `<svg class="${side}" viewBox="0 0 32 32"><path d="${shape}"/></svg>` : ""}</b>`;
+        }),
+    )
+    .join("");
+
+const game = (c: Copy) => `<div class="desk" aria-hidden="true">
+<div class="win" data-win>
+<p class="bar-top"><i></i>${escapeHtml(c.demo_game_app)}</p>
+<div class="board">${squares}<span class="look" data-look></span></div>
+</div>
+${pill(c.demo_game_say)}
+<span class="hand" data-hand>${pointer}</span>
+</div>`;
+
+const scenes = { ask, chore, game, local, say };
 
 export const demo = (kind: keyof typeof scenes, c: Copy) =>
     `<figure class="demo" data-demo="${kind}" data-play="${escapeHtml(c.demo_play)}" data-pause="${escapeHtml(c.demo_pause)}">

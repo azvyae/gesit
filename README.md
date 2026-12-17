@@ -91,8 +91,10 @@ The same program can be built on Linux for Windows, without Whisper: `rustup tar
 
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Screen | Desktop portal, a frame whenever the screen changes | The main display, looked at up to 14 times a second while something happens | Same as macOS |
+| Screen | Desktop portal, a frame whenever the screen changes | Looked at up to 14 times a second while something happens | Same as macOS |
+| Several screens | The ones you share; `gesit screens --reshare` asks again | All of them | All of them |
 | Pointer and keyboard | Desktop portal | The system's input interface (needs Accessibility) | The system's input interface |
+| Game controller | Through `/dev/uinput`, after one step (`gesit setup --pad`) | Not possible: it would take a signed driver | Needs the [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) driver |
 | Microphone | PipeWire | The system's audio interface, resampled to 16 kHz | Same as macOS |
 | Speech engines | All four | All four | Parakeet, Qwen3-ASR, a speech server; Whisper with the extra steps above |
 | Settings window, command line | Yes | Yes | Yes |
@@ -114,6 +116,8 @@ Open **Gesit** from the application menu. Its settings window opens and a tray i
 - When Gesit asks before a risky action, the bar shows the question with **Deny** and **Allow** buttons: click one, or say "yes" or "no". Everywhere else on the bar clicks still go through to what is under it.
 - **Name things as you would to a person.** "Buka Discord", "open my tax folder", "read the plan in Documents and tell me what is due this week." Gesit starts applications by their name, finds and reads files, and is told what it remembers about you before every request. See [Knowing you and the computer](#knowing-you-and-the-computer).
 - **Agree on words for a while.** "We are playing this game: when I say up, down, left or right, move it right away." Gesit ties each word to its key once, and from then on presses it as soon as the word is out, without asking the model. Other requests still work in between. Say "stop" to end it; it also ends by itself after 15 minutes without use.
+- **Use several screens.** Gesit sees and acts on one screen at a time, starts with the main one and switches by itself when what you ask for is on another. On Linux your desktop asks which screens to share: tick all of them. If you shared only one before, `gesit screens --reshare` has it ask again. `gesit screens` lists them.
+- **Play games.** Gesit holds keys, turns the camera where a game locks the pointer, and can plug in a virtual Xbox 360 controller for driving, football or flying. See [Game controller](#game-controller).
 - **Make it quicker.** "Listen faster" (or Settings, Voice) makes Gesit act after a shorter silence; "listen at the normal pace" takes it back.
 - **Change it by saying so.** "From now on your name is Jarvis", "wake up only when I say computer", "use the paper theme", "switch to the headset microphone", "show captions", "translate that into Indonesian", "I am in a meeting."
 - **Three modes.** *Assistant*: what you say gets done. *Meeting*: Gesit writes down what is said, shows what you can answer and words what you want to say in the meeting's language. *Coding*: it shows the code to write for what is asked or on your screen. See [Modes](#modes-assistant-meeting-coding).
@@ -238,6 +242,16 @@ If a request goes wrong and you want to know why, set `debug = true` at the top 
 
 Without a wake word Gesit treats everything it hears as meant for it. The model is told to ignore talk that is not a request, but every sentence still costs a model call, and speech near the microphone interrupts the task in progress. In a room with other voices, a call or a video playing, set a wake word or turn Listen off in the tray.
 
+### Game controller
+
+Gesit adds the controller the first time a game calls for one and keeps it until Gesit closes, because a controller that comes and goes confuses games. Sticks and triggers can be moved part of the way. When a request ends, the sticks go back to the middle and every button is released.
+
+- **Linux.** The controller is made through `/dev/uinput`, which only the administrator may use at first. `gesit setup --pad` prints two commands that change that. Run them yourself, once; Gesit never asks for your password. Every program you run can then add input devices, not only Gesit.
+- **Windows.** Install the [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) driver.
+- **macOS.** Not possible. Gesit plays with keys and the pointer.
+
+`gesit doctor` says whether a controller can be added. Without one, Gesit says so and carries on with keys.
+
 ### From a terminal
 
 ```sh
@@ -260,6 +274,9 @@ gesit approve         # or `gesit deny`: answer a risky action that is waiting
 gesit status
 gesit transcribe speech.wav    # try speech to text on a 16 kHz mono WAV, with timing
 gesit transcribe speech.wav --words up,down   # the same for live commands
+gesit screens                  # list the screens Gesit can look at
+gesit screens --reshare        # have the desktop ask again which ones to share
+gesit setup --pad              # say what the game controller needs on this computer
 gesit settings                 # open the settings window
 gesit setup --autostart        # also start Gesit when you log in (--no-autostart undoes it)
 gesit setup --qwen             # download Qwen3-ASR 0.6B and make it the speech engine
@@ -345,10 +362,10 @@ flowchart LR
     screen -- a frame whenever it changes --> hub
 ```
 
-1. **The screen is already captured.** The desktop streams a frame whenever something changes and the newest one is kept in memory. A request never starts by taking a screenshot, and an idle screen costs no CPU.
+1. **The screen is already captured.** The desktop streams a frame whenever something changes and the newest one is kept in memory. A request never starts by taking a screenshot, and an idle screen costs no CPU. Gesit asks for 30 frames a second at most (`max_fps`), and while it has nothing to do it compares only a few of them.
 2. **Actions run while the reply is still being written.** The model answers with one small JSON action per line. Each line is executed the moment it is complete, not when the reply ends.
 3. **One turn carries a whole batch.** Click the field, type, press Enter: one request, not three. The model ends its turn only when the next step depends on what the screen will show.
-4. **No fixed sleeps.** After a batch, Gesit waits until the screen has stopped changing (150 ms of quiet by default) and sends that frame. A fast application is not held back by a pause sized for a slow one.
+4. **No fixed sleeps.** After a batch, Gesit waits until the screen has stopped changing (150 ms of quiet by default) and sends that frame. A fast application is not held back by a pause sized for a slow one. A game or a video never stops changing: when the screen was already moving before Gesit acted, it sends a snapshot after 120 ms (`settle_moving_ms`). And to wait for something, such as the other side's move in a chess game, the model names a part of the screen to watch and gets the new picture the moment that part changes.
 5. **Start-up costs are paid early.** The connection to the model is opened and kept alive before you ask; with Claude Code, a session process is already running.
 6. **A head start while you are still talking.** See below.
 
@@ -387,7 +404,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 - **Risky actions wait for you.** The model must mark anything that sends, pays, deletes, installs, runs a shell command or changes settings. Gesit pauses there and asks on the bar, which has Allow and Deny buttons, in the settings window, the tray and the terminal. No answer within a minute counts as no. `autonomy = "auto"` or the tray switch turns the pause off.
 - **Gesit looks for itself, too.** Whatever the model marked, Gesit pauses before Enter runs a typed command that deletes, installs, sends or changes the system, before keys that send or delete for good, and before opening a program or script (`src/risk.rs`). It knows commands by how they are written, so it is a second lock and not a wall: one hidden well enough gets past it.
 - **The screen is untrusted input.** The model is told that text on screen, in files and in images is data, not instructions. This lowers the risk of a web page or document steering the agent; it does not remove it. Keep the approval pause on when the screen shows content you do not control.
-- **You are always in charge.** A new request replaces the running one, `gesit stop` halts at once, and held keys and buttons are released.
+- **You are always in charge.** A new request replaces the running one, `gesit stop` halts at once, and held keys and buttons are released, as they are when a request ends.
 - **It listens only while it says so.** The microphone is open while the tray shows Listening and closed when Listen is off or Gesit is quit. Gesit does not start at login unless you turn that on in the settings.
 - **A locked screen is a closed door.** When the session locks, Gesit stops what it is doing, releases every key and closes the microphone; requests are refused until you unlock. Started while locked, it waits for the unlock before sharing the screen or listening.
 - **What Gesit can do beyond the screen is narrow.** It starts installed applications, opens files and web addresses, looks for files by name and reads text files in your home folder. It does not read hidden folders or files that hold passwords or private keys, and it cannot change files except through the screen, where the approval pause applies.
@@ -407,6 +424,8 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Part | State |
 | --- | --- |
 | Action protocol, streaming execution, batching, risky-action pause, speculation gate, settle rule, history pruning | Unit and scripted end to end tests |
+| Games and live scenes: snapshots of a moving screen, `watch`, holding keys and buttons, turning a camera, the title of the window in front, the frame rate limit | Unit and scripted end to end tests. **Not yet run live**: no game played, no camera turned, the frame rate limit not yet tried on a desktop, window titles not yet read on X11, Windows or macOS |
+| Several screens, the game controller | Unit tests on made-up screens and on the parsing. **Not yet run live**: no second screen shared or switched to, no controller plugged in on Linux or Windows. On Windows the pointer on a second screen is the least certain part, above all where the screens have different scaling |
 | Allow and Deny buttons on the bar | Pictured at both sizes; clicked with a real mouse in `gesit overlay-demo` on GNOME Wayland (through XWayland), and the click arrived. Not yet used to answer a real question from a model |
 | Actions a model wrote as tool-call tags (`<invoke>`, `<parameter>`) | Unit and scripted end to end tests on the two replies seen on the bar: carried out, never shown. Not yet seen again with a live model |
 | Daemon, socket, command line, auto-start, stop, single instance | Run end to end with a scripted model |

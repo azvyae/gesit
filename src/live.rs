@@ -24,6 +24,9 @@ const MOST_WORDS: usize = 40;
 /// The longest stretch of sound looked at for live commands. Longer than
 /// this it is a sentence, and waits for its end like any other.
 const LONGEST: usize = 4 * SAMPLE_RATE as usize;
+/// The longest one command may keep a key or a button down: nothing else
+/// that is said is acted on meanwhile.
+const LONGEST_PRESS_MS: u64 = 2_000;
 /// How quickly one command can follow another in one breath. A transcript
 /// with more commands than the voice had time for is the speech model
 /// reciting its hint.
@@ -117,14 +120,44 @@ impl Live {
                 bail!("\"{key}\" is not a word or two to listen for");
             }
             let action = match does {
-                Does::Keys(keys) => Action::Key { keys: keys.clone() },
+                Does::Keys(keys) => Action::Key {
+                    keys: keys.clone(),
+                    ms: None,
+                },
                 Does::Act(action) => (**action).clone(),
             };
-            if let Action::Key { keys } = &action {
-                crate::keys::parse_combo(keys).map_err(anyhow::Error::msg)?;
+            match &action {
+                Action::Key { keys, .. }
+                | Action::Hold {
+                    keys: Some(keys), ..
+                }
+                | Action::Release {
+                    keys: Some(keys), ..
+                } => {
+                    crate::keys::parse_combo(keys).map_err(anyhow::Error::msg)?;
+                }
+                Action::Hold {
+                    keys: None,
+                    button: None,
+                } => bail!("\"{key}\" holds nothing: name keys or a button"),
+                Action::Pad(wish) => {
+                    wish.read()?;
+                }
+                _ => {}
+            }
+            if let Action::Key { ms: Some(ms), .. }
+            | Action::Click { ms: Some(ms), .. }
+            | Action::Pad(crate::pad::Wish { ms: Some(ms), .. }) = &action
+                && *ms > LONGEST_PRESS_MS
+            {
+                bail!(
+                    "\"{key}\" presses for longer than {LONGEST_PRESS_MS} ms: use one word to hold and another to release"
+                );
             }
             if !action.acts_on_desktop() {
-                bail!("\"{key}\" can only press, type, click, drag or scroll");
+                bail!(
+                    "\"{key}\" can only press, hold, release, turn, type, click, drag, scroll or use the controller"
+                );
             }
             commands.push(Command { said, action });
         }
@@ -376,7 +409,7 @@ mod tests {
             Some(Said::Commands(hits)) => hits
                 .into_iter()
                 .map(|(_, action)| match action {
-                    Action::Key { keys } => keys,
+                    Action::Key { keys, ms: None } => keys,
                     other => other.describe(),
                 })
                 .collect(),
@@ -454,6 +487,36 @@ mod tests {
         assert!(live(r#"{"go":"no such key"}"#).is_err());
         assert!(live(r#"{" , ":"up"}"#).is_err());
         assert!(live("{}").is_err());
+    }
+
+    #[test]
+    fn a_word_can_hold_let_go_and_turn() {
+        let walk = live(
+            r#"{"go":{"do":"hold","keys":"w"},"halt":{"do":"release"},"jump":{"do":"key","keys":"space","ms":300},"around":{"do":"turn","dx":600}}"#,
+        )
+        .unwrap();
+        for (word, does) in [
+            ("go", "hold w"),
+            ("halt", "let go of everything"),
+            ("jump", "press space for 300 ms"),
+            ("around", "turn 600,0"),
+        ] {
+            assert_eq!(keys(walk.read(word, 300)), [does]);
+        }
+        assert!(live(r#"{"go":{"do":"hold","keys":"no such key"}}"#).is_err());
+        assert!(live(r#"{"go":{"do":"hold"}}"#).is_err());
+        assert!(live(r#"{"go":{"do":"watch"}}"#).is_err());
+        // The controller is tied to a word the same way.
+        let drive = live(r#"{"gas":{"do":"pad","rt":1},"shoot":{"do":"pad","press":"b"}}"#);
+        assert_eq!(
+            keys(drive.unwrap().read("gas", 300)),
+            ["controller: right trigger 1"]
+        );
+        assert!(live(r#"{"go":{"do":"pad","press":"turbo"}}"#).is_err());
+        assert!(live(r#"{"go":{"do":"pad","rt":1,"ms":9000}}"#).is_err());
+        assert!(live(r#"{"go":{"do":"screen","n":2}}"#).is_err());
+        // Nothing would be heard for that long.
+        assert!(live(r#"{"go":{"do":"key","keys":"w","ms":9000}}"#).is_err());
     }
 
     #[test]

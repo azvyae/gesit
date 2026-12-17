@@ -24,7 +24,7 @@ Gesit is an open-source desktop agent. It listens, turns the voice into text on 
 
 The site succeeds when a visitor can say what Gesit does, what it needs, how far along it is and how to reach its maker, after one page.
 
-The home page sells three things, each as a pain and its way out: small chores take a dozen clicks (say it once), an AI with your mouse is scary (it asks first), assistants upload your voice and tie you to a subscription (speech to text on your machine, any model).
+The home page sells four things, each as a pain and its way out: small chores take a dozen clicks (say it once), an AI with your mouse is scary (it asks first), assistants upload your voice and tie you to a subscription (speech to text on your machine, any model), an assistant that waits between steps is no company in a game (it sees the opponent's move and answers).
 
 ## Positioning
 
@@ -38,10 +38,14 @@ A Linux desktop, a microphone, a tray icon, a small bar at the edge of the scree
 
 ## Capabilities and Constraints
 
-- The source is public at github.com/azvyae/gesit (MIT). Release v0.1.2 has Linux x86_64 packages (.deb, .rpm, .AppImage, Whisper built in), a Windows x64 installer (.exe, cross-built from Linux, no Whisper) and a macOS disk image (.dmg, Apple Silicon, Whisper built in). No zip or tar files are offered. The Windows and macOS packages are unsigned, and have only been installed and started on test machines by the release workflow.
+- The source is public at github.com/azvyae/gesit (MIT). Release v0.2.0 has Linux x86_64 packages (.deb, .rpm, .AppImage, Whisper built in), a Windows x64 installer (.exe, cross-built from Linux, no Whisper) and a macOS disk image (.dmg, Apple Silicon, Whisper built in). No zip or tar files are offered. The Windows and macOS packages are unsigned, and have only been installed and started on test machines by the release workflow.
 - The download buttons point at `releases/latest/download/<fixed file name>`, so a new release needs the same file names.
 - Early: run on one real desktop (Ubuntu 26.04, GNOME 50, Wayland). KDE has not been run, and nobody has worked with it on macOS or Windows. Meeting and coding modes have not been run live, so the page does not sell them.
 - Speech to text runs on the machine with the default engine. The text of a request, a picture of the screen, Gesit's memory, the installed applications, the folder names in the home folder and any text file it reads go to the model the user chose. Say all of it.
+- New in 0.2.0, covered by tests but not yet tried in a real game: Gesit waits for the screen to come to rest instead of for a fixed time, and takes a snapshot right away on a screen that never rests. It can watch one part of the screen and act when something there changes; the model decides what the change calls for. It can hold keys, press one for a set time and turn the camera with relative mouse movement. It uses the front application's own fastest means, such as chat commands in Minecraft where the world allows them.
+- The speed of a game depends on the model: each look is one question to it, about a second or two with a quick one. Turn-based and slow-paced games fit, split-second games do not. A virtual game controller works on Linux (after `gesit setup --pad`) and Windows (with the ViGEmBus driver), not on a Mac. With several screens it works on one at a time and switches.
+- Many online games and chess sites forbid automated play or help. Every page about games says to use it where it is allowed.
+- A still screen sends no pictures. While nobody asks anything and a video plays, Gesit does not compare pictures. There is a limit on pictures per second. On Windows and macOS Gesit looks at the screen itself while something happens, where Linux hands over each change. No numbers on speed, processor or memory on the site.
 - MIT licence. No price, no waitlist, no account, no form.
 
 ## Brand Commitments

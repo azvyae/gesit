@@ -254,6 +254,8 @@ pub async fn run() -> Result<()> {
         heard: Mutex::new(hearing::Transcript::default()),
         in_meeting: AtomicBool::new(false),
         live: Default::default(),
+        live_ended: Default::default(),
+        pad: Default::default(),
         watch: Default::default(),
         desk: Default::default(),
     });
@@ -295,6 +297,17 @@ pub async fn run() -> Result<()> {
         help_failed: AtomicBool::new(false),
     });
     tokio::spawn(daemon.clone().translate_captions(translate_rx));
+    {
+        // Live commands that end because nobody uses them any more must not
+        // leave a key down.
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            loop {
+                ctx.live_over().await;
+                ctx.let_go().await;
+            }
+        });
+    }
 
     let (tray_tx, mut tray_rx) = unbounded_channel();
     daemon.start_tray(tray_tx).await;
@@ -375,6 +388,7 @@ pub async fn run() -> Result<()> {
     if let Some(desktop) = ctx.desktop.read().await.clone() {
         desktop.close().await;
     }
+    ctx.pad.unplug();
     // Gone before a new process is started, which wants the same address.
     drop(listener);
     if !restarting {
@@ -980,7 +994,9 @@ impl Daemon {
     /// What every mode among people starts with: talk is no longer a
     /// request, and the panel starts empty.
     fn among_people(&self, mode: Mode, file: String) {
-        self.ctx.set_live(None);
+        if self.ctx.set_live(None) {
+            self.ctx.live_ended.notify_one();
+        }
         self.ctx.heard.lock().unwrap().clear();
         self.ctx.in_meeting.store(true, Ordering::Relaxed);
         self.heard_seq.fetch_add(1, Ordering::Relaxed);
@@ -1221,7 +1237,9 @@ impl Daemon {
 
     /// The screen as it is now, as the model is given it.
     async fn screen_now(&self) -> Option<Arc<Vec<u8>>> {
-        let frame = self.ctx.hub.latest()?;
+        // Nothing is waited for when no screen is shared.
+        self.ctx.hub.latest()?;
+        let frame = self.ctx.hub.wait_first(Duration::from_millis(500)).await?;
         let quality = self.ctx.config.screen.jpeg_quality;
         tokio::task::spawn_blocking(move || crate::frames::encode_jpeg(&frame, quality))
             .await
@@ -1435,9 +1453,14 @@ impl Daemon {
         {
             return Some(desktop);
         }
+        // One that has ended may still capture other screens.
+        let ended = self.ctx.desktop.write().await.take();
+        if let Some(ended) = ended {
+            ended.close().await;
+        }
         match Desktop::connect(&self.ctx.config, self.ctx.hub.clone()).await {
             Ok(desktop) => {
-                log!("screen shared at {}x{}", desktop.image.0, desktop.image.1);
+                log!("screen {}", shared_as(&desktop));
                 *self.ctx.desktop.write().await = Some(desktop.clone());
                 Some(desktop)
             }
@@ -1449,19 +1472,54 @@ impl Daemon {
         }
     }
 
+    /// Says which screens there are. With `reshare` the desktop first asks
+    /// the user again which ones Gesit may see.
+    async fn show_screens(&self, reshare: bool) -> Reply {
+        if !self.ctx.config.screen.enabled {
+            return Reply::Error("looking at the screen is turned off in the settings".into());
+        }
+        if self.locked.load(Ordering::Relaxed) {
+            return Reply::Error("the screen is locked".into());
+        }
+        if reshare {
+            // The running request sees and acts through the old session.
+            self.stop().await;
+            let _one_at_a_time = self.connecting.lock().await;
+            if let Err(e) = Desktop::forget_screens() {
+                return Reply::Error(format!("{e:#}"));
+            }
+            let old = self.ctx.desktop.write().await.take();
+            if let Some(old) = old {
+                old.close().await;
+            }
+        }
+        let desktop = self.ensure_desktop().await;
+        self.refresh_tray().await;
+        match desktop {
+            Some(desktop) => Reply::Done(screen_list(&desktop.screens())),
+            None => Reply::Error(
+                "no screen is shared: it was not allowed or is not available. \
+                 `gesit screens --reshare` asks again"
+                    .into(),
+            ),
+        }
+    }
+
     // --- Tasks --------------------------------------------------------------
 
     /// Stops the running task, if any, and lets go of held keys and buttons.
     async fn stop(&self) {
         let current = self.current.lock().unwrap().take();
-        let Some(current) = current else { return };
-        let _ = current.gate.send(Gate::Abort);
-        current.handle.abort();
-        self.ctx.answer_confirm(false);
-        self.ctx.provider.end_task().await;
-        if let Some(desktop) = self.ctx.desktop.read().await.clone() {
-            desktop.release_all().await;
+        if let Some(mut current) = current {
+            let _ = current.gate.send(Gate::Abort);
+            current.handle.abort();
+            // Until it is gone it could still press something.
+            let _ = tokio::time::timeout(Duration::from_secs(1), &mut current.handle).await;
+            self.ctx.answer_confirm(false);
+            self.ctx.provider.end_task().await;
         }
+        // A live command can hold a key without any task.
+        self.ctx.let_go().await;
     }
 
     /// Stops the running task only if it is still the one named.
@@ -2136,6 +2194,7 @@ impl Daemon {
         let commands = match said {
             Said::Stop => {
                 self.ctx.set_live(None);
+                self.ctx.let_go().await;
                 self.overlay
                     .say(Scene::Hint, Caption::new("Live commands are off."));
                 return true;
@@ -2293,6 +2352,7 @@ impl Daemon {
                 self.open_panel();
                 Reply::Done("the panel is open".into())
             }
+            Request::Screens { reshare } => self.show_screens(reshare).await,
             Request::Preview => {
                 let caption = Caption::new("This is where Gesit shows what it hears and does.");
                 if self.overlay.say(Scene::Hint, caption) {
@@ -2359,7 +2419,7 @@ impl Daemon {
             Activity::Asking => "waiting for approval",
         };
         let screen = match &*self.ctx.desktop.read().await {
-            Some(d) if d.is_alive() => format!("shared at {}x{}", d.image.0, d.image.1),
+            Some(d) if d.is_alive() => shared_as(d),
             _ => "not shared".to_string(),
         };
         let voice = &self.ctx.config.voice;
@@ -2455,6 +2515,36 @@ impl Daemon {
     }
 }
 
+/// How the screen is shared, for the log and the status.
+fn shared_as(desktop: &Desktop) -> String {
+    let (width, height) = desktop.image();
+    let screens = desktop.screens();
+    let which = match screens.iter().find(|screen| screen.active) {
+        Some(active) if screens.len() > 1 => format!(", screen {} of {}", active.n, screens.len()),
+        _ => String::new(),
+    };
+    format!("shared at {width}x{height}{which}")
+}
+
+/// The screens, one on a line.
+fn screen_list(screens: &[crate::actions::ScreenInfo]) -> String {
+    screens
+        .iter()
+        .map(|screen| {
+            let active = if screen.active {
+                ", the one Gesit looks at"
+            } else {
+                ""
+            };
+            format!(
+                "screen {}: {}x{}{active}",
+                screen.n, screen.width, screen.height
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Opens the settings window, as its own process: the daemon stays small
 /// and a window that is closed leaves nothing behind.
 fn open_settings() {
@@ -2487,7 +2577,21 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[cfg(test)]
 mod tests {
-    use super::spoken_outcome;
+    use super::{screen_list, spoken_outcome};
+
+    #[test]
+    fn the_screens_are_listed_with_the_one_in_use() {
+        let screen = |n, active| crate::actions::ScreenInfo {
+            n,
+            width: 1920,
+            height: 1080,
+            active,
+        };
+        assert_eq!(
+            screen_list(&[screen(1, false), screen(2, true)]),
+            "screen 1: 1920x1080\nscreen 2: 1920x1080, the one Gesit looks at"
+        );
+    }
 
     #[test]
     fn captions_and_translations_need_the_computer_to_be_heard() {

@@ -167,6 +167,70 @@ const scenes = {
         );
     },
 
+    game(timeline, desk) {
+        const hand = one(desk, "hand");
+        const look = one(desk, "look");
+        const at = (name) => desk.querySelector(`[data-at="${name}"]`);
+        /** Slides the piece that ends on one square there from the square it left. */
+        const slide = (from, to, duration, when) =>
+            timeline.from(
+                at(to).firstElementChild,
+                {
+                    duration,
+                    ease: "power2.inOut",
+                    x: at(from).offsetLeft - at(to).offsetLeft,
+                    y: at(from).offsetTop - at(to).offsetTop,
+                    zIndex: 3,
+                },
+                when,
+            );
+        // The answer sets off in the same instant the other piece lands.
+        const exchange = (theirs, ours, pace, when) => {
+            slide(...theirs, 0.4, when);
+            timeline
+                .addLabel(ours[1], ">")
+                .to(
+                    [look, at(theirs[1])],
+                    {
+                        duration: 0.1,
+                        repeat: 1,
+                        repeatDelay: 0.12,
+                        yoyo: true,
+                        "--seen": 1,
+                    },
+                    ours[1],
+                )
+                .to(
+                    hand,
+                    {
+                        duration: pace,
+                        ease: "power3.out",
+                        x: () => aim(desk, at(ours[0])).x,
+                        y: () => aim(desk, at(ours[0])).y,
+                    },
+                    ours[1],
+                )
+                .to(hand, { duration: 0.06, scale: 0.82 }, ">");
+            slide(...ours, pace, ">");
+            timeline
+                .to(
+                    hand,
+                    {
+                        duration: pace,
+                        ease: "power2.inOut",
+                        x: () => aim(desk, at(ours[1])).x,
+                        y: () => aim(desk, at(ours[1])).y,
+                    },
+                    "<",
+                )
+                .to(hand, { duration: 0.06, scale: 1 }, ">");
+        };
+        timeline.set(hand, { opacity: 1, x: 24, y: 24 }, 0);
+        hear(timeline, one(desk, "pill"), 0.3);
+        exchange(["e7", "e5"], ["g1", "f3"], 0.36, ">0.5");
+        exchange(["b8", "c6"], ["f1", "b5"], 0.24, ">0.6");
+    },
+
     local(timeline, desk) {
         const bars = one(desk, "voice").children;
         const models = all(desk, "model");

@@ -123,6 +123,9 @@ pub struct Screen {
     /// faster; larger reads small text better.
     pub max_edge: u32,
     pub jpeg_quality: u8,
+    /// The most frames a second the desktop is asked for (Linux). 0 for as
+    /// many as it draws.
+    pub max_fps: u32,
 }
 
 impl Default for Screen {
@@ -131,6 +134,7 @@ impl Default for Screen {
             enabled: true,
             max_edge: 1280,
             jpeg_quality: 70,
+            max_fps: 30,
         }
     }
 }
@@ -148,6 +152,9 @@ pub struct Agent {
     pub settle_quiet_ms: u64,
     /// Stop waiting for a settled screen after this long.
     pub settle_max_ms: u64,
+    /// How long to wait on a screen that was moving before Gesit acted, as a
+    /// game or a video does: it will not settle.
+    pub settle_moving_ms: u64,
     /// Pause between typed characters.
     pub type_delay_ms: u64,
     /// How long an approval request waits before it counts as denied.
@@ -162,6 +169,7 @@ impl Default for Agent {
             history_frames: 4,
             settle_quiet_ms: 150,
             settle_max_ms: 1500,
+            settle_moving_ms: 120,
             type_delay_ms: 2,
             confirm_timeout_s: 60,
         }
@@ -774,6 +782,12 @@ mod tests {
     fn the_shipped_example_is_valid() {
         let config = Config::parse(EXAMPLE).unwrap();
         assert!(config.providers.contains_key(&config.provider));
+        // What it shows as the defaults are the defaults.
+        assert_eq!(config.screen.max_fps, Screen::default().max_fps);
+        assert_eq!(
+            config.agent.settle_moving_ms,
+            Agent::default().settle_moving_ms
+        );
     }
 
     #[test]

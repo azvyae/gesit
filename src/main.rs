@@ -51,6 +51,7 @@ mod desktop;
 mod desktop;
 mod edit;
 mod frames;
+mod front;
 mod gui;
 mod hands;
 mod hearing;
@@ -66,6 +67,7 @@ mod mic;
 mod mic;
 mod os;
 mod overlay;
+mod pad;
 mod parakeet;
 mod pipe;
 mod private;
@@ -142,6 +144,9 @@ Usage:
                             (1 GB), --qwen-1.7b the larger model (2.5 GB),
                             --parakeet downloads Parakeet (English, 450 MB), and
                             makes it the speech engine
+  gesit setup --pad         say what the game controller needs on this computer
+  gesit screens [--reshare] list the screens Gesit can look at; --reshare has
+                            the desktop ask again which ones to share
   gesit doctor              check that everything Gesit needs is here
   gesit transcribe <file.wav>   hear a 16 kHz mono WAV as the microphone would be
                             heard, and print each request with its timing;
@@ -170,6 +175,8 @@ enum Command {
         /// A speech engine to download and switch to.
         engine: Option<setup::Download>,
     },
+    /// Says how to make the game controller possible.
+    SetupPad,
     /// Writes pictures of the on-screen bar, to look at its design.
     OverlayPreview {
         dir: String,
@@ -257,6 +264,8 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 .context("hands is started by an agent that Gesit asked, not by hand")?
                 .clone(),
         }),
+        // By itself: it only says something and changes nothing.
+        "setup" if rest == ["--pad"] => Ok(Command::SetupPad),
         "setup" => {
             let (mut autostart, mut engine) = (None, None);
             for flag in rest {
@@ -267,7 +276,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
                     "--qwen-1.7b" => engine = Some(setup::Download::Qwen(config::QwenSize::Large)),
                     "--parakeet" => engine = Some(setup::Download::Parakeet),
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --qwen, --qwen-1.7b or --parakeet, not \"{other}\""
+                        "setup takes --autostart, --no-autostart, --qwen, --qwen-1.7b or --parakeet, or --pad by itself, not \"{other}\""
                     ),
                 }
             }
@@ -286,6 +295,11 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 Some(other) => bail!("transcribe does not know \"{other}\""),
             },
         }),
+        "screens" => match rest {
+            [] => send(Request::Screens { reshare: false }),
+            [flag] if flag == "--reshare" => send(Request::Screens { reshare: true }),
+            _ => bail!("screens takes --reshare or nothing"),
+        },
         "stop" => send(Request::Stop),
         "status" => send(Request::Status),
         "quit" => send(Request::Quit),
@@ -605,6 +619,7 @@ fn run(command: Command) -> Result<ExitCode> {
                 setup::fetch_engine(engine)?;
             }
         }
+        Command::SetupPad => println!("{}", setup::pad_steps()),
         Command::Launch { background } => launch(background)?,
         Command::Settings { pictures } => {
             let pictures = match pictures {
@@ -811,6 +826,8 @@ mod tests {
             }
         );
         assert!(parse_args(&args("setup --everything")).is_err());
+        assert_eq!(parse_args(&args("setup --pad")).unwrap(), Command::SetupPad);
+        assert!(parse_args(&args("setup --pad --qwen")).is_err());
     }
 
     #[test]
@@ -856,6 +873,16 @@ mod tests {
 
     #[test]
     fn simple_commands_map_to_requests() {
+        for (line, reshare) in [("screens", false), ("screens --reshare", true)] {
+            assert_eq!(
+                parse_args(&args(line)).unwrap(),
+                Command::Send {
+                    request: Request::Screens { reshare },
+                    verbose: false
+                }
+            );
+        }
+        assert!(parse_args(&args("screens --all")).is_err());
         assert_eq!(
             parse_args(&args("deny")).unwrap(),
             Command::Send {

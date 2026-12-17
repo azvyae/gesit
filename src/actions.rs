@@ -2,7 +2,29 @@
 //! line is executed the moment it is complete, while the rest of the reply is
 //! still being generated.
 
+use std::time::Duration;
+
 use serde::Deserialize;
+
+use crate::frames::Zone;
+use crate::pad::Wish;
+
+/// The longest a key or a button is kept down by one action.
+const LONGEST_HOLD_MS: u64 = 10_000;
+/// The shortest press every application notices.
+const SHORTEST_HOLD_MS: u64 = 12;
+/// How long a watch lasts when the model does not say, and the most it may
+/// ask for, in seconds.
+const WATCH_S: f64 = 30.0;
+const LONGEST_WATCH_S: f64 = 300.0;
+/// The smallest side of a watched rectangle, in pixels.
+const SMALLEST_WATCH: f64 = 8.0;
+/// One step of a turn: what a hand moves a mouse between two reports.
+const TURN_STEP: f64 = 40.0;
+/// The most one turn may ask for in either direction, in pixels.
+const LONGEST_TURN: f64 = 5_000.0;
+/// Between two steps of a turn.
+pub const TURN_PAUSE: Duration = Duration::from_millis(4);
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -22,6 +44,9 @@ pub enum Action {
         button: Option<Button>,
         #[serde(default)]
         count: Option<u8>,
+        /// How long the button stays down.
+        #[serde(default)]
+        ms: Option<u64>,
     },
     Move {
         x: f64,
@@ -46,11 +71,57 @@ pub enum Action {
     },
     Key {
         keys: String,
+        /// How long the keys stay down.
+        #[serde(default)]
+        ms: Option<u64>,
+    },
+    /// Press keys or a button and keep them down.
+    Hold {
+        #[serde(default)]
+        keys: Option<String>,
+        #[serde(default)]
+        button: Option<Button>,
+    },
+    /// Let go of what is held: these, or everything when none is named.
+    Release {
+        #[serde(default)]
+        keys: Option<String>,
+        #[serde(default)]
+        button: Option<Button>,
+    },
+    /// Move the sticks and triggers of a game controller and press its
+    /// buttons.
+    Pad(Wish),
+    /// Move the pointer by this much from where it is, for applications that
+    /// take the pointer away and only look at its motion.
+    Turn {
+        #[serde(default)]
+        dx: f64,
+        #[serde(default)]
+        dy: f64,
     },
     Wait {
         ms: u64,
     },
+    /// End the turn and wait until a part of the screen changes, at most `s`
+    /// seconds. Without a rectangle the whole screen counts.
+    Watch {
+        #[serde(default)]
+        x: Option<f64>,
+        #[serde(default)]
+        y: Option<f64>,
+        #[serde(default)]
+        w: Option<f64>,
+        #[serde(default)]
+        h: Option<f64>,
+        #[serde(default)]
+        s: Option<f64>,
+    },
     Look,
+    /// Look at another screen from now on, counted from 1. Ends the turn.
+    Screen {
+        n: usize,
+    },
     Say {
         text: String,
     },
@@ -109,6 +180,10 @@ impl Action {
                 | Action::Scroll { .. }
                 | Action::Type { .. }
                 | Action::Key { .. }
+                | Action::Hold { .. }
+                | Action::Release { .. }
+                | Action::Turn { .. }
+                | Action::Pad(_)
         )
     }
 
@@ -120,6 +195,7 @@ impl Action {
                 y,
                 button,
                 count,
+                ms,
             } => {
                 let button = match button {
                     Some(Button::Right) => "right click",
@@ -127,7 +203,7 @@ impl Action {
                     _ if count.unwrap_or(1) > 1 => "double click",
                     _ => "click",
                 };
-                format!("{button} at {x:.0},{y:.0}")
+                format!("{button} at {x:.0},{y:.0}{}", for_ms(*ms))
             }
             Action::Move { x, y } => format!("move to {x:.0},{y:.0}"),
             Action::Drag { x, y, to_x, to_y } => {
@@ -135,9 +211,26 @@ impl Action {
             }
             Action::Scroll { dx, dy, .. } => format!("scroll {dx},{dy}"),
             Action::Type { text } => format!("type \"{}\"", shorten(text, 80)),
-            Action::Key { keys } => format!("press {keys}"),
+            Action::Key { keys, ms } => format!("press {keys}{}", for_ms(*ms)),
+            Action::Hold { keys, button } => {
+                format!("hold {}", what_is_held(keys.as_deref(), *button))
+            }
+            Action::Release {
+                keys: None,
+                button: None,
+            } => "let go of everything".into(),
+            Action::Release { keys, button } => {
+                format!("let go of {}", what_is_held(keys.as_deref(), *button))
+            }
+            Action::Turn { dx, dy } => format!("turn {dx:.0},{dy:.0}"),
+            Action::Pad(wish) => wish.describe(),
             Action::Wait { ms } => format!("wait {ms} ms"),
+            Action::Watch { .. } => match self.watched((0, 0)) {
+                Some((None, most)) => format!("watch the screen for {} s", most.as_secs()),
+                _ => "watch part of the screen".into(),
+            },
             Action::Look => "look".into(),
+            Action::Screen { n } => format!("look at screen {n}"),
             Action::Say { text } => format!("say \"{}\"", shorten(text, 80)),
             Action::Done { .. } => "done".into(),
             Action::Open { app, path, url } => {
@@ -159,6 +252,62 @@ impl Action {
             },
         }
     }
+}
+
+impl Action {
+    /// What a `watch` looks at, on a screenshot of this size, and for how
+    /// long at most. None for every other action.
+    pub fn watched(&self, (width, height): (u32, u32)) -> Option<(Option<Zone>, Duration)> {
+        let Action::Watch { x, y, w, h, s } = self else {
+            return None;
+        };
+        let most = Duration::from_secs_f64(s.unwrap_or(WATCH_S).clamp(1.0, LONGEST_WATCH_S));
+        if [x, y, w, h].iter().all(|side| side.is_none()) {
+            return Some((None, most));
+        }
+        // What was left out reaches to the edge.
+        let (width, height) = (f64::from(width.max(1)), f64::from(height.max(1)));
+        let span = |start: Option<f64>, length: Option<f64>, whole: f64| {
+            let start = start.unwrap_or(0.0).clamp(0.0, whole);
+            let end = length.map_or(whole, |length| start + length.max(SMALLEST_WATCH));
+            // One at the very edge keeps its smallest size.
+            let start = start.min((whole - SMALLEST_WATCH).max(0.0));
+            (
+                (start / whole) as f32,
+                (end.clamp(start, whole) / whole) as f32,
+            )
+        };
+        let (left, right) = span(*x, *w, width);
+        let (top, bottom) = span(*y, *h, height);
+        Some((Some([left, top, right, bottom]), most))
+    }
+}
+
+fn for_ms(ms: Option<u64>) -> String {
+    ms.map_or_else(String::new, |ms| format!(" for {ms} ms"))
+}
+
+/// The keys and the button of a `hold` or a `release`, in words.
+fn what_is_held(keys: Option<&str>, button: Option<Button>) -> String {
+    let button = button.map(|button| match button {
+        Button::Left => "the left button",
+        Button::Right => "the right button",
+        Button::Middle => "the middle button",
+    });
+    match (keys, button) {
+        (Some(keys), Some(button)) => format!("{keys} and {button}"),
+        (Some(one), None) | (None, Some(one)) => one.to_string(),
+        (None, None) => "nothing".into(),
+    }
+}
+
+/// How long one press lasts: as asked, within reason, or just long enough to
+/// be noticed.
+pub fn press_time(ms: Option<u64>) -> Duration {
+    Duration::from_millis(
+        ms.unwrap_or(SHORTEST_HOLD_MS)
+            .clamp(SHORTEST_HOLD_MS, LONGEST_HOLD_MS),
+    )
 }
 
 /// One parsed line: the action plus the model's own risk flag.
@@ -281,7 +430,7 @@ struct Call {
 }
 
 /// Fields that are words even when they look like a number or a flag.
-const WORDS: [&str; 5] = ["do", "text", "keys", "button", "why"];
+const WORDS: [&str; 6] = ["do", "text", "keys", "button", "press", "why"];
 
 /// The tag that starts at the beginning of `text`: its name, with a leading
 /// slash for a closing tag, what else stands inside the brackets, and its
@@ -385,7 +534,12 @@ impl Call {
         } else {
             serde_json::from_str::<serde_json::Value>(value.trim())
                 .ok()
-                .filter(|v| v.is_number() || v.is_boolean() || (v.is_object() && name == "words"))
+                .filter(|v| {
+                    v.is_number()
+                        || v.is_boolean()
+                        || (v.is_object() && name == "words")
+                        || (v.is_array() && matches!(name.as_str(), "left" | "right"))
+                })
         };
         // A value on lines of its own loses those line breaks, nothing else.
         let value = value.strip_prefix('\n').unwrap_or(&value);
@@ -515,6 +669,135 @@ impl LineSplitter {
     }
 }
 
+/// One of the screens there are, as the user and the model count them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScreenInfo {
+    /// From 1.
+    pub n: usize,
+    /// Its size in the desktop's own units.
+    pub width: u32,
+    pub height: u32,
+    /// The one Gesit sees and acts on.
+    pub active: bool,
+}
+
+/// What the model is told with each screenshot when there are several
+/// screens; nothing when there is one.
+pub fn screens_note(screens: &[ScreenInfo]) -> String {
+    let others: Vec<String> = screens
+        .iter()
+        .filter(|screen| !screen.active)
+        .map(|screen| screen.n.to_string())
+        .collect();
+    let Some(active) = screens.iter().find(|screen| screen.active) else {
+        return String::new();
+    };
+    let Some(first) = others.first() else {
+        return String::new();
+    };
+    format!(
+        "Screen {} of {} (the other{}: {}). {{\"do\":\"screen\",\"n\":{first}}} shows another.",
+        active.n,
+        screens.len(),
+        if others.len() > 1 { "s" } else { "" },
+        others.join(", "),
+    )
+}
+
+/// The place in the list of the screen the model calls `n`.
+pub fn screen_index(n: usize, screens: usize) -> Result<usize, String> {
+    if (1..=screens).contains(&n) {
+        return Ok(n - 1);
+    }
+    Err(match screens {
+        0 | 1 => "there is only one screen to look at".into(),
+        _ => format!("there is no screen {n}: they are numbered 1 to {screens}"),
+    })
+}
+
+/// Where a screen lies among the others, in the units the system lists its
+/// screens in.
+#[cfg(any(not(target_os = "linux"), test))]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Area {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The same screen in the units the pointer is moved in. Those can differ
+/// from the units screens are listed in, on Windows for a program that does
+/// not ask for the real pixels, but by the same factor for every screen:
+/// the one between the main screen as listed and `pointer_main`, its size
+/// as the input interface has it.
+#[cfg(any(not(target_os = "linux"), test))]
+pub fn in_pointer_units(area: Area, main: Area, pointer_main: (i32, i32)) -> Area {
+    let (wide, high) = (pointer_main.0.max(1), pointer_main.1.max(1));
+    if area.width == 0 || area.height == 0 || main.width == 0 || main.height == 0 {
+        // Nothing is known about it: the main screen.
+        return Area {
+            x: 0,
+            y: 0,
+            width: wide as u32,
+            height: high as u32,
+        };
+    }
+    let across = f64::from(wide) / f64::from(main.width);
+    let down = f64::from(high) / f64::from(main.height);
+    Area {
+        x: (f64::from(area.x) * across).round() as i32,
+        y: (f64::from(area.y) * down).round() as i32,
+        width: (f64::from(area.width) * across).round() as u32,
+        height: (f64::from(area.height) * down).round() as u32,
+    }
+}
+
+/// A point of a screen, given as fractions of its width and height, among
+/// all of them.
+#[cfg(any(not(target_os = "linux"), test))]
+pub fn on_screen(x: f64, y: f64, area: Area) -> (i32, i32) {
+    let picture = (area.width, area.height);
+    // `to_desktop` takes a point of a picture; a picture as large as the
+    // screen makes the fractions into its coordinates.
+    let (dx, dy) = to_desktop(
+        x * f64::from(area.width),
+        y * f64::from(area.height),
+        picture,
+        (area.width as i32, area.height as i32),
+    );
+    (area.x + dx as i32, area.y + dy as i32)
+}
+
+/// A `turn` as the small motions it is made with, in the desktop's units: an
+/// application that follows the pointer misses one large jump.
+pub fn turn_steps(dx: f64, dy: f64, image: (u32, u32), desktop: (i32, i32)) -> Vec<(f64, f64)> {
+    let scaled = |by: f64, image: u32, desktop: i32| {
+        by.clamp(-LONGEST_TURN, LONGEST_TURN) * f64::from(desktop.max(1)) / f64::from(image.max(1))
+    };
+    let dx = scaled(dx, image.0, desktop.0);
+    let dy = scaled(dy, image.1, desktop.1);
+    let steps = (dx.abs().max(dy.abs()) / TURN_STEP).ceil();
+    vec![(dx / steps, dy / steps); steps as usize]
+}
+
+/// The same steps for a system that takes whole units only. What rounding
+/// drops from one step goes into the next, so the turn ends where it should.
+#[cfg(any(not(target_os = "linux"), test))]
+pub fn whole_steps(steps: &[(f64, f64)]) -> Vec<(i32, i32)> {
+    let (mut to, mut at) = ((0.0, 0.0), (0, 0));
+    steps
+        .iter()
+        .map(|(dx, dy)| {
+            to = (to.0 + dx, to.1 + dy);
+            let next = (to.0.round() as i32, to.1.round() as i32);
+            let step = (next.0 - at.0, next.1 - at.1);
+            at = next;
+            step
+        })
+        .collect()
+}
+
 /// Maps a point in the screenshot the model saw to desktop coordinates.
 pub fn to_desktop(x: f64, y: f64, image: (u32, u32), desktop: (i32, i32)) -> (f64, f64) {
     let (iw, ih) = (image.0.max(1) as f64, image.1.max(1) as f64);
@@ -582,7 +865,8 @@ mod tests {
                     x: 545.0,
                     y: 522.0,
                     button: Some(Button::Right),
-                    count: None
+                    count: None,
+                    ms: None
                 },
                 Action::Look
             ]
@@ -617,7 +901,8 @@ mod tests {
                 x: 640.0,
                 y: 360.5,
                 button: None,
-                count: Some(2)
+                count: Some(2),
+                ms: None
             }]
         );
         // Text stays text even when it reads as a number, and keeps its
@@ -740,7 +1025,8 @@ mod tests {
                 x: 640.0,
                 y: 360.0,
                 button: None,
-                count: None
+                count: None,
+                ms: None
             }
         );
         assert!(!s.risky);
@@ -755,7 +1041,8 @@ mod tests {
                 x: 10.5,
                 y: 2.0,
                 button: Some(Button::Right),
-                count: Some(2)
+                count: Some(2),
+                ms: None
             }
         );
     }
@@ -768,8 +1055,197 @@ mod tests {
         assert_eq!(
             s.action,
             Action::Key {
-                keys: "enter".into()
+                keys: "enter".into(),
+                ms: None
             }
+        );
+    }
+
+    #[test]
+    fn keys_and_buttons_can_be_held_and_let_go() {
+        let walk = step(r#"{"do":"key","keys":"w","ms":800}"#).action;
+        assert_eq!(
+            walk,
+            Action::Key {
+                keys: "w".into(),
+                ms: Some(800)
+            }
+        );
+        assert_eq!(walk.describe(), "press w for 800 ms");
+        let dig = step(r#"{"do":"click","x":5,"y":6,"ms":1500}"#).action;
+        assert_eq!(dig.describe(), "click at 5,6 for 1500 ms");
+        for (line, said) in [
+            (r#"{"do":"hold","keys":"shift+w"}"#, "hold shift+w"),
+            (r#"{"do":"hold","button":"left"}"#, "hold the left button"),
+            (r#"{"do":"release","keys":"w"}"#, "let go of w"),
+            (
+                r#"{"do":"release","keys":"w","button":"right"}"#,
+                "let go of w and the right button",
+            ),
+            (r#"{"do":"release"}"#, "let go of everything"),
+            (r#"{"do":"turn","dx":240,"dy":0}"#, "turn 240,0"),
+            (r#"{"do":"turn","dy":-30}"#, "turn 0,-30"),
+        ] {
+            let action = step(line).action;
+            assert_eq!(action.describe(), said);
+            assert!(action.acts_on_desktop(), "{line}");
+        }
+        assert_eq!(press_time(None), Duration::from_millis(12));
+        assert_eq!(press_time(Some(0)), Duration::from_millis(12));
+        assert_eq!(press_time(Some(800)), Duration::from_millis(800));
+        assert_eq!(press_time(Some(99_000)), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_watch_names_a_part_of_the_screen_and_a_limit() {
+        let size = (1280, 720);
+        let watch = |line: &str| step(line).action.watched(size).unwrap();
+        assert_eq!(
+            watch(r#"{"do":"watch","x":320,"y":180,"w":640,"h":360,"s":60}"#),
+            (Some([0.25, 0.25, 0.75, 0.75]), Duration::from_secs(60))
+        );
+        assert_eq!(watch(r#"{"do":"watch"}"#), (None, Duration::from_secs(30)));
+        // Kept within bounds, whatever the model wrote.
+        assert_eq!(watch(r#"{"do":"watch","s":0}"#).1, Duration::from_secs(1));
+        assert_eq!(
+            watch(r#"{"do":"watch","s":9999}"#).1,
+            Duration::from_secs(300)
+        );
+        assert_eq!(
+            watch(r#"{"do":"watch","x":640,"w":9000}"#).0,
+            Some([0.5, 0.0, 1.0, 1.0])
+        );
+        // Nothing is too small to see a change in.
+        for line in [
+            r#"{"do":"watch","x":100,"y":100,"w":0,"h":0}"#,
+            r#"{"do":"watch","x":5000,"y":5000,"w":10,"h":10}"#,
+        ] {
+            let [left, top, right, bottom] = watch(line).0.unwrap();
+            assert!((right - left) * 1280.0 > 7.9, "{line}");
+            assert!((bottom - top) * 720.0 > 7.9, "{line}");
+            assert!(right <= 1.0 && bottom <= 1.0, "{line}");
+        }
+        let action = step(r#"{"do":"watch"}"#).action;
+        assert!(!action.acts_on_desktop());
+        assert_eq!(action.describe(), "watch the screen for 30 s");
+        assert_eq!(Action::Look.watched(size), None);
+    }
+
+    #[test]
+    fn a_turn_is_made_in_small_steps_that_add_up() {
+        // A 1280x720 screenshot of a 2560x1440 desktop.
+        let steps = turn_steps(240.0, -30.0, (1280, 720), (2560, 1440));
+        assert_eq!(steps.len(), 12);
+        let sum = steps.iter().fold((0.0, 0.0), |a, s| (a.0 + s.0, a.1 + s.1));
+        assert!((sum.0 - 480.0).abs() < 0.001 && (sum.1 + 60.0).abs() < 0.001);
+        assert!(steps.iter().all(|s| s.0.abs() <= 40.0 && s.1.abs() <= 40.0));
+        assert!(turn_steps(0.0, 0.0, (1280, 720), (1280, 720)).is_empty());
+        assert_eq!(turn_steps(3.0, 0.0, (4, 4), (4, 4)), [(3.0, 0.0)]);
+        // One that would never end is cut short.
+        assert_eq!(turn_steps(1e12, 0.0, (4, 4), (4, 4)).len(), 125);
+        // Whole units lose nothing on the way.
+        let whole = whole_steps(&[(0.4, -0.4); 10]);
+        assert!(whole.iter().all(|s| s.0.abs() <= 1 && s.1.abs() <= 1));
+        let sum = whole.iter().fold((0, 0), |a, s| (a.0 + s.0, a.1 + s.1));
+        assert_eq!(sum, (4, -4));
+    }
+
+    #[test]
+    fn a_controller_action_takes_any_of_its_parts() {
+        let all = step(
+            r#"{"do":"pad","left":[0.7,-1],"right":[0,0],"lt":0,"rt":1.0,"press":"a+rb","ms":400}"#,
+        )
+        .action;
+        assert!(all.acts_on_desktop());
+        let Action::Pad(wish) = &all else {
+            panic!("not a controller action: {all:?}")
+        };
+        assert_eq!(wish.left, Some([0.7, -1.0]));
+        assert_eq!(
+            (wish.lt, wish.rt, wish.ms),
+            (Some(0.0), Some(1.0), Some(400))
+        );
+        assert_eq!(wish.press.as_deref(), Some("a+rb"));
+        assert_eq!(
+            step(r#"{"do":"pad","press":"start","risky":true}"#).action,
+            Action::Pad(Wish {
+                press: Some("start".into()),
+                ..Wish::default()
+            })
+        );
+        // A stick has two directions.
+        assert!(matches!(
+            parse_line(r#"{"do":"pad","left":[0.7]}"#),
+            Line::Invalid(_)
+        ));
+        // The same as a tool call.
+        assert_eq!(
+            steps(
+                "<invoke name=\"pad\"><parameter name=\"left\">[0.5, 0]</parameter><parameter name=\"press\">a</parameter></invoke>"
+            ),
+            vec![Action::Pad(Wish {
+                left: Some([0.5, 0.0]),
+                press: Some("a".into()),
+                ..Wish::default()
+            })]
+        );
+    }
+
+    #[test]
+    fn the_model_is_told_about_other_screens_only_when_there_are_any() {
+        let screens = |count: usize, active: usize| -> Vec<ScreenInfo> {
+            (1..=count)
+                .map(|n| ScreenInfo {
+                    n,
+                    width: 1920,
+                    height: 1080,
+                    active: n == active,
+                })
+                .collect()
+        };
+        assert_eq!(screens_note(&[]), "");
+        assert_eq!(screens_note(&screens(1, 1)), "");
+        assert_eq!(
+            screens_note(&screens(2, 1)),
+            r#"Screen 1 of 2 (the other: 2). {"do":"screen","n":2} shows another."#
+        );
+        assert_eq!(
+            screens_note(&screens(3, 2)),
+            r#"Screen 2 of 3 (the others: 1, 3). {"do":"screen","n":1} shows another."#
+        );
+        let action = step(r#"{"do":"screen","n":2}"#).action;
+        assert_eq!(action, Action::Screen { n: 2 });
+        assert!(!action.acts_on_desktop());
+        assert_eq!(screen_index(2, 2), Ok(1));
+        assert_eq!(screen_index(1, 1), Ok(0));
+        for (n, count) in [(0, 2), (3, 2), (2, 1), (1, 0)] {
+            assert!(screen_index(n, count).is_err(), "{n} of {count}");
+        }
+    }
+
+    #[test]
+    fn a_point_lands_on_the_right_screen() {
+        let area = |x, y, width, height| Area {
+            x,
+            y,
+            width,
+            height,
+        };
+        let main = area(0, 0, 2560, 1440);
+        // The pointer counts as the list does.
+        let same = |screen| in_pointer_units(screen, main, (2560, 1440));
+        assert_eq!(on_screen(0.5, 0.5, same(main)), (1280, 720));
+        let left = area(-1920, 360, 1920, 1080);
+        assert_eq!(same(left), left);
+        assert_eq!(on_screen(0.0, 0.0, same(left)), (-1920, 360));
+        assert_eq!(on_screen(1.0, 1.0, same(left)), (-1, 1439));
+        // A program that sees the main screen at half its pixels.
+        let half = in_pointer_units(area(2560, 0, 1920, 1080), main, (1280, 720));
+        assert_eq!(half, area(1280, 0, 960, 540));
+        // Nothing known about the list: the main screen, as before.
+        assert_eq!(
+            in_pointer_units(Area::default(), Area::default(), (1280, 720)),
+            area(0, 0, 1280, 720)
         );
     }
 

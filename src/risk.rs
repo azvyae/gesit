@@ -23,6 +23,24 @@ const PASTED: char = '\u{1e}';
 #[derive(Debug, Default)]
 pub struct Watch {
     typed: String,
+    /// The modifiers kept down by `hold`: what is pressed meanwhile is
+    /// pressed together with them.
+    held: Vec<String>,
+}
+
+/// The names of the keys that change what another one does.
+const MODIFIERS: &[&str] = &[
+    "ctrl", "control", "shift", "alt", "option", "altgr", "super", "meta", "win", "windows", "cmd",
+    "command",
+];
+
+/// The modifiers in a combination.
+fn modifiers(keys: &str) -> Vec<String> {
+    keys.to_lowercase()
+        .split('+')
+        .map(|part| part.trim().to_string())
+        .filter(|part| MODIFIERS.contains(&part.as_str()))
+        .collect()
 }
 
 /// What a key combination means for the line being typed.
@@ -71,22 +89,50 @@ fn press(keys: &str) -> Press {
 }
 
 impl Watch {
+    /// What pressing these keys means, with what is held besides.
+    fn pressed(&self, keys: &str) -> Press {
+        if self.held.is_empty() {
+            return press(keys);
+        }
+        press(&format!("{}+{keys}", self.held.join("+")))
+    }
+
+    /// Why pressing these keys has to wait for the user, or nothing.
+    fn press_reason(&self, keys: &str) -> Option<String> {
+        match self.pressed(keys) {
+            Press::Enter => self.runs(""),
+            Press::Send => self
+                .runs("")
+                .or_else(|| Some("May send what is on the screen".into())),
+            Press::DeleteForGood => Some("Deletes for good, past the trash".into()),
+            _ => None,
+        }
+    }
+
     /// Why this action has to wait for the user, or nothing.
     pub fn reason(&self, action: &Action) -> Option<String> {
         match action {
             Action::Type { text } => {
+                // Letters typed with a modifier down are shortcuts.
+                let shortcut = || {
+                    text.chars().find_map(|letter| match letter {
+                        '\n' | '\r' => self.press_reason("enter"),
+                        letter => self.press_reason(&letter.to_string()),
+                    })
+                };
+                if !self.held.is_empty()
+                    && let Some(reason) = shortcut()
+                {
+                    return Some(reason);
+                }
                 // Only what a line break runs; the rest waits for Enter.
                 let end = text.rfind(['\n', '\r'])?;
                 self.runs(&text[..end])
             }
-            Action::Key { keys } => match press(keys) {
-                Press::Enter => self.runs(""),
-                Press::Send => self
-                    .runs("")
-                    .or_else(|| Some("May send what is on the screen".into())),
-                Press::DeleteForGood => Some("Deletes for good, past the trash".into()),
-                _ => None,
-            },
+            Action::Key { keys, .. }
+            | Action::Hold {
+                keys: Some(keys), ..
+            } => self.press_reason(keys),
             _ => None,
         }
     }
@@ -103,7 +149,10 @@ impl Watch {
                     None => self.typed.push_str(text),
                 };
             }
-            Action::Key { keys } => match press(keys) {
+            Action::Key { keys, .. }
+            | Action::Hold {
+                keys: Some(keys), ..
+            } => match self.pressed(keys) {
                 Press::Enter | Press::Send => self.typed.clear(),
                 Press::Letter(letter) => self.typed.push(letter),
                 Press::Back => {
@@ -112,8 +161,32 @@ impl Watch {
                 Press::Paste => self.typed.push(PASTED),
                 Press::DeleteForGood | Press::Other => self.typed.push(BREAK),
             },
-            Action::Click { .. } | Action::Drag { .. } | Action::Open { .. } => {
-                self.typed.push(BREAK)
+            Action::Click { .. }
+            | Action::Drag { .. }
+            | Action::Open { .. }
+            | Action::Hold { .. } => self.typed.push(BREAK),
+            _ => {}
+        }
+        match action {
+            Action::Hold {
+                keys: Some(keys), ..
+            } => {
+                for key in modifiers(keys) {
+                    if !self.held.contains(&key) {
+                        self.held.push(key);
+                    }
+                }
+            }
+            Action::Release {
+                keys: None,
+                button: None,
+            } => self.held.clear(),
+            Action::Release {
+                keys: Some(keys), ..
+            } => {
+                for key in modifiers(keys) {
+                    self.held.retain(|held| *held != key);
+                }
             }
             _ => {}
         }
@@ -594,7 +667,10 @@ mod tests {
     }
 
     fn key(keys: &str) -> Action {
-        Action::Key { keys: keys.into() }
+        Action::Key {
+            keys: keys.into(),
+            ms: None,
+        }
     }
 
     fn click() -> Action {
@@ -603,6 +679,7 @@ mod tests {
             y: 1.0,
             button: None,
             count: None,
+            ms: None,
         }
     }
 
@@ -778,6 +855,37 @@ mod tests {
         // What a terminal pastes is unknown until it runs.
         watch.did(&key("ctrl+shift+v"));
         assert!(watch.reason(&key("enter")).unwrap().contains("clipboard"));
+    }
+
+    #[test]
+    fn keys_that_are_held_count_with_what_is_pressed() {
+        let hold = |keys: &str| Action::Hold {
+            keys: Some(keys.into()),
+            button: None,
+        };
+        let release = |keys: Option<&str>| Action::Release {
+            keys: keys.map(str::to_string),
+            button: None,
+        };
+        let mut watch = Watch::default();
+        watch.did(&type_("rm -rf x"));
+        assert!(watch.reason(&hold("enter")).is_some());
+        assert!(watch.reason(&hold("ctrl+enter")).is_some());
+
+        let mut watch = Watch::default();
+        assert_eq!(watch.reason(&hold("ctrl")), None);
+        watch.did(&hold("ctrl"));
+        assert!(watch.reason(&key("enter")).is_some());
+        assert!(watch.reason(&type_("hello\n")).is_some());
+        assert_eq!(watch.reason(&key("c")), None);
+        watch.did(&release(Some("ctrl")));
+        assert_eq!(watch.reason(&key("enter")), None);
+        watch.did(&hold("shift"));
+        assert!(watch.reason(&key("delete")).is_some());
+        assert!(watch.reason(&type_("rm -rf x\n")).is_some());
+        watch.did(&release(None));
+        assert_eq!(watch.reason(&key("delete")), None);
+        assert_eq!(watch.reason(&release(None)), None);
     }
 
     #[test]

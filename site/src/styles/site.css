@@ -483,6 +483,64 @@ footer .mark g {
 .keys b:last-child {
     background: var(--court);
 }
+.board {
+    --seen: 0;
+    aspect-ratio: 1;
+    border-top: 3px solid var(--ink);
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-rows: repeat(8, minmax(0, 1fr));
+    position: relative;
+}
+.board b {
+    position: relative;
+}
+.board b:nth-child(16n + 2),
+.board b:nth-child(16n + 4),
+.board b:nth-child(16n + 6),
+.board b:nth-child(16n + 8),
+.board b:nth-child(16n + 9),
+.board b:nth-child(16n + 11),
+.board b:nth-child(16n + 13),
+.board b:nth-child(16n + 15) {
+    background: var(--court);
+}
+/* What lights up when Gesit sees a move: the square, and a frame around the part it watches. */
+.board b::before,
+.look {
+    inset: 0;
+    opacity: var(--seen);
+    pointer-events: none;
+    position: absolute;
+}
+.board b::before {
+    background: var(--sky);
+    content: "";
+}
+.look {
+    border: var(--stroke) solid var(--sky);
+    z-index: 4;
+}
+.board svg {
+    display: block;
+    height: 100%;
+    padding: 3%;
+    position: relative;
+    width: 100%;
+    z-index: 1;
+}
+.board path {
+    stroke-linejoin: round;
+    stroke-width: 1.8;
+}
+.board .pale {
+    fill: var(--line);
+    stroke: var(--ink);
+}
+.board .dark {
+    fill: var(--ink);
+    stroke: var(--line);
+}
 .folder ul {
     padding: 8px;
 }
@@ -792,7 +850,8 @@ footer .mark g {
     background: url("../img/grain.webp") var(--held);
     color: var(--ink);
 }
-.f2 .tell {
+.f2 .tell,
+.f4 .tell {
     order: 1;
 }
 .f2 .desk {
@@ -1731,7 +1790,8 @@ footer li a:hover {
     .use ol {
         grid-template-columns: minmax(0, 1fr);
     }
-    .f2 .tell {
+    .f2 .tell,
+    .f4 .tell {
         order: 0;
     }
     .read h2,

@@ -66,7 +66,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Kapan belum cocok",
                 p: [
-                    "Gesit masih versi 0.1.2. Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
+                    "Gesit masih versi 0.2.0. Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
                     "Pemakaian harian sejauh ini baru di Linux. Di Windows dan Mac installernya baru dites sampai nyala di mesin tes.",
                 ],
             },
@@ -316,7 +316,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Bisa main game pakai suara?",
-                a: "Nggak cocok. Ada jeda tiap permintaan karena model AI-nya mikir dulu.",
+                a: "Bisa buat game yang santai. Kamu sepakatin kata kayak kiri dan kanan, lalu tiap kata langsung dijalanin. Game yang butuh refleks cepat nggak cocok.",
             },
             {
                 q: "Bisa sambil masak?",
@@ -1315,6 +1315,7 @@ export const id: readonly Guide[] = [
             "cara-install-ollama-di-windows",
             "aplikasi-ai-gratis-untuk-laptop",
             "cara-mengunduh-ai-di-laptop",
+            "ai-agent-ringan-untuk-laptop",
         ],
     },
     {
@@ -1750,7 +1751,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Boleh dipakai buat game?",
-                a: "Banyak game ngelarang dan bisa ngeblokir akunmu. Gesit nggak dibuat buat itu.",
+                a: "Banyak game online ngelarang dan bisa ngeblokir akunmu, jadi cek aturannya dulu. Di game yang dimainin sendiri biasanya nggak masalah.",
             },
             {
                 q: "Auto clicker itu virus?",
@@ -1769,6 +1770,7 @@ export const id: readonly Guide[] = [
             "ai-yang-bisa-gerakin-mouse",
             "cara-rename-banyak-file",
             "apa-itu-ai-agent",
+            "ai-yang-bisa-main-game",
         ],
     },
     {
@@ -1863,6 +1865,196 @@ export const id: readonly Guide[] = [
             "pakai-laptop-tanpa-mouse",
             "kontrol-laptop-pakai-suara",
             "cara-mengetik-dengan-suara-di-laptop",
+        ],
+    },
+    {
+        slug: "ai-yang-bisa-main-game",
+        label: "AI yang bisa main game",
+        title: "AI yang bisa main game bareng kamu di laptop | Gesit",
+        description:
+            "AI yang bisa main game bareng kamu di laptop sendiri. Game apa yang cocok, gimana dia tahu lawan udah jalan, cara main pakai suara, dan batas pemakaiannya.",
+        h1: "AI yang bisa main game bareng kamu di laptop",
+        lead: "Lagi nggak ada temen main? Buka game catur atau tycoon yang udah kamu punya, terus ajak Gesit. Dia ngelihat layarnya, tahu begitu ada yang berubah, lalu jalan pakai pointer dan keyboard.",
+        demo: "game",
+        sections: [
+            {
+                h2: "Game yang cocok dan yang nggak",
+                p: [
+                    "Tiap kali Gesit lihat layar, dia nanya sekali ke model AI yang kamu pilih. Model yang cepat jawab dalam satu dua detik, yang lambat bisa lebih lama. Jadi pilih game yang nggak keburu-buru.",
+                ],
+                table: {
+                    head: ["Jenis game", "Cocok?", "Contoh permintaan"],
+                    rows: [
+                        [
+                            "Catur dan game giliran",
+                            "Cocok",
+                            "Kamu pegang hitam, bales tiap aku jalan",
+                        ],
+                        [
+                            "Tycoon dan bangun-bangunan",
+                            "Cocok kalau temponya santai",
+                            "Buka satu toko dan isiin stoknya",
+                        ],
+                        [
+                            "Puzzle kayak 2048",
+                            "Cocok, bisa pakai suara",
+                            "Geser tiap aku bilang atas, bawah, kiri, kanan",
+                        ],
+                        [
+                            "Tembak-tembakan, balapan",
+                            "Nggak, butuh refleks cepat",
+                            "Mainin sendiri aja",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "Dari mana dia tahu gilirannya",
+                p: [
+                    "Kamu bisa minta Gesit jagain satu bagian layar, misalnya papan caturnya aja. Begitu ada yang berubah di situ, dia langsung lihat. Model AI-nya baca gambar yang baru dan mutusin udah waktunya jalan atau belum, jadi dia nggak asal gerak cuma karena ada yang kedip.",
+                    "Ada juga game yang layarnya gerak terus. Di game kayak gitu Gesit langsung ngambil gambar saat itu juga, soalnya kalau nunggu layarnya tenang ya nggak bakal mulai-mulai. Tiap kali lihat, gambar layarnya dikirim ke model yang kamu pilih, jadi tutup dulu jendela yang pribadi.",
+                ],
+            },
+            {
+                h2: "Main pakai suara",
+                p: [
+                    "Sepakatin dulu beberapa kata, misalnya atas, bawah, kiri, kanan. Habis itu tiap kata langsung dijalanin begitu kedengeran, tanpa nanya model AI lagi. Kalau udah selesai, bilang stop.",
+                ],
+                steps: [
+                    "Buka gamenya dan nyalain mode dengerin di Gesit.",
+                    "Bilang kamu lagi main, terus sebutin kata apa buat tombol apa.",
+                    "Coba satu ronde, sebutin katanya satu-satu.",
+                    "Mau minta yang lain di tengah main, ngomong aja kayak biasa.",
+                ],
+            },
+            {
+                h2: "Tangannya bisa apa aja",
+                p: [
+                    "Gesit bisa nahan tombol, ngelepasinnya lagi, atau neken selama waktu tertentu. Di banyak game, gitu caranya jalan atau nyetir. Dia juga bisa muter kamera di game yang ngunci pointer.",
+                    "Dia lihat dulu aplikasi apa yang lagi di depan, terus pakai cara tercepat yang ada di situ. Di Minecraft misalnya, kalau dunianya ngebolehin perintah lewat chat, dia bisa ngetik satu perintah daripada naruh balok satu-satu. Kalau gamenya dibuat buat stik, Gesit bisa masang stik virtual di Linux dan Windows setelah satu langkah persiapan yang dijelasin `gesit setup --pad` dan README. Di Mac itu nggak bisa.",
+                ],
+            },
+            {
+                h2: "Boleh dipakai di mana",
+                p: [
+                    "Situs catur ngelarang bantuan di pertandingan yang ngitung peringkat, dan banyak game online ngelarang main otomatis. Pakai Gesit buat lawan komputer, game yang dimainin sendiri, atau bareng temen yang udah setuju.",
+                    "Bagian ini masih baru dan belum pernah dicoba di game beneran. Di Windows dan Mac belum ada orang yang pakai Gesit langsung, jadi di sana coba yang kecil dulu.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Bisa main catur lawan AI di laptop?",
+                a: "Bisa. Buka aplikasi caturnya, kasih tahu Gesit dia pegang warna apa, lalu minta dia bales tiap kamu jalan. Jago atau nggaknya tergantung model AI yang dipakai.",
+            },
+            {
+                q: "Bisa ditinggal biar dia yang main?",
+                a: "Dia pakai pointer dan keyboard yang sama kayak kamu. Jadi tungguin gilirannya selesai dulu sebelum kamu ngeklik yang lain, dan kalau layarnya dikunci dia berhenti.",
+            },
+            {
+                q: "Perlu pasang mod di gamenya?",
+                a: "Nggak perlu. Gesit kerja dari yang kelihatan di layar.",
+            },
+            {
+                q: "Gratis nggak?",
+                a: "Gesit gratis dan open source. Model AI online bisa ada biayanya, dan main game itu banyak nanyanya, jadi cek kuota paketmu.",
+            },
+        ],
+        next: [
+            "ai-agent-ringan-untuk-laptop",
+            "ai-yang-bisa-gerakin-mouse",
+            "kontrol-laptop-pakai-suara",
+        ],
+    },
+    {
+        slug: "ai-agent-ringan-untuk-laptop",
+        label: "AI agent yang ringan",
+        title: "AI agent ringan untuk laptop, cukup satu program | Gesit",
+        description:
+            "Cari AI agent ringan untuk laptop? Ini cara Gesit nungguin layar tanpa ngecek terus-terusan, bagian mana yang tetap berat, dan setelan buat laptop lama.",
+        h1: "AI agent ringan untuk laptop, diam kalau nggak ada kerjaan",
+        lead: "Aplikasi yang nyala seharian mestinya nggak bikin laptop kerja seharian. Gesit itu satu program yang ditulis pakai Rust, dan dia baru lihat layar kalau ada yang berubah.",
+        demo: "local",
+        sections: [
+            {
+                h2: "Dia nunggu, nggak ngecek terus",
+                p: [
+                    "Cara gampang buat mantau layar itu motret terus, lalu dibandingin sama gambar sebelumnya. Laptopnya jadi sibuk padahal di layar nggak ada apa-apa.",
+                    "Di Linux, sistemnya yang ngasih gambar ke Gesit, dan cuma waktu ada yang berubah. Selama layarnya diam, nggak ada gambar yang masuk sama sekali. Jumlah gambar per detiknya juga dibatasin, jadi layar yang rame nggak bikin dia kewalahan.",
+                ],
+                table: {
+                    head: ["Lagi ada apa", "Gesit ngapain"],
+                    rows: [
+                        ["Layarnya diam", "Nggak nerima gambar"],
+                        [
+                            "Kamu nonton video dan nggak minta apa-apa",
+                            "Nggak bandingin gambar",
+                        ],
+                        [
+                            "Dia baru aja ngeklik",
+                            "Lanjut begitu layarnya tenang",
+                        ],
+                        [
+                            "Kamu minta dia jagain satu bagian",
+                            "Lihat waktu bagian itu berubah",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "Habis ngeklik, nggak pakai jeda tetap",
+                p: [
+                    "Skrip otomatis biasanya dikasih jeda yang sama tiap habis ngeklik, biar aplikasi yang paling lambat sempat kebuka. Gesit tahu kapan layarnya udah tenang, dan dia lanjut saat itu juga. Aplikasi yang cepat nggak ikut nunggu.",
+                    "Kalau layarnya gerak terus, kayak game atau video, dia langsung ambil gambar.",
+                ],
+            },
+            {
+                h2: "Yang beneran makan tenaga",
+                p: [
+                    "Ada dua kerjaan yang berat, dan dua-duanya bisa kamu atur.",
+                    "Yang pertama ngubah suara jadi teks. Ini jalan di laptopmu waktu kamu ngomong. Model Whisper yang kecil lebih enteng, yang besar lebih jago nangkap omongan tapi minta lebih banyak. Yang kedua mikir harus klik apa, dan itu kerjaan model AI. Kalau modelnya online, yang kerja komputer penyedianya. Kalau modelnya lokal, laptopmu yang kerja, dan modelnya bakal jadi yang paling berat di situ.",
+                ],
+            },
+            {
+                h2: "Setelan buat laptop lama",
+                p: ["Cukup diatur sekali di awal."],
+                steps: [
+                    "Sambungin model AI online, atau aplikasi AI yang udah kamu punya.",
+                    "Di bagian Voice, pilih model suara yang kecil dan sebutin bahasa yang kamu pakai.",
+                    "Pasang kata pemanggil biar obrolan orang di ruangan nggak dianggap permintaan.",
+                    "Matiin mode dengerin kalau lagi nggak dipakai. Permintaannya masih bisa diketik.",
+                ],
+            },
+            {
+                h2: "Yang belum bisa kami bilang",
+                p: [
+                    "Cara nunggu layar ini masih baru dan belum pernah dicoba buat pemakaian sehari-hari. Di Windows dan Mac, Gesit harus lihat layarnya sendiri selama ada yang jalan, dan belum ada orang yang pakai dia langsung di sana.",
+                    "Kami juga nggak nulis angka pemakaian prosesor dan RAM di sini, soalnya hasilnya tergantung model suara, layar, dan laptopmu. Buka aja Task Manager di sebelahnya, terus lihat sendiri.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Laptop tanpa kartu grafis bisa pakai AI agent?",
+                a: "Bisa, pakai model AI online. Ngubah suara jadi teks cukup pakai prosesor biasa. Kartu grafis baru kerasa perlu kalau modelnya kamu jalanin sendiri di laptop.",
+            },
+            {
+                q: "Bikin lemot waktu nonton atau main game nggak?",
+                a: "Waktu kamu nonton dan nggak minta apa-apa, Gesit nggak bandingin gambar. Kalau dia lagi ikut main, dia memang harus lihat layarnya, dan jumlah gambarnya dibatasin.",
+            },
+            {
+                q: "Kalau ringan, jawabnya jadi lebih cepat?",
+                a: "Sedikit. Yang paling lama itu nunggu model AI-nya mikir, jadi milih model yang cepat lebih kerasa.",
+            },
+            {
+                q: "Jendelanya ditutup, dia masih jalan?",
+                a: "Masih, biar dia tetap bisa dengerin kamu. Kalau nggak mau, matiin di pengaturan, dan Gesit ikut berhenti waktu jendelanya ditutup.",
+            },
+        ],
+        next: [
+            "ai-yang-bisa-main-game",
+            "ai-lokal-di-laptop",
+            "apa-itu-ai-agent",
         ],
     },
 ];

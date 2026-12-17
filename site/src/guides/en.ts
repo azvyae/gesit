@@ -206,7 +206,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "How mature is it?",
-                a: "It is version 0.1.2. The README has a table of what has been run and what has not.",
+                a: "It is version 0.2.0. The README has a table of what has been run and what has not.",
             },
         ],
         next: [
@@ -679,7 +679,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "Honest about the gaps",
                 p: [
-                    "Gesit is version 0.1.2. On Windows and Mac the installers have been started on test machines, and nobody has reported daily use yet. The tray icon and the bar on the screen are Linux only for now.",
+                    "Gesit is version 0.2.0. On Windows and Mac the installers have been started on test machines, and nobody has reported daily use yet. The tray icon and the bar on the screen are Linux only for now.",
                 ],
             },
         ],
@@ -988,7 +988,7 @@ export const en: readonly Guide[] = [
                 h2: "Where it falls short",
                 p: [
                     "It can misread a small or crowded window. It does not speak its answers. And it shares your pointer, so you cannot both work at the same time.",
-                    "It is version 0.1.2. If you need something proven for a whole office, wait a little.",
+                    "It is version 0.2.0. If you need something proven for a whole office, wait a little.",
                 ],
             },
         ],
@@ -1014,6 +1014,7 @@ export const en: readonly Guide[] = [
             "jarvis-for-pc",
             "organize-files-with-ai",
             "private-voice-assistant",
+            "lightweight-ai-agent-for-pc",
         ],
     },
     {
@@ -1769,7 +1770,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Does it watch all the time?",
-                a: "Gesit keeps the newest frame in memory while it runs and sends one only with a request. When the screen locks it stops.",
+                a: "Gesit keeps the newest frame in memory while it runs and sends pictures only for something you asked for, including watching a part of the screen. When the screen locks it stops.",
             },
             {
                 q: "Can it talk to me about what it sees?",
@@ -1784,6 +1785,7 @@ export const en: readonly Guide[] = [
             "private-voice-assistant",
             "ai-agent-that-controls-your-desktop",
             "are-ai-agents-safe",
+            "ai-that-plays-games-with-you",
         ],
     },
     {
@@ -2251,6 +2253,196 @@ export const en: readonly Guide[] = [
             "local-ai-on-pc",
             "bring-your-own-model-desktop-agent",
             "open-source-computer-use-agent",
+        ],
+    },
+    {
+        slug: "ai-that-plays-games-with-you",
+        label: "AI that plays games with you",
+        title: "AI that plays games with you on your own PC | Gesit",
+        description:
+            "An AI that plays games with you on your own computer. Which games suit it, how it sees the other side move, how to play by voice, and where it is not allowed.",
+        h1: "An AI that plays the game with you, on your own computer",
+        lead: "Open a chess game or a tycoon you already have and ask Gesit to join in. It watches the board or the map on your screen, sees the moment something changes and uses the same pointer and keys you would.",
+        demo: "game",
+        sections: [
+            {
+                h2: "Which games suit it",
+                p: [
+                    "Every look at the screen is one question to the AI model you chose. A quick model answers in about a second or two, a slow one takes longer. That decides what is fun to play.",
+                ],
+                table: {
+                    head: ["Kind of game", "Does it fit", "What to ask for"],
+                    rows: [
+                        [
+                            "Chess and other turn-based games",
+                            "Yes",
+                            "Play black and answer my moves",
+                        ],
+                        [
+                            "Tycoon and building games",
+                            "Yes, at a calm pace",
+                            "Open a shop and keep it stocked",
+                        ],
+                        [
+                            "Puzzles such as 2048",
+                            "Yes, also by voice",
+                            "Move when I say up, down, left or right",
+                        ],
+                        [
+                            "Shooters, racing, fighting",
+                            "No, they need split-second reactions",
+                            "Play these yourself",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "How it knows it is its turn",
+                p: [
+                    "You can ask Gesit to watch one part of the screen, for example the chess board. When something changes there it looks right away. The model reads the new picture and decides whether the game calls for a move, so an advert that blinks or a cloud that drifts by does not make it move a piece.",
+                    "Some games never hold still. There Gesit takes its picture at once and carries on, because waiting for a calm screen would mean waiting forever. Each look sends a picture of the screen to the model you chose, so close private windows before you play.",
+                ],
+            },
+            {
+                h2: "Play by voice",
+                p: [
+                    "Agree on a few words first, such as up, down, left and right. From then on each word is carried out the moment it is heard, and the model is not asked again. Say stop when you are done.",
+                ],
+                steps: [
+                    "Open the game and start listening in Gesit.",
+                    "Say that you are playing, and which word should press which key.",
+                    "Play a round and speak the words one at a time.",
+                    "Ask for anything else in between, such as a new game, in a normal sentence.",
+                ],
+            },
+            {
+                h2: "What its hands can do",
+                p: [
+                    "Gesit can hold a key down, let it go again or press it for a set time, which is how you walk or drive in many games. It can also turn the camera in games that capture the pointer.",
+                    "It looks at which application is in front and uses the quickest way that application has. In a Minecraft world that allows chat commands it can type one command where you would place blocks by hand. Where a game is made for a controller, Gesit can plug in a virtual one on Linux and Windows after a setup step that `gesit setup --pad` and the README explain. A Mac does not allow that.",
+                ],
+            },
+            {
+                h2: "Where you may use it",
+                p: [
+                    "Chess sites forbid help in rated games, and many multiplayer games forbid automated play. Use Gesit against the computer, in single-player games or with friends who agree to it.",
+                    "These parts of Gesit are new and have not been tried in a real game yet. On Windows and Mac nobody has used Gesit by hand yet, so start there with something small.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Can AI play chess with me on my computer?",
+                a: "Yes. Open a chess program, tell Gesit which side it has and ask it to answer your moves. How well it plays depends on the AI model.",
+            },
+            {
+                q: "Can it play a game while I do something else?",
+                a: "It uses the same pointer and keyboard as you, so let it finish its turn before you click somewhere else.",
+            },
+            {
+                q: "Does the game need a plugin or a mod?",
+                a: "No. Gesit works from what is visible on the screen.",
+            },
+            {
+                q: "Is it free?",
+                a: "Gesit is free and open source. A hosted AI model may charge for use, and a game asks it many questions, so keep an eye on your plan.",
+            },
+        ],
+        next: [
+            "lightweight-ai-agent-for-pc",
+            "ai-that-can-see-your-screen",
+            "control-computer-with-voice",
+        ],
+    },
+    {
+        slug: "lightweight-ai-agent-for-pc",
+        label: "Lightweight AI agent",
+        title: "Lightweight AI agent for your PC, in one program | Gesit",
+        description:
+            "Looking for a lightweight AI agent for your PC? How Gesit waits for the screen without checking it all the time, and which parts still need real power.",
+        h1: "A lightweight AI agent that rests when nothing happens",
+        lead: "An agent that runs all day should have nothing to do most of the day. Gesit is one program written in Rust, and it waits for your screen to change before it looks.",
+        demo: "local",
+        sections: [
+            {
+                h2: "It waits for the screen",
+                p: [
+                    "The simple way to watch a screen is to take a picture every moment and compare it with the last one. That keeps a computer busy even when nothing moves.",
+                    "On Linux the system hands Gesit a picture only when something on the screen has changed. While the screen is still, no pictures arrive at all. There is also a limit on how many it takes per second, so a busy screen cannot flood it.",
+                ],
+                table: {
+                    head: ["What is happening", "What Gesit does"],
+                    rows: [
+                        ["The screen is still", "Receives no pictures"],
+                        [
+                            "A video plays and you asked for nothing",
+                            "Compares no pictures",
+                        ],
+                        [
+                            "It just clicked something",
+                            "Carries on when the screen comes to rest",
+                        ],
+                        [
+                            "It watches one part for you",
+                            "Looks when that part changes",
+                        ],
+                    ],
+                },
+            },
+            {
+                h2: "No fixed pause after a click",
+                p: [
+                    "Many scripts click and then sleep for a set time, long enough for the slowest app. Gesit knows when the screen has come to rest and goes on at that moment. A quick app is not held up by a pause meant for a slow one.",
+                    "On a screen that never rests, such as a game or a video, it takes a picture right away.",
+                ],
+            },
+            {
+                h2: "Where the work really goes",
+                p: [
+                    "Two jobs need power, and you choose how to do both.",
+                    "Turning your voice into text happens on your computer, while you speak. The smaller Whisper models are the light choice, and the larger ones hear better and ask for more. Deciding what to click is the job of the AI model. A hosted model does that on its maker's computers. A local model does it on yours, and then the model will be by far the heaviest thing running.",
+                ],
+            },
+            {
+                h2: "Keep it light on an older PC",
+                p: ["These are worth setting once at the start."],
+                steps: [
+                    "Connect a hosted AI model, or the AI app you already have.",
+                    "Pick a small speech model under Voice, and name the language you speak.",
+                    "Set a wake word, so talk in the room does not become a request.",
+                    "Turn listening off when you don't need it. You can still type.",
+                ],
+            },
+            {
+                h2: "What we can't tell you yet",
+                p: [
+                    "The way Gesit waits for the screen is new and has not been tried in daily use yet. On Windows and Mac, Gesit has to look at the screen itself while something is going on, and nobody has used it there by hand yet.",
+                    "We also don't print figures for processor and memory here, because they depend on your speech model, your screen and your computer. Open your task manager next to it and see for yourself.",
+                ],
+            },
+        ],
+        faq: [
+            {
+                q: "Can I run an AI agent on a PC without a graphics card?",
+                a: "Yes, with a hosted AI model. Speech to text runs on an ordinary processor. A local model that reads the screen at a comfortable speed usually wants a graphics card.",
+            },
+            {
+                q: "Does it slow down a video or a game?",
+                a: "While you ask for nothing and a video plays, Gesit compares no pictures. When it plays along in a game it does have to look, and it keeps to a limit of pictures per second.",
+            },
+            {
+                q: "Does it answer faster because it is light?",
+                a: "Only a part of the wait is Gesit. Most of it is the AI model thinking, so a quick model matters more.",
+            },
+            {
+                q: "Does it keep running when I close the window?",
+                a: "Yes, it stays in the background so it can hear you. You can switch that off in the settings, and then closing the window quits it.",
+            },
+        ],
+        next: [
+            "ai-that-plays-games-with-you",
+            "open-source-computer-use-agent",
+            "bring-your-own-model-desktop-agent",
         ],
     },
 ];

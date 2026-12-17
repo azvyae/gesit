@@ -704,6 +704,58 @@ pub fn setup(autostart: Option<bool>) -> Result<()> {
     Ok(())
 }
 
+/// Lets the user who sits at the computer use uinput, through which the
+/// kernel takes a virtual game controller.
+#[cfg(any(target_os = "linux", test))]
+const PAD_RULE: &str =
+    r#"KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput""#;
+
+/// What the user has to do for the game controller, in words. Gesit never
+/// asks for the administrator password, so it does not do this itself.
+#[cfg(target_os = "linux")]
+pub fn pad_steps() -> String {
+    linux_pad_steps()
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_pad_steps() -> String {
+    format!(
+        "Gesit adds a game controller through /dev/uinput, which only the administrator may use\n\
+         at first. Run these two commands once; they ask for your password, Gesit never does:\n\n  \
+         echo '{PAD_RULE}' | sudo tee /etc/udev/rules.d/70-gesit-pad.rules\n  \
+         sudo modprobe uinput && sudo udevadm control --reload && sudo udevadm trigger --sysname-match=uinput\n\n\
+         Every program you run can then add input devices, not only Gesit. To undo it, delete\n\
+         that file and restart the computer. `gesit doctor` says whether it worked."
+    )
+}
+
+#[cfg(windows)]
+pub fn pad_steps() -> String {
+    "Gesit adds a game controller through the ViGEmBus driver. Install it from\n\
+     https://github.com/nefarius/ViGEmBus/releases; `gesit doctor` says whether it worked."
+        .into()
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn pad_steps() -> String {
+    "A game controller cannot be added on macOS; Gesit plays with keys and the pointer.".into()
+}
+
+/// Whether a virtual game controller can be added.
+fn pad_check() -> Check {
+    let reach = crate::pad::within_reach();
+    let hint = reach
+        .as_ref()
+        .err()
+        .map_or_else(String::new, |e| format!("{e:#}"));
+    check(
+        reach.is_ok(),
+        false,
+        "game controller, for games made for one",
+        &hint,
+    )
+}
+
 /// One thing Gesit needs, and whether it is here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
@@ -987,6 +1039,7 @@ pub fn checks() -> Vec<Check> {
         "run `gesit setup` to add Gesit to the application menu",
     ));
     display_checks(&mut checks);
+    checks.push(pad_check());
     checks
 }
 
@@ -1024,6 +1077,22 @@ mod tests {
         assert!(from_package(Path::new("/usr/bin/gesit"), true));
         assert!(!from_package(Path::new("/usr/bin/gesit"), false));
         assert!(!from_package(Path::new("/home/a/.local/bin/gesit"), true));
+    }
+
+    #[test]
+    fn the_controller_needs_one_rule_and_says_how_to_install_it() {
+        let steps = linux_pad_steps();
+        assert!(steps.contains(&format!(
+            "echo '{PAD_RULE}' | sudo tee /etc/udev/rules.d/70-gesit-pad.rules\n"
+        )));
+        assert!(!PAD_RULE.contains('\''), "it stands between single quotes");
+        assert!(PAD_RULE.contains(r#"TAG+="uaccess""#));
+        assert_eq!(steps.matches("sudo tee").count(), 1);
+        assert_eq!(
+            steps.lines().filter(|line| line.starts_with("  ")).count(),
+            2,
+            "two commands: {steps}"
+        );
     }
 
     #[test]

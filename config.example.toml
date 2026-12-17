@@ -91,6 +91,8 @@ cli = "agy"               # Antigravity CLI
 enabled = true         # false: never look at or control the screen
 max_edge = 1280        # long edge of what the model sees; smaller is faster
 jpeg_quality = 70
+max_fps = 30           # the most frames a second the desktop is asked for
+                       # (Linux); 0: as many as it draws, which costs more
 
 [agent]
 max_steps = 30         # model turns per task
@@ -98,6 +100,8 @@ autonomy = "ask"       # "ask" pauses on risky actions, "auto" runs them
 history_frames = 4     # screenshots kept in the conversation
 settle_quiet_ms = 150  # screen counts as settled after this long unchanged
 settle_max_ms = 1500   # stop waiting for a settled screen after this long
+settle_moving_ms = 120 # the wait when the screen was moving all along, as in
+                       # a game or a video: it will not settle
 type_delay_ms = 2
 confirm_timeout_s = 60
 

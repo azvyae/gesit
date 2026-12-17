@@ -15,19 +15,30 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use tokio::sync::{RwLock, mpsc, oneshot, watch};
+use tokio::sync::{Notify, RwLock, mpsc, oneshot, watch};
 
-use crate::actions::{Action, Line, LineSplitter, Step, Unwrap, parse_line, shorten};
+use crate::actions::{
+    Action, Line, LineSplitter, ScreenInfo, Step, Unwrap, parse_line, screens_note, shorten,
+};
 use crate::config::Config;
 use crate::context::World;
 use crate::desktop::Desktop;
-use crate::frames::{Frame, FrameHub, encode_jpeg};
+use crate::frames::{Frame, FrameHub, encode_jpeg, is_moving};
+use crate::front::{Front, front, front_note};
 use crate::hands::{Desk, Seen};
 use crate::live::{FORGET_AFTER, Live};
+use crate::pad::Controller;
 use crate::prompt::{HANDS, SYSTEM};
 use crate::providers::harness::{Harness, Told};
 use crate::providers::{Part, Provider, Turn, prune_frames};
 use crate::wishes::{Control, Effect};
+
+/// How long the screen is watched closely after Gesit needed it: a live
+/// command has an effect, and one request often follows another.
+const LINGER: Duration = Duration::from_secs(5);
+/// How often live commands are looked at for having been forgotten, while
+/// nobody listens for them.
+const LIVE_CHECK: Duration = Duration::from_secs(60);
 
 /// Whether a task may act yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,6 +131,10 @@ pub struct Ctx {
     pub in_meeting: AtomicBool,
     /// The live commands agreed on, and when they were last of use.
     pub live: std::sync::Mutex<Option<(Arc<Live>, Instant)>>,
+    /// Live commands ended by themselves: what they held is to be let go.
+    pub live_ended: Notify,
+    /// The game controller, once something needed it.
+    pub pad: Arc<Controller>,
     /// Gesit's own look at what is typed and pressed, over all requests.
     pub watch: std::sync::Mutex<crate::risk::Watch>,
     /// Where an agent of its own hands in what it wants done.
@@ -134,15 +149,57 @@ pub enum Hands {
 }
 
 impl Hands {
-    async fn perform(&self, action: &Action) -> Result<()> {
+    async fn perform(&self, ctx: &Ctx, action: &Action) -> Result<()> {
         match self {
-            Hands::Desktop(desktop) => desktop.perform(action).await,
+            Hands::Desktop(desktop) => carry_out(ctx, Some(desktop), action).await,
             #[cfg(test)]
             Hands::Recorder(log) => {
                 log.lock().unwrap().push((Instant::now(), action.clone()));
                 Ok(())
             }
         }
+    }
+
+    /// Looks at another screen from now on, counted from 1.
+    async fn show(&self, n: usize) -> Result<()> {
+        match self {
+            Hands::Desktop(desktop) => desktop.show(n).await,
+            #[cfg(test)]
+            Hands::Recorder(_) => crate::actions::screen_index(n, 2)
+                .map(drop)
+                .map_err(anyhow::Error::msg),
+        }
+    }
+
+    fn screens(&self) -> Vec<ScreenInfo> {
+        match self {
+            Hands::Desktop(desktop) => desktop.screens(),
+            #[cfg(test)]
+            Hands::Recorder(_) => Vec::new(),
+        }
+    }
+}
+
+/// Does one action with the pointer, the keyboard or the game controller.
+/// The controller is no part of the screen session; everything else is.
+async fn carry_out(ctx: &Ctx, desktop: Option<&Arc<Desktop>>, action: &Action) -> Result<()> {
+    if let Action::Pad(wish) = action {
+        return ctx.pad.perform(wish).await;
+    }
+    let everything = matches!(
+        action,
+        Action::Release {
+            keys: None,
+            button: None
+        }
+    );
+    if everything {
+        ctx.pad.let_go();
+    }
+    match desktop {
+        Some(desktop) => desktop.perform(action).await,
+        None if everything => Ok(()),
+        None => anyhow::bail!("the screen is not shared, so nothing can be pressed"),
     }
 }
 
@@ -165,20 +222,49 @@ impl Ctx {
         if self.in_meeting.load(Ordering::Relaxed) {
             return None;
         }
-        let live = {
-            let mut held = self.live.lock().unwrap();
-            if matches!(&*held, Some((_, used)) if used.elapsed() > FORGET_AFTER) {
-                *held = None;
-            }
-            held.as_ref()?.0.clone()
-        };
+        self.forget_live();
+        let live = self.live.lock().unwrap().as_ref()?.0.clone();
         let asking = self.pending_confirm.lock().unwrap().is_some();
         (!asking).then_some(live)
     }
 
-    /// Agrees on live commands, or on none.
-    pub fn set_live(&self, live: Option<Live>) {
-        *self.live.lock().unwrap() = live.map(|live| (Arc::new(live), Instant::now()));
+    /// Drops live commands nobody has used for a while.
+    fn forget_live(&self) {
+        let mut held = self.live.lock().unwrap();
+        if matches!(&*held, Some((_, used)) if used.elapsed() > FORGET_AFTER) {
+            *held = None;
+            self.live_ended.notify_one();
+        }
+    }
+
+    /// Agrees on live commands, or on none. True when others were on until
+    /// now: what those held has to be let go ([`Ctx::let_go`]).
+    pub fn set_live(&self, live: Option<Live>) -> bool {
+        let live = live.map(|live| (Arc::new(live), Instant::now()));
+        std::mem::replace(&mut *self.live.lock().unwrap(), live).is_some()
+    }
+
+    /// Waits until live commands have ended without anybody asking for it.
+    pub async fn live_over(&self) {
+        while tokio::time::timeout(LIVE_CHECK, self.live_ended.notified())
+            .await
+            .is_err()
+        {
+            self.forget_live();
+        }
+    }
+
+    /// Lets go of every key and button that is held, by a task or by a live
+    /// command, and of the game controller.
+    pub async fn let_go(&self) {
+        self.pad.let_go();
+        if let Some(desktop) = self.desktop.read().await.clone() {
+            desktop.release_all().await;
+        }
+        self.watch.lock().unwrap().did(&Action::Release {
+            keys: None,
+            button: None,
+        });
     }
 
     /// Resolves a pending approval. False when nothing was waiting.
@@ -266,8 +352,37 @@ async fn frame_part(frame: Arc<Frame>, quality: u8) -> Result<Part> {
     Ok(Part::Frame(Arc::new(jpeg)))
 }
 
-fn screen_note(frame: &Frame) -> String {
-    format!("Screenshot, {}x{} pixels:", frame.width, frame.height)
+/// What stands before a screenshot: the window in front, where that is
+/// known, which screen it is, where there are several, and the size the
+/// coordinates refer to.
+fn screen_note(frame: &Frame, front: Option<&Front>, screens: &[ScreenInfo]) -> String {
+    let mut note = String::new();
+    for line in [
+        front.map(front_note).unwrap_or_default(),
+        screens_note(screens),
+    ] {
+        if !line.is_empty() {
+            note.push_str(&line);
+            note.push('\n');
+        }
+    }
+    note.push_str(&format!(
+        "Screenshot, {}x{} pixels:",
+        frame.width, frame.height
+    ));
+    note
+}
+
+/// What a watch came to, as the model is told.
+fn watch_note(changed: bool, after: Duration) -> String {
+    let seconds = after.as_secs_f64();
+    if changed && seconds < 0.02 {
+        "What you watched had already changed.\n".into()
+    } else if changed {
+        format!("What you watched changed after {seconds:.1} s.\n")
+    } else {
+        format!("Nothing changed where you watched in {seconds:.0} s.\n")
+    }
 }
 
 /// What one model turn led to.
@@ -288,6 +403,11 @@ struct TurnOutcome {
     aborted: bool,
     first_action_ms: Option<u128>,
     last_action_at: Option<Instant>,
+    /// Whether the screen was moving by itself when the first action was
+    /// about to be done. What moved since may be these actions' doing.
+    was_moving: Option<bool>,
+    /// The `watch` the turn ended with.
+    watch: Option<Action>,
 }
 
 /// Runs one request to completion. Every outcome, including failure, is
@@ -305,12 +425,22 @@ pub async fn run(
     } else {
         None
     };
-    let result = match &ctx.provider {
-        Provider::Harness(harness) => {
-            run_harness(&ctx, harness, input, hands.as_ref(), gate, &events).await
+    let work = async {
+        match &ctx.provider {
+            Provider::Harness(harness) => {
+                run_harness(&ctx, harness, input, hands.as_ref(), gate, &events).await
+            }
+            _ => run_inner(&ctx, task, input, hands.as_ref(), gate, &events).await,
         }
-        _ => run_inner(&ctx, task, input, hands.as_ref(), gate, &events).await,
     };
+    let result = tokio::select! {
+        result = work => result,
+        never = keep_attending(&ctx.hub) => match never {},
+    };
+    if hands.is_some() {
+        // However it ended, nothing stays pressed.
+        ctx.let_go().await;
+    }
     ctx.provider.end_task().await;
     match result {
         Ok(Some(summary)) => {
@@ -331,14 +461,23 @@ pub async fn run(
     ctx.provider.prewarm(SYSTEM).await;
 }
 
+/// Has the hub notice every change for as long as this runs, and a little
+/// longer.
+async fn keep_attending(hub: &FrameHub) -> std::convert::Infallible {
+    loop {
+        hub.attend(LINGER);
+        tokio::time::sleep(LINGER / 2).await;
+    }
+}
+
 /// What a request is put to the model with: what is known about the user and
 /// the computer, the request, what was attached and the screen. Returns the
-/// number of the frame that was shown as well.
+/// frame that was shown as well.
 async fn opening(
     ctx: &Arc<Ctx>,
     input: TaskInput,
     hands: Option<&Hands>,
-) -> Result<(Vec<Part>, u64)> {
+) -> Result<(Vec<Part>, Option<Arc<Frame>>)> {
     let quality = ctx.config.screen.jpeg_quality;
     // Two things that each take a moment and need nothing of each other:
     // what is known about the user and the computer, and the picture.
@@ -349,7 +488,8 @@ async fn opening(
         let Some(frame) = ctx.hub.wait_first(Duration::from_secs(3)).await else {
             return Ok(None);
         };
-        Ok(Some((frame.clone(), frame_part(frame, quality).await?)))
+        let (front, part) = tokio::join!(front(), frame_part(frame.clone(), quality));
+        Ok(Some((frame, front, part?)))
     };
     let (knowledge, picture) = tokio::join!(ctx.knowledge(), picture);
     let mut first = vec![Part::Text(format!(
@@ -364,13 +504,14 @@ async fn opening(
     ))];
     crate::debug!("request: {}", request_text(&input));
     first.extend(input.attachments);
-    let mut last_frame_seq = 0;
+    let mut shown = None;
     match hands {
-        Some(_) => {
-            if let Some((frame, part)) = picture? {
-                last_frame_seq = frame.seq;
-                first.push(Part::Text(screen_note(&frame)));
+        Some(hands) => {
+            if let Some((frame, front, part)) = picture? {
+                let note = screen_note(&frame, front.as_ref(), &hands.screens());
+                first.push(Part::Text(note));
                 first.push(part);
+                shown = Some(frame);
             } else {
                 first.push(Part::Text("The screen is not visible right now.".into()));
             }
@@ -383,20 +524,38 @@ async fn opening(
             "No screen for this request: answer with a single \"done\".".into(),
         )),
     }
-    Ok((first, last_frame_seq))
+    Ok((first, shown))
+}
+
+/// Waits for the screen to come to rest after `since`, or only for a moment
+/// when it was moving by itself before. Says which of the two it was.
+/// `ours` is true when Gesit's own actions are what moved it.
+async fn settle(ctx: &Ctx, since: Instant, ours: bool) -> (Option<Arc<Frame>>, bool) {
+    let agent = &ctx.config.agent;
+    let moving = !ours && is_moving(&ctx.hub.state(), since);
+    let frame = ctx
+        .hub
+        .wait_settled(
+            since,
+            Duration::from_millis(agent.settle_quiet_ms),
+            Duration::from_millis(agent.settle_max_ms),
+            moving.then(|| Duration::from_millis(agent.settle_moving_ms)),
+        )
+        .await;
+    (frame, moving)
 }
 
 /// Tells the model what its actions led to and shows it the screen again,
-/// once that has settled.
+/// once that has settled, or once what it wanted to watch has changed.
+/// `shown` is the frame the model saw last, and becomes the one it sees now.
 async fn aftermath(
     ctx: &Arc<Ctx>,
     outcome: &TurnOutcome,
     started: Instant,
     hands: Option<&Hands>,
-    last_frame_seq: &mut u64,
+    shown: &mut Option<Arc<Frame>>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Part>> {
-    let agent = &ctx.config.agent;
     let mut note = String::new();
     if outcome.denied {
         note.push_str("The user did not approve the risky action, so it and everything after it was skipped. Do not retry it; finish or ask what to do instead.\n");
@@ -408,36 +567,65 @@ async fn aftermath(
         note.push_str(found);
         note.push('\n');
     }
-    if hands.is_none() {
+    let Some(hands) = hands else {
         note.push_str("Continue, or finish with \"done\".");
         return Ok(vec![Part::Text(note)]);
+    };
+    // A watch with nothing done before it means: tell me when it differs
+    // from what I saw. What changed while the model was thinking is then an
+    // answer, and waiting for the screen to settle first would hide it.
+    let seen = shown
+        .clone()
+        .filter(|_| outcome.watch.is_some() && outcome.acted == 0);
+    let (mut frame, mut moving) = match seen {
+        Some(seen) => (Some(seen), false),
+        None => {
+            let settle_started = Instant::now();
+            let settled = settle(
+                ctx,
+                outcome.last_action_at.unwrap_or(started),
+                outcome.was_moving == Some(false),
+            )
+            .await;
+            let _ = events.send(Event::Status(format!(
+                "screen settled after {} ms",
+                settle_started.elapsed().as_millis()
+            )));
+            settled
+        }
+    };
+    if let Some(from) = frame.clone()
+        && let Some((zone, most)) = outcome
+            .watch
+            .as_ref()
+            .and_then(|watch| watch.watched((from.width, from.height)))
+    {
+        let _ = events.send(Event::Status("watching the screen".into()));
+        let began = Instant::now();
+        let changed = ctx.hub.wait_changed(&from, zone, most).await;
+        note.push_str(&watch_note(changed, began.elapsed()));
+        if changed {
+            (frame, moving) = settle(ctx, Instant::now(), false).await;
+        } else {
+            frame = ctx.hub.latest();
+        }
     }
-    let settle_started = Instant::now();
-    let frame = ctx
-        .hub
-        .wait_settled(
-            outcome.last_action_at.unwrap_or(started),
-            Duration::from_millis(agent.settle_quiet_ms),
-            Duration::from_millis(agent.settle_max_ms),
-        )
-        .await;
-    let _ = events.send(Event::Status(format!(
-        "screen settled after {} ms",
-        settle_started.elapsed().as_millis()
-    )));
     let Some(frame) = frame else {
         note.push_str("The screen is not visible right now.");
         return Ok(vec![Part::Text(note)]);
     };
-    if frame.seq == *last_frame_seq && outcome.acted > 0 {
+    let same = matches!(&*shown, Some(before) if before.seq == frame.seq);
+    if same && outcome.acted > 0 {
         note.push_str("The screen did not change after your actions.\n");
     }
-    *last_frame_seq = frame.seq;
-    note.push_str(&screen_note(&frame));
-    Ok(vec![
-        Part::Text(note),
-        frame_part(frame, ctx.config.screen.jpeg_quality).await?,
-    ])
+    if moving {
+        note.push_str("The screen keeps moving (a game or a video), so this is a snapshot.\n");
+    }
+    let quality = ctx.config.screen.jpeg_quality;
+    let (front, part) = tokio::join!(front(), frame_part(frame.clone(), quality));
+    note.push_str(&screen_note(&frame, front.as_ref(), &hands.screens()));
+    *shown = Some(frame);
+    Ok(vec![Part::Text(note), part?])
 }
 
 /// What to report for a finished task. An empty result means "that was not
@@ -484,7 +672,7 @@ async fn run_harness(
         ready = ready => ready,
         _ = &mut off => return Ok(None),
     };
-    let ((mut parts, mut last_frame_seq), session) = (first?, session?);
+    let ((mut parts, mut shown), session) = (first?, session?);
     parts.insert(0, Part::Text(HANDS.into()));
 
     let (_open, mut calls) = ctx.desk.open(&session.token);
@@ -524,8 +712,7 @@ async fn run_harness(
                     return Ok(Some(closing(summary, engaged)));
                 }
                 let after =
-                    aftermath(ctx, &outcome, turn.started, hands, &mut last_frame_seq, events)
-                        .await?;
+                    aftermath(ctx, &outcome, turn.started, hands, &mut shown, events).await?;
                 let mut seen = Seen { text: String::new(), image: None };
                 for part in after {
                     match part {
@@ -583,7 +770,7 @@ async fn run_inner(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Option<String>> {
     let agent = &ctx.config.agent;
-    let (first, mut last_frame_seq) = opening(ctx, input, hands).await?;
+    let (first, mut shown) = opening(ctx, input, hands).await?;
     // Whether anything was done or said, over the whole task.
     let mut engaged = 0;
     let mut turns = vec![Turn::user(first)];
@@ -631,7 +818,7 @@ async fn run_inner(
         }
         turns.push(Turn::assistant(outcome.raw.clone()));
 
-        let parts = aftermath(ctx, &outcome, started, hands, &mut last_frame_seq, events).await?;
+        let parts = aftermath(ctx, &outcome, started, hands, &mut shown, events).await?;
         turns.push(Turn::user(parts));
         prune_frames(&mut turns, agent.history_frames);
     }
@@ -715,8 +902,8 @@ async fn one_turn(
 
 struct TurnState {
     outcome: TurnOutcome,
-    /// After "look", a denial or "done", the rest of the reply is read but
-    /// not executed.
+    /// After "look", "watch", "screen", a denial or "done", the rest of the
+    /// reply is read but not executed.
     skipping: bool,
     started: Instant,
 }
@@ -795,6 +982,30 @@ async fn execute(
             *skipping = true;
             return;
         }
+        Action::Screen { n } => {
+            let switched = match hands {
+                Some(hands) => hands.show(*n).await,
+                None => Err(anyhow::anyhow!("the screen is not shared")),
+            };
+            if let Err(e) = switched {
+                outcome
+                    .problems
+                    .push(format!("{} failed: {e:#}", action.describe()));
+            }
+            *skipping = true;
+            return;
+        }
+        Action::Watch { .. } => {
+            if hands.is_some() {
+                outcome.watch = Some(action.clone());
+            } else {
+                outcome
+                    .problems
+                    .push("the screen is not shared, so there is nothing to watch".into());
+            }
+            *skipping = true;
+            return;
+        }
         Action::Wait { ms } => {
             tokio::time::sleep(Duration::from_millis((*ms).min(10_000))).await;
             outcome.last_action_at = Some(Instant::now());
@@ -858,7 +1069,10 @@ async fn execute(
         outcome.last_action_at = Some(Instant::now());
         return;
     };
-    match hands.perform(&action).await {
+    outcome
+        .was_moving
+        .get_or_insert_with(|| is_moving(&ctx.hub.state(), Instant::now()));
+    match hands.perform(ctx, &action).await {
         Ok(()) => {
             outcome.acted += 1;
             ctx.watch.lock().unwrap().did(&action);
@@ -881,10 +1095,9 @@ pub async fn act_live(ctx: &Ctx, action: &Action) -> Result<bool> {
     if asks && own_reason(ctx, action).is_some() {
         return Ok(false);
     }
-    let Some(desktop) = ctx.desktop.read().await.clone() else {
-        anyhow::bail!("the screen is not shared, so nothing can be pressed");
-    };
-    desktop.perform(action).await?;
+    let desktop = ctx.desktop.read().await.clone();
+    ctx.hub.attend(LINGER);
+    carry_out(ctx, desktop.as_ref(), action).await?;
     ctx.watch.lock().unwrap().did(action);
     if let Some((_, used)) = &mut *ctx.live.lock().unwrap() {
         *used = Instant::now();
@@ -1009,7 +1222,10 @@ async fn beyond_the_screen(
                 }
                 Some(Live::new(words)?)
             };
-            ctx.set_live(live);
+            if ctx.set_live(live) {
+                // The word that would have let go of it may be gone.
+                ctx.let_go().await;
+            }
             Ok(None)
         }
         Action::Set { what, to } => {
@@ -1107,6 +1323,8 @@ mod tests {
             heard: Default::default(),
             in_meeting: AtomicBool::new(false),
             live: Default::default(),
+            live_ended: Default::default(),
+            pad: Default::default(),
             watch: Default::default(),
             desk: Default::default(),
         });
@@ -1196,6 +1414,42 @@ mod tests {
         let (result, _) = rig.run().await;
         assert_eq!(result.unwrap().as_deref(), Some("Off."));
         assert!(rig.ctx.live().is_none());
+    }
+
+    #[tokio::test]
+    async fn what_live_commands_held_is_let_go_when_they_end() {
+        let words = [("up".to_string(), crate::live::Does::Keys("up".into()))].into();
+        let ctrl = Action::Hold {
+            keys: Some("ctrl".into()),
+            button: None,
+        };
+        let enter = Action::Key {
+            keys: "enter".into(),
+            ms: None,
+        };
+        // Enter sends only while ctrl is held.
+        let holds = |ctx: &Ctx| ctx.watch.lock().unwrap().reason(&enter).is_some();
+
+        let rig = rig(
+            "live-let-go",
+            r#"echo '{"do":"live","words":{"down":"down"}}'; echo '{"do":"done"}'"#,
+            Autonomy::Ask,
+        );
+        assert!(!rig.ctx.set_live(Some(Live::new(&words).unwrap())));
+        rig.ctx.watch.lock().unwrap().did(&ctrl);
+        assert!(holds(&rig.ctx));
+        rig.run().await.0.unwrap();
+        assert!(!holds(&rig.ctx), "replaced by the model");
+
+        // Not used for a while: whoever waits for that is told.
+        let Some(long_ago) = Instant::now().checked_sub(FORGET_AFTER + LINGER) else {
+            return;
+        };
+        rig.ctx.live.lock().unwrap().as_mut().unwrap().1 = long_ago;
+        assert!(rig.ctx.live().is_none());
+        tokio::time::timeout(Duration::from_secs(2), rig.ctx.live_over())
+            .await
+            .expect("their end is told");
     }
 
     #[test]
@@ -1633,7 +1887,8 @@ mod tests {
         assert_eq!(
             performed[0],
             Action::Key {
-                keys: "enter".into()
+                keys: "enter".into(),
+                ms: None
             }
         );
     }
@@ -1710,6 +1965,187 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn another_screen_ends_the_turn_and_one_that_is_not_there_is_a_problem() {
+        let batch = format!(r#"echo '{{"do":"screen","n":2}}'; {CLICK}"#);
+        let rig1 = rig("screen", &two_turns(&batch, DONE), Autonomy::Ask);
+        rig1.run().await.0.unwrap();
+        assert!(
+            rig1.performed().is_empty(),
+            "what follows was written blind"
+        );
+        assert!(!rig1.prompt().contains("Problem:"), "{}", rig1.prompt());
+
+        let rig2 = rig(
+            "screen-missing",
+            &two_turns(r#"echo '{"do":"screen","n":5}'"#, DONE),
+            Autonomy::Ask,
+        );
+        rig2.run().await.0.unwrap();
+        assert!(
+            rig2.prompt()
+                .contains("look at screen 5 failed: there is no screen 5"),
+            "{}",
+            rig2.prompt()
+        );
+    }
+
+    #[test]
+    fn a_screenshot_says_which_screen_it_is() {
+        let frame = Frame {
+            seq: 1,
+            width: 1280,
+            height: 720,
+            rgb: Vec::new(),
+            bar: None,
+        };
+        let screen = |n, active| ScreenInfo {
+            n,
+            width: 1920,
+            height: 1080,
+            active,
+        };
+        assert_eq!(
+            screen_note(&frame, None, &[screen(1, true)]),
+            "Screenshot, 1280x720 pixels:"
+        );
+        let two = screen_note(&frame, None, &[screen(1, false), screen(2, true)]);
+        assert!(two.starts_with("Screen 2 of 2 (the other: 1)."), "{two}");
+        assert!(two.ends_with("\nScreenshot, 1280x720 pixels:"), "{two}");
+    }
+
+    #[test]
+    fn a_watch_is_reported_in_seconds() {
+        assert_eq!(
+            watch_note(true, Duration::from_millis(12_340)),
+            "What you watched changed after 12.3 s.\n"
+        );
+        assert_eq!(
+            watch_note(false, Duration::from_millis(60_004)),
+            "Nothing changed where you watched in 60 s.\n"
+        );
+        assert_eq!(
+            watch_note(true, Duration::from_millis(1)),
+            "What you watched had already changed.\n"
+        );
+    }
+
+    /// Waits until the agent watches, then changes the whole screen.
+    async fn change_once_watched(rig: &Rig, events: &mut mpsc::UnboundedReceiver<Event>) {
+        let watching = Event::Status("watching the screen".into());
+        while events.recv().await.expect("the task must watch") != watching {}
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        rig.ctx.hub.offer(16, 8, &mut vec![250; 16 * 8 * 3]);
+    }
+
+    #[tokio::test]
+    async fn a_watch_ends_the_turn_and_waits_for_the_change() {
+        let watch =
+            format!(r#"{CLICK}; echo '{{"do":"watch","x":0,"y":0,"w":8,"h":8,"s":60}}'; {CLICK}"#);
+        let rig1 = rig("watch-change", &two_turns(&watch, DONE), Autonomy::Ask);
+        let (handle, _gate, mut events) = rig1.start(Gate::Go);
+        change_once_watched(&rig1, &mut events).await;
+        assert_eq!(handle.await.unwrap().unwrap().as_deref(), Some("finished"));
+        assert_eq!(rig1.performed().len(), 1, "what follows a watch is skipped");
+        let prompt = std::fs::read_to_string(rig1.dir.join("prompt.txt")).unwrap();
+        assert!(
+            prompt.contains("What you watched changed after"),
+            "{prompt}"
+        );
+
+        let rig2 = rig(
+            "watch-nothing",
+            &two_turns(r#"echo '{"do":"watch","s":1}'"#, DONE),
+            Autonomy::Ask,
+        );
+        rig2.run().await.0.unwrap();
+        let prompt = std::fs::read_to_string(rig2.dir.join("prompt.txt")).unwrap();
+        assert!(
+            prompt.contains("Nothing changed where you watched in 1 s."),
+            "{prompt}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_while_the_model_was_thinking_ends_a_watch_at_once() {
+        let late = r#"sleep 0.6; echo '{"do":"watch","s":60}'"#;
+        let rig = rig("watch-late", &two_turns(late, DONE), Autonomy::Ask);
+        let (handle, _gate, _events) = rig.start(Gate::Go);
+        // The model has its screenshot once the script runs.
+        while !rig.dir.join("second").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        rig.ctx.hub.offer(16, 8, &mut vec![250; 16 * 8 * 3]);
+        let result = tokio::time::timeout(Duration::from_secs(20), handle)
+            .await
+            .expect("the answer was there already");
+        assert_eq!(result.unwrap().unwrap().as_deref(), Some("finished"));
+        assert!(
+            rig.prompt()
+                .contains("What you watched had already changed."),
+            "{}",
+            rig.prompt()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_told_of_a_change_it_has_not_seen_yet() {
+        use serde_json::json;
+        let rig = agent_rig("agent-watch-late", "sleep 20", Autonomy::Ask);
+        let (handle, _gate, _events) = rig.start_agent(Gate::Go);
+        let token = rig.token().await;
+        rig.ctx.hub.offer(16, 8, &mut vec![250; 16 * 8 * 3]);
+        let steps = vec![json!({"do": "watch", "s": 60})];
+        let seen = tokio::time::timeout(Duration::from_secs(10), rig.ctx.desk.call(&token, steps))
+            .await
+            .expect("the change was there already")
+            .unwrap();
+        assert!(seen.text.contains("had already changed"), "{}", seen.text);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn an_agent_can_watch_through_the_tool() {
+        use serde_json::json;
+        let rig = agent_rig("agent-watch", "sleep 20", Autonomy::Ask);
+        let (handle, _gate, mut events) = rig.start_agent(Gate::Go);
+        let token = rig.token().await;
+        let steps = vec![json!({"do": "watch", "s": 60})];
+        let (seen, ()) = tokio::join!(
+            rig.ctx.desk.call(&token, steps),
+            change_once_watched(&rig, &mut events)
+        );
+        let seen = seen.unwrap();
+        assert!(
+            seen.text.contains("What you watched changed"),
+            "{}",
+            seen.text
+        );
+        assert!(seen.image.is_some());
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn a_screen_that_moves_by_itself_is_shown_as_a_snapshot() {
+        let rig = rig("moving", &two_turns(CLICK, DONE), Autonomy::Ask);
+        rig.ctx.hub.attend(Duration::from_secs(60));
+        let game = {
+            let hub = rig.ctx.hub.clone();
+            tokio::spawn(async move {
+                for i in 0..500u32 {
+                    let value = if i % 2 == 0 { 250 } else { 0 };
+                    hub.offer(16, 8, &mut vec![value; 16 * 8 * 3]);
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        rig.run().await.0.unwrap();
+        game.abort();
+        let prompt = std::fs::read_to_string(rig.dir.join("prompt.txt")).unwrap();
+        assert!(prompt.contains("so this is a snapshot."), "{prompt}");
     }
 
     #[tokio::test]

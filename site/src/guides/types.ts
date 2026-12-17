@@ -7,8 +7,8 @@ export interface Guide {
     description: string;
     h1: string;
     lead: string;
-    /** Which of the three moving pictures stands beside the heading. */
-    demo: "say" | "ask" | "local";
+    /** Which of the moving pictures stands beside the heading. */
+    demo: "say" | "ask" | "local" | "game";
     sections: readonly {
         h2: string;
         p: readonly string[];
