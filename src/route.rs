@@ -320,34 +320,70 @@ fn described(state: &RouteState) -> String {
     text
 }
 
-const WRITE: &str = "Write or rewrite a text for the user: a message, an email, a post, a document";
-const THINK: &str = "Do something else on the computer, or answer a question";
-const IGNORE: &str = "Nothing: talk that was not meant for the assistant";
-
 // --- A decision model ---------------------------------------------------------
 
-const QUESTION: &str = "route";
-/// What an answer that names a command begins with.
-const DO: &str = "do ";
+/// The answer for "none of the commands".
+const NO_COMMAND: &str = "none_of_these";
+/// From here on, "this is something else" keeps a command from being run.
+const ELSE: f64 = 0.5;
 
-/// The question for a decision model: every command is an answer of its own,
-/// so it can only name one that is there.
+fn choice(instructions: &str, criteria: serde_json::Map<String, Value>) -> Value {
+    json!({"type": "choice", "instructions": instructions, "criteria": criteria})
+}
+
+/// What a decision model is asked: which command it is, and apart from that
+/// what kind of thing was said. It is told the words alone. With the window,
+/// the last request or the list of commands around them, or with both
+/// questions in one, the small models start commands nobody asked for.
 fn question(state: &RouteState) -> Value {
-    let mut criteria = serde_json::Map::new();
-    for command in offered(state) {
-        let about = format!("The user says the command \"{command}\" and nothing else");
-        criteria.insert(format!("{DO}{command}"), about.into());
+    let criteria = |answers: &[(&str, &str)]| {
+        let answers = answers.iter();
+        answers
+            .map(|(name, about)| (name.to_string(), Value::from(*about)))
+            .collect::<serde_json::Map<_, _>>()
+    };
+    let kinds = criteria(&[
+        ("direct", "One short command and nothing more"),
+        (
+            "write",
+            "The user wants text: to dictate, write, reply, rephrase or translate something.",
+        ),
+        (
+            "think",
+            "A request or a question to the assistant that needs a look at the screen, several steps, or something that is not in the available commands.",
+        ),
+        (
+            "ignore",
+            "Not meant for the assistant: talk with other people, a call, sound from a video, noise, a thank you, or a sentence that breaks off.",
+        ),
+    ]);
+    let mut questions = serde_json::Map::new();
+    let commands = offered(state);
+    if !commands.is_empty() {
+        let mut answers: serde_json::Map<_, _> = commands
+            .into_iter()
+            .map(|command| (command.clone(), command.into()))
+            .collect();
+        let none = "No available command is asked for, or the line asks for something else or for more than one command does";
+        answers.insert(NO_COMMAND.into(), none.into());
+        questions.insert(
+            "command".into(),
+            choice(
+                "Which one of these commands does the line ask for?",
+                answers,
+            ),
+        );
     }
-    for (name, about) in [("write", WRITE), ("think", THINK), ("ignore", IGNORE)] {
-        criteria.insert(name.into(), about.into());
-    }
+    questions.insert(
+        "route".into(),
+        choice(
+            "A voice assistant for the desktop heard this line. Which way should it go?",
+            kinds,
+        ),
+    );
     json!({
-        "state": described(state),
-        "questions": {QUESTION: {
-            "type": "choice",
-            "instructions": "A voice assistant on a computer heard this. What should it do?",
-            "criteria": criteria,
-        }},
+        "state": format!("Heard: \"{}\"", plain(&state.transcript, SAID_ROOM)),
+        "questions": questions,
     })
 }
 
@@ -361,18 +397,33 @@ fn named(route: &str, command: &str) -> Option<Route> {
     })
 }
 
+/// What the two answers come to. A command is run when it was picked and the
+/// other answer does not speak against it. Talk is never dropped on such a
+/// model's word: it hardly tells talk from a request.
 fn read_choice(reply: &Value) -> Option<Decision> {
-    let answer = &reply["answers"][QUESTION];
-    let choice = answer["choice"].as_str()?;
-    let route = match choice.strip_prefix(DO) {
-        Some(command) => Route::Direct(command.to_string()),
-        None => named(choice, "")?,
+    let answers = &reply["answers"];
+    let likely = |route: &str| answers["route"]["probabilities"][route].as_f64();
+    let (write, think, ignore) = (likely("write")?, likely("think")?, likely("ignore")?);
+    let picked = answers["command"]["choice"]
+        .as_str()
+        .filter(|command| *command != NO_COMMAND);
+    if let Some(command) = picked
+        && write.max(think).max(ignore) < ELSE
+    {
+        // How likely the answer is. The server's own "confidence" measures
+        // how far it is from a tie, which depends on how many answers there
+        // were.
+        let confidence = answers["command"]["probabilities"][command].as_f64()?;
+        return Some(Decision {
+            route: Route::Direct(command.to_string()),
+            confidence: confidence as f32,
+        });
+    }
+    let (route, confidence) = if write > think && write > ignore {
+        (Route::Write, write)
+    } else {
+        (Route::Think, 1.0 - write)
     };
-    // How likely the answer is. The server's own "confidence" measures how
-    // far it is from a tie, which depends on how many answers there were.
-    let confidence = answer["probabilities"][choice]
-        .as_f64()
-        .or_else(|| answer["confidence"].as_f64())?;
     Some(Decision {
         route,
         confidence: confidence as f32,
@@ -526,6 +577,11 @@ pub fn model_path(name: &str) -> Result<PathBuf> {
 /// The model and a server for it are on this machine.
 pub fn ready(config: &Routing) -> bool {
     model_path(&config.model).is_ok_and(|path| path.is_file()) && qwen::server_path(false).is_some()
+}
+
+/// The settings name the model on offer, not a file of the user's own.
+pub fn is_on_offer(config: &Routing) -> bool {
+    config.model.trim().eq_ignore_ascii_case(MODEL_NAME)
 }
 
 /// The bytes `gesit setup --router` still has to download.
@@ -883,29 +939,62 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_decision_model_is_offered_each_command_as_an_answer() {
-        let body = question(&state(&["left", "Right!", "left", ""]));
-        let criteria = body["questions"]["route"]["criteria"].as_object().unwrap();
-        let mut names: Vec<&str> = criteria.keys().map(String::as_str).collect();
-        names.sort_unstable();
-        assert_eq!(names, ["do left", "do right", "ignore", "think", "write"]);
-        let told = body["state"].as_str().unwrap();
-        assert!(told.contains("Window in front: 2048\n"), "{told}");
-        assert!(told.ends_with("Heard: go left please"), "{told}");
-
-        let reply = json!({"answers": {"route": {
-            "type": "choice", "choice": "do left", "confidence": 0.7,
-            "probabilities": {"do left": 0.9, "think": 0.1},
+    /// A decision model's reply: how likely each kind is, and the command.
+    fn decided(kinds: [f64; 4], command: Option<(&str, f64)>) -> Value {
+        let [direct, write, think, ignore] = kinds;
+        let mut reply = json!({"answers": {"route": {
+            "type": "choice", "choice": "direct", "confidence": 0.1,
+            "probabilities": {"direct": direct, "write": write, "think": think, "ignore": ignore},
         }}});
+        if let Some((command, likely)) = command {
+            reply["answers"]["command"] = json!({
+                "type": "choice", "choice": command, "confidence": 0.1,
+                "probabilities": {command: likely},
+            });
+        }
+        reply
+    }
+
+    #[test]
+    fn a_decision_model_is_asked_for_the_command_apart() {
+        let body = question(&state(&["left", "Right!", "left", ""]));
+        let names = |question: &str| {
+            let criteria = body["questions"][question]["criteria"].as_object();
+            let mut names: Vec<&str> = criteria.unwrap().keys().map(String::as_str).collect();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(names("command"), ["left", NO_COMMAND, "right"]);
+        assert_eq!(names("route"), ["direct", "ignore", "think", "write"]);
+        // The words and nothing around them.
+        assert_eq!(body["state"], "Heard: \"go left please\"");
+        let none = question(&state(&[]));
+        assert!(none["questions"]["command"].is_null());
+    }
+
+    #[test]
+    fn a_command_is_run_only_where_nothing_speaks_against_it() {
+        let read = |kinds, command| read_choice(&decided(kinds, command)).unwrap();
+        let left = Some(("left", 0.9));
         assert_eq!(
-            read_choice(&reply),
-            Some(sure(Route::Direct("left".into())))
+            read([0.8, 0.0, 0.1, 0.1], left),
+            sure(Route::Direct("left".into()))
         );
+        // "Close all the tabs except my email" and "skip this one", as the
+        // real model answered.
+        for kinds in [[0.13, 0.01, 0.54, 0.32], [0.03, 0.0, 0.0, 0.97]] {
+            let taken = read(kinds, Some(("close tab", 1.0)));
+            assert_eq!(taken.route, Route::Think, "{kinds:?}");
+        }
+        let none = Some((NO_COMMAND, 0.9));
+        assert_eq!(read([0.1, 0.9, 0.0, 0.0], none), sure(Route::Write));
+        assert_eq!(read([0.9, 0.0, 0.1, 0.0], none).route, Route::Think);
+        // Talk is the user's AI's to judge.
+        assert_eq!(read([0.0, 0.0, 0.0, 1.0], None).route, Route::Think);
         for junk in [
             json!({}),
-            json!({"answers": {"route": {"choice": "dance", "confidence": 1}}}),
             json!({"answers": {"route": {"choice": "think"}}}),
+            json!({"answers": {"command": {"choice": "left"}}}),
         ] {
             assert_eq!(read_choice(&junk), None, "{junk}");
         }
@@ -1003,11 +1092,9 @@ mod tests {
         let left = r#"{"route":"direct","command":"left","confidence":0.9}"#;
         let decision = asked(false, (200, written(left)), Duration::ZERO).await;
         assert_eq!(decision, sure(Route::Direct("left".into())));
-        let reply = json!({"answers": {"route": {
-            "choice": "ignore", "probabilities": {"ignore": 0.9},
-        }}});
+        let reply = decided([0.9, 0.0, 0.1, 0.0], Some(("left", 0.9)));
         let decision = asked(true, (200, reply.to_string()), Duration::ZERO).await;
-        assert_eq!(decision, sure(Route::Ignore));
+        assert_eq!(decision, sure(Route::Direct("left".into())));
     }
 
     #[tokio::test]

@@ -38,7 +38,7 @@ flowchart LR
 - **What it costs.** You sign in and buy credits once. There is no subscription, nothing renews and credits do not expire. You can cancel a purchase within 14 days and get the price of the unused credits back, without a fee. A wrong charge, or a purchase that did not work, is refunded in full at any time. You have to be at least 18, and it is not offered in the European Economic Area, the United Kingdom and Switzerland; the free app works everywhere. The details are in its [terms](https://gesit-cloud.azvya.dev/en/terms-of-service) and [refund policy](https://gesit-cloud.azvya.dev/en/refund-policy).
 - **What is sent.** While it is on: the recording of what you said, the application in front, the last thing Gesit did, the commands at hand and a short note from Gesit's memory, and a picture of the screen if you turn that on as well. They go to Gesit Cloud and from there to Cloudflare for the decision. Nothing of it is kept there. Without Gesit Cloud the sound never leaves your computer, unless you chose a speech service of your own.
 
-Gesit Cloud is a paid service and is not open source; the app is, all of it. It is off until you turn it on under *Quick decisions* on the Model page, which says what is sent and asks whether you agree. From a terminal, `gesit cloud connect` does the same, `gesit cloud status` shows the credits left and `gesit cloud disconnect` forgets the link.
+Gesit Cloud is a paid service and is not open source; the app is, all of it. It is off until you turn it on under *Decision model* on the Model page, which says what is sent and asks whether you agree. From a terminal, `gesit cloud connect` does the same, `gesit cloud status` shows the credits left and `gesit cloud disconnect` forgets the link.
 
 > **Status: early, and working.** Run on one real desktop so far (Ubuntu 26.04, GNOME 50 on Wayland, with Claude Code as the model): it shared the screen, opened an application, typed, clicked with the pointer, and carried out a spoken request. The settings window and the on-screen bar have been run there too. Other desktops, the other providers against their real services, and the camera are not yet tried. See [What is verified](#what-is-verified).
 
@@ -148,7 +148,7 @@ The window that opens with Gesit, also under **Settings…** in the tray menu an
 | Voice | The speech engine and its model, with downloads; the microphone, language, wake word, names to expect, speech level |
 | Assist | Requests or Assist, the panel and whether it stays on top; the language you talk in, what Assist shows by itself, whether the panel shows the conversation; listen to what the computer plays, captions, the language to translate them into |
 | Memory | What Gesit remembers about you and the names it learned, each with a button to drop it and a field to add one; its files about this computer and each application, to open or forget; whether it learns by itself; whether it also reads what Claude Code remembers |
-| Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it; quick decisions by Gesit Cloud, with your credits left and whether it may look at the screen |
+| Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it; the decision model: none, a small one on this computer with its download and the graphics card, or Gesit Cloud with your credits left and whether it may look at the screen |
 | Safety | Ask before risky actions, how long to wait for an answer, screen access, the detailed log |
 | About | The settings file and the log, a button that checks for updates, and a check of what Gesit needs on this computer |
 
@@ -284,18 +284,18 @@ If a request goes wrong and you want to know why, set `debug = true` at the top 
 
 Without a wake word Gesit treats everything it hears as meant for it. The model is told to ignore talk that is not a request, but every sentence still costs a model call, and a sentence spoken near the microphone becomes a request that waits for its turn. What the computer itself plays reaches the microphone too, unless the system's sound processing or `echo_cancel = true` (on Linux) takes it out. In a room with other voices or a television, set a wake word or turn Listen off in the tray.
 
-### Router (off by default)
+### Decision model (off by default)
 
-Without a wake word, every sentence near the microphone becomes a model call. The router is a smaller model that is asked first and picks one of four: one of the commands at hand (the live commands that are on, or those kept for the window in front), which is done at once; a text to write; something to think about; or talk that was not meant for Gesit, with which nothing is done. Words Gesit knows already never wait for it. It cannot act: a risky command is asked about as always. When it is unsure, slow or broken, your AI decides as it does without one. There are two:
+Without a wake word, every sentence near the microphone becomes a model call. The router is a smaller model that is asked first and picks one of four: one of the commands at hand (the live commands that are on, or those kept for the window in front), which is done at once; a text to write; something to think about; or talk that was not meant for Gesit, with which nothing is done. Words Gesit knows already never wait for it. It cannot act: a risky command is asked about as always. When it is unsure, slow or broken, your AI decides as it does without one. Choose it on the Model page of the settings, under *Decision model*; in the settings file it is `[router]`. There are two:
 
 - **`"remote"`, Gesit Cloud's decision model.** It hears the recording itself, at the same moment your computer turns it into text. It costs credits; see [Your own AI does the work](#your-own-ai-does-the-work).
-- **`"local"`, a small model on your own computer.** Experimental. It sees the words only, after they are made out, and never the screen.
+- **`"local"`, a small model on your own computer.** Experimental. It sees the words only, after they are made out, and never the screen. It starts a command when it is sure of it and leaves everything else, talk that was not for Gesit included, to your AI. The settings have a button to download it and a switch for the graphics card.
 
 ```toml
 [router]
 kind = "off"             # "local" or "remote"
 threshold = 0.8          # how sure the local one has to be, 0 to 1; below that your AI decides
-timeout_ms = 400         # after this long without the local one's answer your AI decides
+timeout_ms = 800         # after this long without the local one's answer your AI decides
 cloud_timeout_ms = 1500  # the same for "remote"
 screen = false           # true: "remote" also gets a small picture of the screen
 model = "d1-omni-600m"   # for "local"; or the path of another .gguf model
@@ -303,6 +303,8 @@ gpu = false              # run the local one on the graphics card (Vulkan)
 ```
 
 The local model is not part of Gesit. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB), and llama.cpp's server if it is not here yet. The model is under the [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE): free to use, except commercially by organisations with a yearly revenue of 10 million US dollars or more. Its makers do not list Indonesian among its languages. Any other instruction-following model in a `.gguf` file works too; it is then asked for a short JSON answer.
+
+On 120 sentences, 80 written ones and 40 that were read aloud, it ran 9 of the 43 commands by itself, 7 of the 16 in English, and none that nobody asked for. The limits were set on those same sentences. An answer took about 0.2 seconds on an Intel Iris Xe graphics card and 0.3 on the processor of the same laptop. The larger d1-3B, named by its file as `model`, ran 14 of the 43 and took about 1.3 seconds, so it needs `timeout_ms = 2000`.
 
 Try it before you turn it on, since nothing is done: `gesit route "go left" --commands left,right` prints what it would do, how sure it is and how long it took. A slow processor may need a higher `timeout_ms`, or the graphics card.
 
@@ -598,8 +600,8 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Choosing the microphone | Unit tests of reading PipeWire's list and of the recorder's arguments. Not yet run with a second microphone |
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
 | Memory of this computer and of each application | Unit tests and scripted end to end tests with a made-up computer and window: the files read back as written, the caps, the order and the room of an answer, what is refused, notes of tasks, a place that is dropped. **Not yet run with a live model**; reading where a window stands is not yet tried on X11, macOS or Windows; the new rows of the Memory page are not yet pictured |
-| Settings window: Assist and Memory pages, quick decisions on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the Assist page and the quick decisions as they are now not yet pictured. Not yet clicked through |
-| Local router and prompt-cache order | Unit tests only, with a stand-in for the server. **Not yet run:** the router with its model and a person speaking, how often it is right, and how much of a request real providers take from their cache |
+| Settings window: Assist and Memory pages, decision model on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the choice of decision model pictured with the one on this computer in use; its Gesit Cloud part and the Assist page as they are now not yet pictured. Not yet clicked through |
+| Local decision model and prompt-cache order | The model itself was asked about 120 sentences outside Gesit. **Not yet run:** a person speaking to Gesit with it on, and how much of a request real providers take from their cache |
 | macOS and Windows | Unit tests run on both. The release workflow installs the `.exe` on Windows Server 2025 and the `.dmg` on macOS 15, runs `gesit setup` and starts the background process, which answers. **Not yet run:** the settings window, seeing the screen, the microphone, pointer and keyboard, and any request |
 | Linux packages | The release workflow installs the `.deb` on Debian 13, Ubuntu 22.04 and 24.04 and the `.rpm` on Fedora, and starts the program there and from the AppImage. Not yet opened from a desktop's menu |
 | Camera | **Not yet run** |
