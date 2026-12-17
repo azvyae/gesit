@@ -2388,7 +2388,7 @@ impl Daemon {
             });
         };
 
-        loop {
+        'hear: loop {
             tokio::select! {
                 event = vad_rx.recv() => {
                     let Some(heard) = event else { bail!("the microphone reader stopped") };
@@ -2642,7 +2642,7 @@ impl Daemon {
                                 let route = daemon.route(router.as_ref(), &request).await;
                                 let _ = route_tx.send(Routed { take: of_take, text: request, route });
                             });
-                            continue;
+                            continue 'hear;
                         }
                         let wish = Wish::new(request);
                         if confirmed {
