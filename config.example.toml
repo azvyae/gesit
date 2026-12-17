@@ -97,7 +97,12 @@ max_fps = 30           # the most frames a second the desktop is asked for
 [agent]
 max_steps = 30         # model turns per task
 autonomy = "ask"       # "ask" pauses on risky actions, "auto" runs them
-history_frames = 4     # screenshots kept in the conversation
+history_frames = 4     # screenshots kept in the conversation when older ones
+                       # are dropped
+# How many pile up before they are dropped, all the older ones at once. The
+# model's prompt cache starts over each time, so rarely is better. Unset:
+# three times history_frames; never fewer than four more than it.
+# history_most_frames = 12
 settle_quiet_ms = 150  # screen counts as settled after this long unchanged
 settle_max_ms = 1500   # stop waiting for a settled screen after this long
 settle_moving_ms = 120 # the wait when the screen was moving all along, as in
@@ -233,6 +238,23 @@ learn = true           # let it write down what helps next time: your name,
 # T3 Code uses too. Unset: yes when the provider is Claude Code, which
 # reads them anyway; no for every other model.
 # shared = true
+
+# Experimental, and off. A small model on this computer that looks at the words
+# you said before the big one is asked: one of the commands at hand is done at
+# once, talk that was not for Gesit is dropped, everything else goes on as
+# before. It only picks; what is risky is still asked about.
+# `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB) under the
+# LFM Open License v1.0, which leaves out commercial use by organisations with
+# a yearly revenue of 10 million US dollars or more:
+# https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE
+# Its makers do not list Indonesian among its languages.
+[router]
+kind = "off"           # "local" turns it on. "remote" is not available yet
+threshold = 0.8        # how sure it has to be, 0 to 1; below that the model
+                       # decides
+timeout_ms = 400       # how long it may take; after that the model decides
+model = "d1-omni-600m" # or the path of another .gguf model
+gpu = false            # run it on the graphics card (Vulkan)
 
 [app]
 name = "Gesit"         # what the assistant is called. In a meeting, and when

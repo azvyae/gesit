@@ -20,6 +20,8 @@ gesit setup --pad               # prints, never runs, what lets Gesit add a game
 gesit transcribe file.wav       # speech to text on a 16 kHz mono WAV, with timing; no microphone needed
 gesit transcribe file.wav --detector neural --smart-turn  # the same through the two models of src/sense.rs: where each utterance was cut, and Smart Turn's score at each pause
 gesit transcribe file.wav --words up,down  # the same for live commands: each word that would have been acted on
+gesit route "go left" --app 2048 --commands left,right  # what the local router would do with a sentence, how sure and how fast; starts its own llama-server for it
+gesit setup --router            # downloads the local router's model (410 MB) and prints its licence; turns nothing on
 gesit overlay-preview <dir>     # draws the on-screen bar's moments to JPEG files, in every theme: look at them after changing its drawing
 gesit overlay-demo              # plays the bar's moments on the real screen (ask first: it draws on the user's desktop)
 gesit panel-window --pictures <dir> # opens the panel with made-up boards, writes a JPEG of each look, closes (ask first)
@@ -58,6 +60,7 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 | `src/live.rs` | Live commands: the words agreed on for a while and what each does (`Live`), the same word in English and Indonesian (`SAME`), a word heard a letter off (`snap`), and the order the stretches of speech are looked at in (`Takes`) |
 | `src/prepared.rs` | Live commands kept for the next time the same game or player is in front (`Shelf`) |
 | `src/echo.rs` | Takes what the computer plays out of what the microphone hears: WebRTC's echo canceller on a thread of its own (`Cleaner`) and where the computer's sound goes in (`Reference`) |
+| `src/route.rs` | The router, off by default: what is to become of something said before the model is asked (`Router`, `Route`, `decide`), and the local one, a small model in llama.cpp's server |
 | `src/hearing.rs` | What is heard that is not a request: the running transcript, the echo check, a meeting's file, the `Board` the panel shows, the prompts and answer parsers of the help among people (`QUICK`, `CODE`, `spoken_card`, `code_card`), and the `Scribe` (a model in a session of its own: translating, wording replies, notes, code) |
 | `src/overlay/` | The on-screen bar: `mod.rs` scenes, timing and its thread; `paint.rs` the software renderer; `text.rs` captions (fontdue); `x11.rs` the click-through window, which takes the pointer only on a question's buttons; `no_window.rs` stands in for it off Linux |
 | `src/gui/` | The settings window (egui): `mod.rs` pages and the talk with the daemon; `widgets.rs` controls; `theme.rs` colours and type; `panel.rs` the panel of meeting and coding mode, a third process (`gesit panel-window`) |
@@ -126,6 +129,9 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 - The capture rate is a wish put to the compositor (`max-framerate` in the pipeline's caps), never a `videorate` element, which could drop the final state.
 - No `unsafe`.
 - Logic lives in pure functions with unit tests (parsers, the settle rule, speech detection, request bodies); code that needs a desktop or a network stays thin around them.
+- A provider's prompt cache holds only while what is sent begins with the same bytes. The system prompt is a constant; whatever can change (the clock, what is in front, what was heard, memory, live commands) stands in the newest user turn, after what does not (`agent::opening_words`), and a turn that was sent is never edited. Dropping old screenshots (`prune_frames`) is the one exception: rare, several at once, and logged. Tests compare the bytes.
+- The router only picks (`route::decide`). A command it names must be one that was offered and goes through `agent::act_live`; unsure, slow or failed means the model decides, and what Gesit knows already (live and prepared words, yes and no, stop) never waits for it. It is asked beside the listening loop, never in it. `router.*` is not for `wishes.rs`. Its log line has the route, the confidence and the time, never the words.
+- The router's server is not a speech server: its own record (`runtime_dir()/router-server.json`), started only with `router.kind = "local"`, never left for the next Gesit. A decision model (found by `.decision.type` in the file) writes no text and is asked at `/v1/systemone`; any other model is held to its JSON by a grammar.
 - The action protocol, the system prompt and `actions.rs` change together. The prompt test fails if an example stops parsing.
 - Nothing a model wrote in the protocol or in markup reaches the user's eyes: replies go through `Unwrap` (tool-call tags become actions) and what is shown as an answer goes through `actions::prose`. The raw reply is for the log, with `debug` on.
 - Anything the model reads from the screen, files or camera is untrusted data. Risky actions pause for approval; do not add paths around that.

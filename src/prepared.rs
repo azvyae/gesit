@@ -114,6 +114,16 @@ impl Shelf {
                 .any(|set| commands(set, text, voiced_ms).is_some())
     }
 
+    /// The commands kept for the window in front, one way to say each.
+    pub fn words(&self, front: &Front) -> Vec<String> {
+        self.sets
+            .iter()
+            .filter(|set| is_for(&set.app, front))
+            .filter_map(|set| Live::new(&set.words).ok())
+            .flat_map(|live| live.words())
+            .collect()
+    }
+
     /// The set for the window in front, and what was asked of it.
     pub fn find(
         &self,

@@ -5,6 +5,8 @@ mod anthropic;
 pub mod catalog;
 mod claude_code;
 mod command;
+#[cfg(test)]
+pub mod fake;
 pub mod harness;
 mod openai;
 pub mod sse;
@@ -67,17 +69,24 @@ impl Turn {
     }
 }
 
-/// Drops all but the newest `keep` screenshots once more than `2 * keep` have
-/// piled up. Pruning in batches, not every turn, keeps the conversation
-/// prefix stable between prunes so provider-side prompt caches keep hitting.
-pub fn prune_frames(turns: &mut [Turn], keep: usize) {
+/// What stands where a screenshot was. Always the same words, so that a
+/// conversation is changed once by a prune and never again.
+const FRAME_GONE: &str = "[older screenshot removed]";
+/// The fewest screenshots a prune takes out.
+const FEWEST_PRUNED: usize = 4;
+
+/// Drops all but the newest `keep` screenshots once `most` have piled up, and
+/// changes nothing before that. A provider's prompt cache holds for as long as
+/// the conversation only grows, and every prune starts it over: so prunes are
+/// rare and take out several at once. True when there was one.
+pub fn prune_frames(turns: &mut [Turn], keep: usize, most: usize) -> bool {
     let total = turns
         .iter()
         .flat_map(|t| &t.parts)
         .filter(|p| matches!(p, Part::Frame(_)))
         .count();
-    if total <= keep * 2 {
-        return;
+    if total < most.max(keep + FEWEST_PRUNED) {
+        return false;
     }
     let mut to_drop = total - keep;
     for part in turns.iter_mut().flat_map(|t| &mut t.parts) {
@@ -85,10 +94,47 @@ pub fn prune_frames(turns: &mut [Turn], keep: usize) {
             break;
         }
         if matches!(part, Part::Frame(_)) {
-            *part = Part::Text("[older screenshot removed]".into());
+            *part = Part::Text(FRAME_GONE.into());
             to_drop -= 1;
         }
     }
+    true
+}
+
+/// What a request cost, in tokens, as far as the provider says.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Usage {
+    /// Everything that was read, the cached part included.
+    pub input: u64,
+    /// The part of `input` that came from the provider's prompt cache.
+    pub cached: u64,
+    pub output: u64,
+}
+
+impl Usage {
+    /// How much of what was read came from the cache. None when nothing is
+    /// known.
+    pub fn cached_percent(&self) -> Option<u64> {
+        (self.cached * 100).checked_div(self.input)
+    }
+}
+
+impl std::ops::AddAssign for Usage {
+    fn add_assign(&mut self, other: Self) {
+        self.input += other.input;
+        self.cached += other.cached;
+        self.output += other.output;
+    }
+}
+
+/// An id that says nothing about anybody: 16 random bytes in hexadecimal.
+fn random_id() -> Result<String> {
+    use ring::rand::SecureRandom;
+    let mut bytes = [0u8; 16];
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| anyhow::anyhow!("the system has no random numbers"))?;
+    Ok(crate::stt::hex(&bytes))
 }
 
 pub enum Provider {
@@ -249,6 +295,8 @@ impl Provider {
                 model,
                 api_key_env,
                 extra,
+                session: Default::default(),
+                no_usage: Default::default(),
             }),
             ProviderConfig::ClaudeCode {
                 bin,
@@ -306,27 +354,47 @@ impl Provider {
     }
 
     /// Streams the reply to `turns` as text deltas into `out`. `task` is the
-    /// same for every turn of one task and differs between tasks.
+    /// same for every turn of one task and differs between tasks. Returns
+    /// what the request cost; nothing where the provider does not say.
     pub async fn stream(
         &self,
         task: u64,
         system: &str,
         turns: &[Turn],
         out: &UnboundedSender<String>,
-    ) -> Result<()> {
+    ) -> Result<Usage> {
         match self {
-            Provider::Anthropic(p) => p.stream(system, turns, out).await,
-            Provider::OpenAi(p) => p.stream(system, turns, out).await,
-            Provider::ClaudeCode(p) => p.stream(task, system, turns, out).await,
-            Provider::Command(p) => p.stream(system, turns, out).await,
-            Provider::Harness(p) => p.stream(system, turns, out).await,
+            Provider::Anthropic(p) => return p.stream(system, turns, out).await,
+            Provider::OpenAi(p) => return p.stream(task, system, turns, out).await,
+            Provider::ClaudeCode(p) => p.stream(task, system, turns, out).await?,
+            Provider::Command(p) => p.stream(system, turns, out).await?,
+            Provider::Harness(p) => p.stream(system, turns, out).await?,
         }
+        Ok(Usage::default())
+    }
+
+    /// Whether a reply ends with what it cost, so that its end is worth
+    /// reading after everything useful in it is known.
+    pub fn tells_usage(&self) -> bool {
+        matches!(self, Provider::Anthropic(_) | Provider::OpenAi(_))
     }
 
     /// Releases what a finished or stopped task held.
     pub async fn end_task(&self) {
-        if let Provider::ClaudeCode(p) = self {
-            p.end_task().await;
+        match self {
+            Provider::ClaudeCode(p) => p.end_task().await,
+            Provider::OpenAi(p) => p.end_task(),
+            _ => {}
+        }
+    }
+
+    /// The request as it would be sent.
+    #[cfg(test)]
+    pub fn body(&self, system: &str, turns: &[Turn]) -> serde_json::Value {
+        match self {
+            Provider::Anthropic(p) => p.body(system, turns),
+            Provider::OpenAi(p) => p.body(system, turns).unwrap(),
+            _ => unreachable!("only for providers that are sent the conversation"),
         }
     }
 
@@ -421,17 +489,106 @@ mod tests {
         ));
     }
 
+    /// What the model is sent, as bytes, up to the end of the newest turn.
+    fn sent(provider: &Provider, turns: &[Turn]) -> String {
+        let body = provider.body(crate::prompt::SYSTEM, turns);
+        let messages = serde_json::to_string(&body["messages"]).unwrap();
+        messages.strip_suffix(']').unwrap().to_string()
+    }
+
+    fn http_providers() -> Vec<Provider> {
+        let http = http_client().unwrap();
+        [
+            "kind = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"",
+            "kind = \"anthropic\"\nmodel = \"m\"",
+        ]
+        .iter()
+        .map(|text| Provider::new(&toml::from_str(text).unwrap(), http.clone()).unwrap())
+        .collect()
+    }
+
+    /// A turn of a running task, unlike every other.
+    fn numbered(n: u8) -> Turn {
+        Turn::user(vec![
+            Part::Text(format!("screen {n}")),
+            Part::Frame(Arc::new(vec![n])),
+        ])
+    }
+
     #[test]
-    fn frames_are_kept_until_twice_the_limit() {
-        let mut turns: Vec<Turn> = (0..8).map(|_| frame_turn()).collect();
-        prune_frames(&mut turns, 4);
-        assert_eq!(frames(&turns), 8);
+    fn a_conversation_only_grows_below_the_mark() {
+        for provider in http_providers() {
+            let mut turns = vec![numbered(0)];
+            let mut before = sent(&provider, &turns);
+            for n in 1..11 {
+                turns.push(Turn::assistant(format!("{{\"do\":\"wait\",\"ms\":{n}}}")));
+                turns.push(numbered(n));
+                assert!(!prune_frames(&mut turns, 4, 12), "turn {n}");
+                let now = sent(&provider, &turns);
+                assert!(now.starts_with(&before), "turn {n} changed what was sent");
+                before = now;
+            }
+            // The twelfth reaches the mark: one prune, and it grows again.
+            turns.push(numbered(11));
+            assert!(prune_frames(&mut turns, 4, 12));
+            assert!(!sent(&provider, &turns).starts_with(&before));
+            before = sent(&provider, &turns);
+            turns.push(numbered(12));
+            assert!(!prune_frames(&mut turns, 4, 12));
+            assert!(sent(&provider, &turns).starts_with(&before));
+        }
+    }
+
+    #[test]
+    fn a_prune_takes_out_several_and_leaves_the_words_alone() {
+        for (keep, most) in [(1, 1), (1, 3), (2, 6), (4, 12), (8, 0)] {
+            let mut turns: Vec<Turn> = Vec::new();
+            loop {
+                turns.push(numbered(turns.len() as u8));
+                let (had, whole) = (frames(&turns), turns.clone());
+                if !prune_frames(&mut turns, keep, most) {
+                    assert!(had < 40, "never pruned: {keep}, {most}");
+                    continue;
+                }
+                assert_eq!(frames(&turns), keep);
+                assert!(had - keep >= 4, "{had} down to {keep}");
+                for (now, then) in turns.iter().zip(&whole) {
+                    assert_eq!(now.parts.len(), then.parts.len());
+                    let words = |turn: &Turn| match &turn.parts[0] {
+                        Part::Text(text) => text.clone(),
+                        other => panic!("{other:?}"),
+                    };
+                    assert_eq!(words(now), words(then));
+                    if let Part::Text(text) = &now.parts[1] {
+                        assert_eq!(text, FRAME_GONE);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn usage_adds_up_and_knows_its_cached_share() {
+        assert_eq!(Usage::default().cached_percent(), None);
+        let mut all = Usage {
+            input: 1000,
+            cached: 0,
+            output: 10,
+        };
+        all += Usage {
+            input: 1000,
+            cached: 900,
+            output: 20,
+        };
+        assert_eq!(all.cached_percent(), Some(45));
+        assert_eq!(all.output, 30);
     }
 
     #[test]
     fn pruning_keeps_the_newest_frames() {
         let mut turns: Vec<Turn> = (0..9).map(|_| frame_turn()).collect();
-        prune_frames(&mut turns, 4);
+        assert!(prune_frames(&mut turns, 4, 9));
         assert_eq!(frames(&turns), 4);
         assert!(matches!(turns[0].parts[1], Part::Text(_)));
         assert!(matches!(turns[4].parts[1], Part::Text(_)));
@@ -447,7 +604,7 @@ mod tests {
         };
         let mut turns = vec![Turn::user(vec![attachment])];
         turns.extend((0..9).map(|_| frame_turn()));
-        prune_frames(&mut turns, 2);
+        assert!(prune_frames(&mut turns, 2, 6));
         assert!(matches!(turns[0].parts[0], Part::Image { .. }));
         assert_eq!(frames(&turns), 2);
     }

@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::sse::SseParser;
-use super::{Part, Role, Turn, snippet};
+use super::{Part, Role, Turn, Usage, snippet};
 
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
@@ -155,12 +155,14 @@ impl Anthropic {
         let _ = self.http.head(&self.base_url).send().await;
     }
 
+    /// Reads the reply to its end, also when nobody listens any more: what it
+    /// cost comes last. Dropping this is what stops it.
     pub async fn stream(
         &self,
         system: &str,
         turns: &[Turn],
         out: &UnboundedSender<String>,
-    ) -> Result<()> {
+    ) -> Result<Usage> {
         let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
         let mut request = self
             .http
@@ -186,23 +188,49 @@ impl Anthropic {
             bail!("Claude API returned {status}: {}", snippet(&body));
         }
 
+        let mut usage = Usage::default();
         let mut parser = SseParser::default();
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
             let chunk = chunk.context("the Claude API stream broke off")?;
             for data in parser.push(&chunk) {
+                read_usage(&data, &mut usage);
                 match read_event(&data)? {
                     Event::Text(text) => {
-                        if out.send(text).is_err() {
-                            return Ok(());
-                        }
+                        let _ = out.send(text);
                     }
-                    Event::Stop => return Ok(()),
+                    Event::Stop => return Ok(usage),
                     Event::Other => {}
                 }
             }
         }
-        Ok(())
+        Ok(usage)
+    }
+}
+
+/// Takes over what an event says the request cost. The start of a reply says
+/// what was read, the end what was written; each number counts the whole
+/// request. What was read is told in three parts: new, written to the cache,
+/// and read from it.
+pub fn read_usage(data: &str, usage: &mut Usage) {
+    if !data.contains("\"usage\"") {
+        return;
+    }
+    let Ok(event) = serde_json::from_str::<Value>(data) else {
+        return;
+    };
+    let told = match event["type"].as_str() {
+        Some("message_start") => &event["message"]["usage"],
+        Some("message_delta") => &event["usage"],
+        _ => return,
+    };
+    if let Some(new) = told["input_tokens"].as_u64() {
+        usage.cached = told["cache_read_input_tokens"].as_u64().unwrap_or(0);
+        usage.input =
+            new + usage.cached + told["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+    }
+    if let Some(written) = told["output_tokens"].as_u64() {
+        usage.output = written;
     }
 }
 
@@ -322,6 +350,33 @@ mod tests {
             Event::Stop
         );
         assert_eq!(read_event("not json").unwrap(), Event::Other);
+    }
+
+    #[test]
+    fn what_a_request_cost_is_read_from_its_start_and_its_end() {
+        let mut usage = Usage::default();
+        read_usage(
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":20,"cache_creation_input_tokens":100,"cache_read_input_tokens":880,"output_tokens":1}}}"#,
+            &mut usage,
+        );
+        read_usage(
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":42}}"#,
+            &mut usage,
+        );
+        assert_eq!(
+            usage,
+            Usage {
+                input: 1000,
+                cached: 880,
+                output: 42
+            }
+        );
+        // Words that only mention it change nothing.
+        read_usage(
+            r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"\"usage\""}}"#,
+            &mut usage,
+        );
+        assert_eq!(usage.input, 1000);
     }
 
     #[test]
