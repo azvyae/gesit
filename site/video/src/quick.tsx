@@ -26,38 +26,39 @@ import {
     Win,
 } from "./film";
 import { Host, type Look } from "./host";
+import { duck, type Part } from "./mix";
 import { fps } from "./script";
 import { loudness, mouthAt } from "./voice";
 
 /** "Mountain Time" runs at 129.16 beats a minute, starts on a beat and gets its drums on beat 16. */
 const beat = (60 / 129.16) * fps;
 const on = (n: number) => Math.round(n * beat);
-export const quickLength = on(88);
+export const quickLength = on(92);
 
 /** The beat each line starts on, and where it is in `voice-x.mp3`, in seconds. */
 const lines: readonly (readonly [at: number, from: number, to: number])[] = [
-    [0.25, 0.15, 6.33], // Open a folder, scroll, search, copy, paste, save as. Ugh, who has time for that?
-    [17, 6.68, 8.22], // There is an easier way.
-    [21, 8.55, 10.68], // Meet Gesit! You just say it!
-    [26, 11.02, 13.35], // Open the calculator and add 128 and 64.
-    [32, 13.63, 14.77], // Boom! 192!
-    [36, 15.29, 16.11], // Rename files.
-    [38, 16.22, 17.01], // Switch to dark mode.
-    [40, 17.18, 17.81], // Open your notes.
-    [42, 17.95, 18.67], // Play some music.
-    [44, 18.88, 19.65], // Find that recipe.
-    [46, 20.01, 21.45], // Even write a thank you note.
-    [50, 21.79, 23.45], // Is it risky? It asks you first.
-    [54, 23.77, 25.78], // And it works with the AI you already have.
-    [59, 26.01, 26.67], // Claude Code.
-    [61, 26.71, 27.3], // Codex.
-    [63, 27.34, 27.97], // OpenCode.
-    [65, 27.99, 28.75], // Antigravity.
-    [67, 28.8, 29.73], // An API key.
-    [69, 29.8, 30.95], // Even a local model.
-    [72, 31.21, 32.67], // Windows, Mac, and Linux.
-    [76, 32.88, 33.97], // Free and open source.
-    [80, 34.3, 35.5], // Visit this link for information.
+    [0.25, 0, 6.2], // Your AI tells you what to click. Open this, copy that, paste it there. Ugh, why is the clicking still yours?
+    [16, 6.33, 7.8], // There is an easier way.
+    [20, 8.13, 10.66], // Meet Gesit! Hands for your AI!
+    [26, 11.02, 12.8], // Ask your AI app to fill in that form.
+    [31, 12.91, 14.04], // Boom! Done!
+    [34, 14.28, 15.385], // Fill in forms.
+    [37, 15.4, 16.46], // Tidy your files.
+    [40, 16.467, 17.4], // Rename photos.
+    [43, 17.5, 18.44], // Work in your browser.
+    [46, 18.55, 19.48], // Take meeting notes.
+    [49, 19.58, 20.63], // Even say it out loud.
+    [52, 21.03, 22.78], // Is it risky? It asks you first.
+    [56, 23.1, 25.3], // And it works with the AI you already have.
+    [62, 25.65, 26.31], // Claude Code.
+    [64, 26.43, 26.99], // Codex.
+    [66, 27.07, 27.64], // OpenCode.
+    [68, 27.69, 28.4], // Antigravity.
+    [70, 28.59, 29.33], // T3 Code.
+    [72, 29.5, 31.05], // Anything that speaks MCP.
+    [76, 31.45, 32.87], // Windows, Mac, and Linux.
+    [80, 33.09, 34.31], // Free and open source.
+    [84, 34.55, 36.03], // Visit this link for information.
 ];
 /** The second of the recording that is heard in this frame, if she speaks. */
 const heardAt = (frame: number) => {
@@ -68,14 +69,11 @@ const heardAt = (frame: number) => {
     return null;
 };
 
-/** The music steps back while she speaks. Its first bars are quiet by themselves. */
-const under = (frame: number) => (frame < on(13) ? 0.6 : 0.22);
-const around = Array.from({ length: 11 }, (_, n) => n - 5);
+/** The song is loud once its drums are in, so it steps back further there. */
 const level = (frame: number) =>
-    around.reduce(
-        (sum, d) => sum + (heardAt(frame + d) === null ? 0.5 : under(frame)),
-        0,
-    ) / around.length;
+    frame < on(15.5)
+        ? duck(frame, (f) => heardAt(f) !== null, 0.16, 0.2)
+        : duck(frame, (f) => heardAt(f) !== null, 0.075, 0.125);
 
 const blue = "#2b3a8f";
 const coral = "#ff6f5e";
@@ -123,17 +121,20 @@ const Full = ({
     </AbsoluteFill>
 );
 
-/** The windows, and the frame each opens on: first with the words, then on the beats before the drums. */
+/** What the AI says to do, as she says it, and then every window that comes with it on the beats before the drums. */
+const told: readonly (readonly [step: string, frame: number])[] = [
+    ["Open this", on(0.25) + 54],
+    ["Copy that", on(0.25) + 71],
+    ["Paste it there", on(0.25) + 91],
+];
 const steps: readonly (readonly [title: string, frame: number])[] = [
-    ["Open a folder", 0],
-    ["Scroll", on(0.25) + 33],
-    ["Search", on(0.25) + 56],
-    ["Copy", on(0.25) + 74],
-    ["Paste", on(0.25) + 95],
-    ["Save as", on(0.25) + 113],
-    ["Replace?", on(13.5)],
-    ["Are you sure?", on(14)],
-    ["Switch apps", on(14.5)],
+    ...told,
+    ["Save as", on(9)],
+    ["Replace?", on(10.5)],
+    ["Search", on(12)],
+    ["Log in again", on(13)],
+    ["Switch apps", on(14)],
+    ["Are you sure?", on(14.5)],
     ["Start over", on(15)],
 ];
 const Clicks = () => {
@@ -141,24 +142,63 @@ const Clicks = () => {
     const count = steps.filter(([, at]) => frame >= at).length;
     const latest = steps[count - 1]?.[1] ?? 0;
     const spot = (n: number) => ({
-        left: 500 + ((n * 173) % 330),
-        top: 70 + ((n * 127) % 420),
+        left: 520 + ((n * 113) % 330),
+        top: 420 + ((n * 97) % 250),
     });
-    const now = spot(count - 1);
-    const past = spot(Math.max(0, count - 2));
-    const go = interpolate(frame - latest, [0, 4], [0, 1], clamp);
+    const now = spot(Math.max(0, count - 1));
+    const past = count < 2 ? { left: 700, top: 760 } : spot(count - 2);
+    const go =
+        count === 0 ? 0 : interpolate(frame - latest, [0, 4], [0, 1], clamp);
     return (
         <Full fill={ink}>
+            <Win
+                style={{
+                    height: 330,
+                    left: 500,
+                    position: "absolute",
+                    top: 60,
+                    width: 880,
+                }}
+                title="Your AI"
+            >
+                <div
+                    style={{
+                        display: "grid",
+                        fontSize: 46,
+                        fontWeight: 600,
+                        gap: 12,
+                        padding: "22px 34px",
+                    }}
+                >
+                    {told.map(([step, at], n) => (
+                        <span
+                            key={step}
+                            style={{
+                                background:
+                                    frame >= at && count === n + 1
+                                        ? held
+                                        : "transparent",
+                                borderRadius: 10,
+                                opacity: frame >= 10 + n * 10 ? 1 : 0,
+                                padding: "2px 14px",
+                                width: "fit-content",
+                            }}
+                        >
+                            {n + 1}. Click "{step}"
+                        </span>
+                    ))}
+                </div>
+            </Win>
             {steps.slice(0, count).map(([title, at], n) => (
                 <Win
                     key={title}
                     style={{
                         ...spot(n),
                         border: `6px solid ${ink}`,
-                        height: 290,
+                        height: 270,
                         position: "absolute",
                         transform: `scale(${0.7 + land(frame, at) * 0.3})`,
-                        width: 540,
+                        width: 520,
                     }}
                     title={title}
                 >
@@ -183,23 +223,25 @@ const Clicks = () => {
                     steps.map(([, at]) => at),
                 )}
                 x={past.left + (now.left - past.left) * go + 260}
-                y={past.top + (now.top - past.top) * go + 150}
+                y={past.top + (now.top - past.top) * go + 130}
             />
-            <div
-                style={{
-                    ...heavy,
-                    background: held,
-                    bottom: 70,
-                    color: ink,
-                    fontSize: 110,
-                    padding: "14px 40px 22px",
-                    position: "absolute",
-                    right: 70,
-                    transform: `scale(${1 + pressed(frame, [latest]) * 0.12})`,
-                }}
-            >
-                {count} {count === 1 ? "click" : "clicks"}
-            </div>
+            {count > 0 ? (
+                <div
+                    style={{
+                        ...heavy,
+                        background: held,
+                        bottom: 50,
+                        color: ink,
+                        fontSize: 110,
+                        padding: "14px 40px 22px",
+                        position: "absolute",
+                        right: 60,
+                        transform: `scale(${1 + pressed(frame, [latest]) * 0.12})`,
+                    }}
+                >
+                    {count} {count === 1 ? "click" : "clicks"}
+                </div>
+            ) : null}
         </Full>
     );
 };
@@ -218,101 +260,150 @@ const Easier = () => (
     </Full>
 );
 
-const request = "Open the calculator and add 128 and 64";
-const Say = () => {
+const Meet = () => (
+    <Full fill={blue}>
+        <Hit at={0} size={165} style={{ whiteSpace: "nowrap" }}>
+            Meet Gesit!
+        </Hit>
+        <Hit at={2.7} size={165} style={{ color: held, marginTop: 60 }}>
+            Hands for
+            <br />
+            your AI.
+        </Hit>
+    </Full>
+);
+
+/** An AI app, nobody's in particular, where the order is typed. */
+const request = "Fill in that form for me";
+const Ask = () => {
     const frame = useCurrentFrame();
+    const typed = Math.round(
+        interpolate(frame, [on(0.6), on(2.6)], [0, request.length], clamp),
+    );
     return (
         <Full fill={blue}>
-            <Hit
-                at={frame < on(3) ? 0 : 3}
-                size={160}
-                style={{ textAlign: "center", transformOrigin: "50% 50%" }}
-            >
-                {frame < on(3) ? "Meet Gesit!" : "Just say it."}
-            </Hit>
-            <div
+            <Win
                 style={{
-                    bottom: 70,
-                    display: "grid",
-                    justifyContent: "center",
-                    left: 0,
+                    height: 560,
+                    left: 480,
                     position: "absolute",
-                    right: 0,
+                    top: 380,
+                    transform: `scale(${0.8 + land(frame, 0) * 0.2})`,
+                    width: 890,
                 }}
+                title="Your AI app"
             >
-                <Pill each={5} frame={frame} start={on(5) - 3} text={request} />
-            </div>
+                <div style={{ display: "grid", gap: 22, padding: 36 }}>
+                    {[70, 84, 48].map((wide) => (
+                        <i
+                            key={wide}
+                            style={{
+                                background: "#dbe6f8",
+                                borderRadius: 8,
+                                height: 30,
+                                width: `${wide}%`,
+                            }}
+                        />
+                    ))}
+                </div>
+                <div
+                    style={{
+                        alignItems: "center",
+                        border: `7px solid ${held}`,
+                        borderRadius: 28,
+                        bottom: 36,
+                        display: "flex",
+                        fontSize: 56,
+                        fontWeight: 650,
+                        height: 150,
+                        left: 36,
+                        padding: "0 36px",
+                        position: "absolute",
+                        right: 36,
+                    }}
+                >
+                    {request.slice(0, typed)}
+                    <i
+                        style={{
+                            background: ink,
+                            height: 66,
+                            marginLeft: 6,
+                            width: 6,
+                        }}
+                    />
+                </div>
+            </Win>
         </Full>
     );
 };
 
-const keys = "789+456-123x0.C=".split("");
-const Sum = ({ done }: { done: boolean }) => {
+const answers = [
+    ["Name", "Budi"],
+    ["Email", "budi@example.com"],
+    ["City", "Solo"],
+] as const;
+/** The form: a field on each half beat, and all of it done on "Boom!". */
+const Fill = ({ done }: { done: boolean }) => {
     const frame = useCurrentFrame();
-    const typed = ["1", "2", "8", "+", "6", "4"];
-    const at = (n: number) => on([0.3, 0.9, 1.35, 1.8, 2.1, 2.7][n] ?? 0);
-    const shown = typed.filter((_, n) => frame >= at(n)).join("");
+    const count = done
+        ? answers.length
+        : answers.filter((_, n) => frame >= on(0.5 + n * 0.5)).length;
     return (
         <Full fill={done ? coral : ink}>
             <Win
                 style={{
-                    left: 640,
+                    left: 600,
                     position: "absolute",
                     top: 70,
-                    transform: `scale(${done ? 1 : 0.6 + land(frame, 0) * 0.4})`,
-                    width: 700,
+                    transform: `scale(${done ? 1 + pressed(frame, [2]) * 0.04 : 0.6 + land(frame, 0) * 0.4})`,
+                    width: 770,
                 }}
-                title="Calculator"
+                title="Sign-up form"
             >
-                <div
-                    style={{
-                        ...heavy,
-                        background: done ? held : "transparent",
-                        fontSize: 150,
-                        letterSpacing: 0,
-                        padding: "30px 40px",
-                        textAlign: "right",
-                    }}
-                >
-                    {done ? "192" : shown || "0"}
-                </div>
-                <div
-                    style={{
-                        display: "grid",
-                        gap: 16,
-                        gridTemplateColumns: "repeat(4, 1fr)",
-                        padding: 34,
-                    }}
-                >
-                    {keys.map((key) => {
-                        const lit =
-                            (!done &&
-                                typed.some(
-                                    (name, n) =>
-                                        name === key &&
-                                        frame >= at(n) &&
-                                        frame < at(n) + 5,
-                                )) ||
-                            (key === "=" && done && frame < 8);
-                        return (
-                            <b
-                                key={key}
+                <div style={{ display: "grid", gap: 26, padding: 40 }}>
+                    {answers.map(([name, value], n) => (
+                        <div
+                            key={name}
+                            style={{ fontSize: 40, fontWeight: 600 }}
+                        >
+                            {name}
+                            <div
                                 style={{
-                                    background: lit ? held : blue,
+                                    background:
+                                        done || count === n + 1
+                                            ? held
+                                            : "#eef5ff",
                                     borderRadius: 14,
-                                    color: lit ? ink : line,
-                                    fontFamily: "Anybody",
-                                    fontSize: 54,
-                                    padding: "28px 0",
-                                    textAlign: "center",
+                                    fontSize: 58,
+                                    height: 104,
+                                    lineHeight: "104px",
+                                    marginTop: 8,
+                                    padding: "0 28px",
                                 }}
                             >
-                                {key}
-                            </b>
-                        );
-                    })}
+                                {n < count ? value : ""}
+                            </div>
+                        </div>
+                    ))}
                 </div>
             </Win>
+            {done ? (
+                <Hit
+                    at={1.5}
+                    size={190}
+                    style={{
+                        background: ink,
+                        borderRadius: 24,
+                        bottom: 70,
+                        color: held,
+                        padding: "6px 50px 26px",
+                        position: "absolute",
+                        right: 60,
+                    }}
+                >
+                    Done!
+                </Hit>
+            ) : null}
         </Full>
     );
 };
@@ -344,153 +435,165 @@ const jobs: readonly {
     show: (done: boolean, frame: number) => ReactNode;
 }[] = [
     {
-        ask: "Rename March invoices to April invoices",
-        fill: coral,
-        show: (done) => (
-            <>
-                <Row name="Holiday plan" />
-                <Row
-                    lit={done}
-                    name={done ? "April invoices" : "March invoices"}
-                />
-                <Row name="Old photos" />
-            </>
-        ),
-        title: "Files",
-    },
-    {
-        ask: "Switch to dark mode",
+        ask: "Fill in my expense form",
         fill: blue,
-        show: (done) => (
-            <div
-                style={{
-                    alignItems: "center",
-                    background: done ? "#171c33" : line,
-                    color: done ? line : ink,
-                    display: "flex",
-                    fontSize: 60,
-                    height: 260,
-                    justifyContent: "space-between",
-                    padding: "0 50px",
-                }}
-            >
-                Dark mode
-                <span
-                    style={{
-                        background: done ? held : "#b9c4dd",
-                        borderRadius: 99,
-                        height: 92,
-                        padding: 10,
-                        width: 170,
-                    }}
-                >
-                    <i
-                        style={{
-                            background: line,
-                            borderRadius: 99,
-                            display: "block",
-                            height: 72,
-                            marginLeft: done ? 78 : 0,
-                            width: 72,
-                        }}
-                    />
-                </span>
+        show: (done, frame) => (
+            <div style={{ display: "grid", gap: 18, padding: 14 }}>
+                {[
+                    ["Train", "12.50"],
+                    ["Lunch", "8.00"],
+                    ["Total", "20.50"],
+                ].map(([name, sum], n) => {
+                    const there = done && frame >= on(1 + n * 0.4);
+                    return (
+                        <div
+                            key={name}
+                            style={{
+                                alignItems: "center",
+                                background: there ? held : "#e6eefb",
+                                borderRadius: 14,
+                                display: "flex",
+                                fontSize: 50,
+                                height: 88,
+                                justifyContent: "space-between",
+                                padding: "0 30px",
+                            }}
+                        >
+                            {name}
+                            <b>{there ? sum : ""}</b>
+                        </div>
+                    );
+                })}
             </div>
         ),
-        title: "Settings",
+        title: "Expenses",
     },
     {
-        ask: "Open my holiday plan",
-        fill: held,
+        ask: "Tidy my downloads",
+        fill: coral,
         show: (done) =>
             done ? (
-                <div style={{ fontSize: 46, lineHeight: 1.5, padding: 26 }}>
-                    <div style={{ ...heavy, fontSize: 76 }}>Holiday plan</div>
-                    Day 1, the beach
-                    <br />
-                    Day 2, the beach again
-                </div>
+                <>
+                    <Row lit name="Invoices, 12 files" />
+                    <Row lit name="Photos, 48 files" />
+                    <Row lit name="Tickets, 3 files" />
+                </>
             ) : (
                 <>
-                    <Row name="Old photos" />
-                    <Row name="Holiday plan" />
+                    <Row name="scan_003 (2).pdf" />
+                    <Row name="IMG_2041.jpg" />
+                    <Row name="ticket-final-new.pdf" />
                 </>
             ),
-        title: "Notes",
+        title: "Downloads",
     },
     {
-        ask: "Play some music",
+        ask: "Rename my holiday photos",
+        fill: blue,
+        show: (done) => (
+            <>
+                <Row lit={done} name={done ? "Beach 1.jpg" : "IMG_2041.jpg"} />
+                <Row lit={done} name={done ? "Beach 2.jpg" : "IMG_2042.jpg"} />
+                <Row lit={done} name={done ? "Beach 3.jpg" : "IMG_2043.jpg"} />
+            </>
+        ),
+        title: "Photos",
+    },
+    {
+        ask: "Find a train for Friday",
+        fill: held,
+        show: (done) => (
+            <>
+                <div
+                    style={{
+                        display: "flex",
+                        fontSize: 38,
+                        fontWeight: 650,
+                        gap: 16,
+                        padding: "4px 10px 14px",
+                    }}
+                >
+                    <span
+                        style={{
+                            background: held,
+                            borderRadius: 12,
+                            padding: "8px 22px",
+                        }}
+                    >
+                        Agent
+                    </span>
+                    <span
+                        style={{
+                            border: `5px solid ${held}`,
+                            borderRadius: 12,
+                            padding: "3px 22px",
+                        }}
+                    >
+                        Trains
+                    </span>
+                </div>
+                <Row name="Friday, 06:40" />
+                <Row lit={done} name="Friday, 08:10" />
+            </>
+        ),
+        title: "Browser",
+    },
+    {
+        ask: "Take notes in this meeting",
         fill: ink,
         show: (done, frame) => (
             <div
                 style={{
-                    alignItems: "end",
+                    fontSize: 52,
+                    height: 270,
+                    lineHeight: 1.5,
+                    padding: "14px 26px",
+                    whiteSpace: "pre-line",
+                }}
+            >
+                {done
+                    ? "Launch moves to May.\nAna sends the numbers.\nNext call on Monday.".slice(
+                          0,
+                          Math.round((frame - on(1)) * 3.2),
+                      )
+                    : ""}
+            </div>
+        ),
+        title: "Meeting notes",
+    },
+    {
+        ask: "Turn on dark mode",
+        fill: coral,
+        show: (_, frame) => (
+            <div
+                style={{
+                    alignItems: "center",
                     display: "flex",
                     gap: 16,
                     height: 270,
-                    padding: 40,
+                    padding: 30,
                 }}
             >
-                {Array.from({ length: 17 }, (_, n) => n).map((n) => (
+                {Array.from({ length: 23 }, (_, n) => n).map((n) => (
                     <i
                         key={n}
                         style={{
                             background: n % 4 === 2 ? held : blue,
-                            borderRadius: 10,
+                            borderRadius: 12,
                             flex: 1,
-                            height: done
-                                ? 30 +
-                                  Math.abs(
-                                      Math.sin(frame / 2.1 + n * 1.9) *
-                                          Math.cos(frame / 4.3 + n),
-                                  ) *
-                                      150
-                                : 16,
+                            height:
+                                24 +
+                                Math.abs(
+                                    Math.sin(frame / 2.1 + n * 1.9) *
+                                        Math.cos(frame / 4.3 + n),
+                                ) *
+                                    190,
                         }}
                     />
                 ))}
             </div>
         ),
-        title: "Music",
-    },
-    {
-        ask: "Find mum's recipes",
-        fill: coral,
-        show: (done) => (
-            <>
-                <Row lit={done} name="Mum's recipes" />
-                {done ? null : (
-                    <>
-                        <Row name="Old photos" />
-                        <Row name="March invoices" />
-                    </>
-                )}
-            </>
-        ),
-        title: "Search",
-    },
-    {
-        ask: "Write a thank you note to Ana",
-        fill: blue,
-        show: (done, frame) => {
-            const note =
-                "Hi Ana, thank you for the cake. It did not survive the evening.";
-            return (
-                <div
-                    style={{
-                        fontSize: 52,
-                        height: 270,
-                        lineHeight: 1.4,
-                        padding: "30px 40px",
-                    }}
-                >
-                    {done
-                        ? note.slice(0, Math.round((frame - on(1)) * 1.7))
-                        : ""}
-                </div>
-            );
-        },
-        title: "New note",
+        title: "Listening",
     },
 ];
 
@@ -503,13 +606,13 @@ const Job = ({ n }: { n: number }) => {
             <div
                 style={{
                     display: "grid",
-                    gap: 60,
+                    gap: 40,
                     justifyItems: "center",
-                    paddingTop: 70,
+                    paddingTop: 30,
                 }}
             >
                 <Pill
-                    each={1.4}
+                    each={2}
                     frame={frame}
                     start={-2}
                     style={{ border: `6px solid ${line}`, fontSize: 56 }}
@@ -533,7 +636,7 @@ const Job = ({ n }: { n: number }) => {
 
 const Risky = () => {
     const frame = useCurrentFrame();
-    const said = frame >= on(3);
+    const said = frame >= on(3.3);
     const button: CSSProperties = {
         borderRadius: 99,
         fontSize: 48,
@@ -545,7 +648,7 @@ const Risky = () => {
             <Hit at={0} size={190}>
                 Risky?
             </Hit>
-            <Hit at={1.8} size={190}>
+            <Hit at={1.9} size={190}>
                 It asks first.
             </Hit>
             {frame >= on(2) ? (
@@ -605,14 +708,14 @@ const works = [
     "Claude Code",
     "Codex",
     "OpenCode",
-    "Antigravity CLI",
-    "An API key",
-    "A local model",
+    "Antigravity",
+    "T3 Code",
+    "Anything that speaks MCP",
 ];
 const Works = () => {
     const frame = useCurrentFrame();
     // The whole list comes up first, then each name lights up as she says it.
-    const last = Math.floor((frame / beat - 5) / 2);
+    const last = Math.min(5, Math.floor((frame / beat - 6) / 2));
     return (
         <Full fill={ink}>
             <Hit at={0} size={68} style={{ color: sky }}>
@@ -623,7 +726,7 @@ const Works = () => {
                     <div key={name} style={{ height: 118 }}>
                         <Hit
                             at={1 + n / 2}
-                            size={88}
+                            size={n === 5 ? 60 : 88}
                             style={{
                                 background: n === last ? held : "transparent",
                                 color: n === last ? ink : line,
@@ -649,6 +752,8 @@ const systems = [
     ["Mac", icons.apple],
     ["Linux", icons.linux],
 ] as const;
+/** The beats on which she says the three names. */
+const named = [0, 1.25, 2.25];
 const Systems = () => {
     const frame = useCurrentFrame();
     return (
@@ -668,10 +773,10 @@ const Systems = () => {
                             background: line,
                             borderRadius: 26,
                             fontSize: 62,
-                            opacity: frame >= on(n) ? 1 : 0,
+                            opacity: frame >= on(named[n] ?? 0) ? 1 : 0,
                             padding: "50px 0 44px",
                             textAlign: "center",
-                            transform: `scale(${0.6 + land(frame, on(n)) * 0.4})`,
+                            transform: `scale(${0.6 + land(frame, on(named[n] ?? 0)) * 0.4})`,
                         }}
                     >
                         <svg
@@ -779,15 +884,35 @@ const plan: readonly {
         },
     },
     {
-        at: 21,
-        Picture: Say,
-        place: { scale: 0.62, x: 720, y: 235 },
-        pose: { ...calm, brow: 0.5, right: [0.5, 1.1, 1.7], smile: 0.8 },
+        at: 20,
+        Picture: Meet,
+        place: { scale: 0.57, x: 1170, y: 450 },
+        pose: {
+            ...calm,
+            brow: 0.6,
+            gaze: [-0.3, 0],
+            right: [1.35, 0.5, 0.4],
+            smile: 1,
+        },
     },
     {
-        at: 28,
-        Picture: () => <Sum done={false} />,
-        place: { scale: 1, x: 320, y: 60 },
+        at: 26,
+        Picture: Ask,
+        place: { scale: 0.95, x: 250, y: 60 },
+        pose: {
+            ...calm,
+            brow: 0.5,
+            gaze: [0.7, 0],
+            head: [0.3, 0, 0],
+            left: [1.35, 0.3, 0.1],
+            point: "left",
+            smile: 0.9,
+        },
+    },
+    {
+        at: 29,
+        Picture: () => <Fill done={false} />,
+        place: { scale: 1, x: 300, y: 60 },
         pose: {
             ...calm,
             brow: 0.7,
@@ -799,17 +924,17 @@ const plan: readonly {
         },
     },
     {
-        at: 32,
+        at: 31,
         dance: true,
-        Picture: () => <Sum done />,
-        place: { scale: 1, x: 320, y: 60 },
+        Picture: () => <Fill done />,
+        place: { scale: 1, x: 300, y: 60 },
         pose: up,
     },
     ...jobs.map((_, n) => ({
-        at: 36 + n * 2,
+        at: 34 + n * 3,
         dance: true,
         Picture: () => <Job n={n} />,
-        place: { scale: 0.4, x: n % 2 ? 170 : 1270, y: 636 },
+        place: { scale: 0.35, x: n % 2 ? 170 : 1270, y: 694 },
         pose: {
             ...up,
             gaze: [n % 2 ? 0.6 : -0.6, 0.4] as [number, number],
@@ -817,7 +942,7 @@ const plan: readonly {
         },
     })),
     {
-        at: 50,
+        at: 52,
         Picture: Risky,
         place: { scale: 0.78, x: 1180, y: 10 },
         pose: {
@@ -829,7 +954,7 @@ const plan: readonly {
         },
     },
     {
-        at: 54,
+        at: 56,
         dance: true,
         Picture: Works,
         place: { scale: 0.76, x: 1235, y: 230 },
@@ -844,14 +969,14 @@ const plan: readonly {
         },
     },
     {
-        at: 72,
+        at: 76,
         dance: true,
         Picture: Systems,
         place: { scale: 0.58, x: 1220, y: 460 },
         pose: up,
     },
     {
-        at: 80,
+        at: 84,
         Picture: Visit,
         place: { scale: 0.4, x: 1200, y: 635 },
         pose: {
@@ -877,7 +1002,43 @@ const Scene = ({ children }: { children: ReactNode }) => {
     );
 };
 
-export const Quick = () => {
+const Sounds = ({ part }: { part?: Part }) => (
+    <>
+        {part === "music"
+            ? null
+            : lines.map(([at, from, to]) => (
+                  <Sequence
+                      durationInFrames={Math.round((to - from) * fps)}
+                      from={on(at)}
+                      key={at}
+                  >
+                      <Audio
+                          src={staticFile("voice-x.mp3")}
+                          startFrom={Math.round(from * fps)}
+                      />
+                  </Sequence>
+              ))}
+        {part === "voice" ? null : (
+            <Audio
+                src={staticFile("music-x.mp3")}
+                volume={(f) =>
+                    level(f) *
+                    interpolate(
+                        f,
+                        [quickLength - 40, quickLength - 1],
+                        [1, 0],
+                        clamp,
+                    )
+                }
+            />
+        )}
+    </>
+);
+
+export const Quick = ({ part }: { part?: Part }) =>
+    part ? <Sounds part={part} /> : <Pictures />;
+
+const Pictures = () => {
     const frame = useCurrentFrame();
     const n = plan.findLastIndex(({ at }) => frame >= on(at));
     const scene = plan[n] ?? plan[0];
@@ -898,7 +1059,7 @@ export const Quick = () => {
     const strong = scene.dance ? 1 : 0.35;
     const spoken = heardAt(frame);
     const loud = spoken === null ? 0 : loudness("x", spoken);
-    const waving = scene.at === 80 ? Math.sin(frame / 2.3) * 0.35 : 0;
+    const waving = scene.at === 84 ? Math.sin(frame / 2.3) * 0.35 : 0;
     const { near: _near, turn, ...rest } = pose;
     const look: Look = {
         ...rest,
@@ -957,30 +1118,7 @@ export const Quick = () => {
             >
                 <Host height={1080} look={look} width={960} />
             </div>
-            {lines.map(([at, from, to]) => (
-                <Sequence
-                    durationInFrames={Math.round((to - from) * fps)}
-                    from={on(at)}
-                    key={at}
-                >
-                    <Audio
-                        src={staticFile("voice-x.mp3")}
-                        startFrom={Math.round(from * fps)}
-                    />
-                </Sequence>
-            ))}
-            <Audio
-                src={staticFile("music-x.mp3")}
-                volume={(f) =>
-                    level(f) *
-                    interpolate(
-                        f,
-                        [quickLength - 40, quickLength - 1],
-                        [1, 0],
-                        clamp,
-                    )
-                }
-            />
+            <Sounds />
         </AbsoluteFill>
     );
 };

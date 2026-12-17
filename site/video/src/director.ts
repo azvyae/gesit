@@ -166,7 +166,7 @@ const parts: Record<Name, readonly (readonly [number, Pose])[]> = {
             },
         ],
     ],
-    own: [
+    assist: [
         [0, { ...calm, brow: 0.3, head: [0, 0, 0.06], right: [0.5, 1.1, 1.6] }],
         [
             0.48,
