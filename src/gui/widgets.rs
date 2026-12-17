@@ -5,8 +5,13 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontFamily, FontId, Galley, Layout, Pos2, Rect, Response,
-    RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
+    self, Align, Color32, CornerRadius, EventFilter, FocusDirection, FontFamily, FontId, Galley,
+    Key, Layout, Popup, PopupCloseBehavior, Pos2, Rect, Response, RichText, Sense, Stroke,
+    StrokeKind, Ui, UiBuilder, WidgetInfo, WidgetType,
+    emath::RectAlign,
+    pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 
 use super::theme::{self, Theme};
@@ -440,6 +445,297 @@ pub fn segmented<T: PartialEq + Copy>(
     changed
 }
 
+/// One thing a dropdown offers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub text: String,
+    /// A second, smaller line. Empty for none.
+    pub note: String,
+    /// Off: it is shown, and cannot be chosen.
+    pub enabled: bool,
+    pub selected: bool,
+}
+
+impl Entry {
+    pub fn new(text: impl Into<String>, note: impl Into<String>, selected: bool) -> Self {
+        Self {
+            text: text.into(),
+            note: note.into(),
+            enabled: true,
+            selected,
+        }
+    }
+
+    /// One that is only there to be read.
+    pub fn off(text: impl Into<String>, note: impl Into<String>) -> Self {
+        Self {
+            enabled: false,
+            ..Self::new(text, note, false)
+        }
+    }
+}
+
+/// How a dropdown's entry looks in one of its states.
+#[derive(Debug, PartialEq)]
+struct EntryLook {
+    fill: Color32,
+    ink: Color32,
+    note: Color32,
+}
+
+fn entry_look(theme: &Theme, entry: &Entry, hovered: bool, pressed: bool) -> EntryLook {
+    let mut fill = theme.raised;
+    if !entry.enabled {
+        return EntryLook {
+            fill,
+            ink: theme.quiet,
+            note: theme.quiet,
+        };
+    }
+    if entry.selected {
+        fill = Theme::blend(fill, theme.accent, 0.3);
+    }
+    if pressed {
+        fill = Theme::blend(fill, theme.text, 0.13);
+    } else if hovered {
+        fill = Theme::blend(fill, theme.text, 0.07);
+    }
+    EntryLook {
+        fill,
+        ink: theme.text,
+        // The quiet colour is meant for the plain surface only.
+        note: if fill == theme.raised {
+            theme.quiet
+        } else {
+            theme.text
+        },
+    }
+}
+
+/// The entry the keyboard goes to from `from`, passing over those that
+/// cannot be chosen. Stays where it is at either end.
+fn entry_after(entries: &[Entry], from: usize, key: Key) -> Option<usize> {
+    let can = |index: &usize| entries[*index].enabled;
+    match key {
+        Key::ArrowDown => (from + 1..entries.len()).find(can),
+        Key::ArrowUp => (0..from).rev().find(can),
+        Key::Home => (0..entries.len()).find(can),
+        Key::End => (0..entries.len()).rev().find(can),
+        _ => None,
+    }
+}
+
+/// Text on one line, cut short where the room ends.
+fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = TextWrapping::truncate_at_width(width.max(20.0));
+    ui.painter().layout_job(job)
+}
+
+/// The height of the list before it scrolls.
+const LIST_HEIGHT: f32 = 320.0;
+/// The least width of the list: notes are longer than what is chosen.
+const LIST_WIDTH: f32 = 330.0;
+
+/// A button that opens a list to choose one thing from. `label` is what a
+/// screen reader calls it, `shown` what it says while closed. Returns the
+/// index of the entry that was chosen.
+///
+/// The keyboard opens it with Enter or Space, goes through it with the
+/// arrow keys, Home and End, chooses with Enter and leaves with Escape.
+pub fn dropdown(
+    ui: &mut Ui,
+    theme: &Theme,
+    label: &str,
+    shown: &str,
+    width: f32,
+    entries: &[Entry],
+) -> Option<usize> {
+    let size = vec2(width, CONTROL_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, enabled, label);
+        info.current_text_value = Some(shown.to_string());
+        info
+    });
+    let ctx = ui.ctx().clone();
+    let list = Popup::default_response_id(&response);
+    let was_open = Popup::is_id_open(&ctx, list);
+    let open = was_open != response.clicked();
+    if ui.is_rect_visible(rect) {
+        let fill = if response.is_pointer_button_down_on() {
+            Theme::blend(theme.raised, theme.text, 0.13)
+        } else if response.hovered() || open {
+            Theme::blend(theme.raised, theme.text, 0.07)
+        } else {
+            theme.raised
+        };
+        let edge = if open { theme.accent } else { theme.hairline };
+        let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+        let text = one_line(ui, shown, body_font(), theme.text, width - 46.0);
+        let painter = ui.painter();
+        painter.rect_filled(rect, radius, fill);
+        painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
+        let at = pos2(
+            rect.left() + 12.0,
+            (rect.center().y - text.size().y / 2.0).round(),
+        );
+        painter.galley(at, text, Color32::PLACEHOLDER);
+        // An arrowhead, pointing to where the list is.
+        let tip = if open { -2.5 } else { 2.5 };
+        let middle = pos2(rect.right() - 18.0, rect.center().y);
+        let stroke = Stroke::new(1.6_f32, theme.text);
+        for side in [-4.5, 4.5] {
+            painter.line_segment(
+                [
+                    pos2(middle.x + side, middle.y - tip),
+                    pos2(middle.x, middle.y + tip),
+                ],
+                stroke,
+            );
+        }
+        if response.has_focus() {
+            focus_ring(ui, theme, rect, theme::CONTROL_RADIUS as f32);
+        }
+    }
+
+    let chosen = Popup::menu(&response)
+        .align(RectAlign::BOTTOM_END)
+        .gap(4.0)
+        .width(width.max(LIST_WIDTH))
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_width(width.max(LIST_WIDTH) - 12.0);
+            let picked = entry_list(ui, theme, list, entries);
+            if picked.is_some() {
+                ui.close();
+            }
+            picked
+        })
+        .and_then(|shown| shown.inner);
+    // The keyboard goes back to where it came from.
+    let left = was_open && ctx.input(|input| input.key_pressed(Key::Escape));
+    if chosen.is_some() || left {
+        response.request_focus();
+    }
+    chosen
+}
+
+/// The list of an open dropdown.
+fn entry_list(ui: &mut Ui, theme: &Theme, list: egui::Id, entries: &[Entry]) -> Option<usize> {
+    let ctx = ui.ctx().clone();
+    // When this opening of the list was first drawn, and last.
+    let now = ctx.cumulative_pass_nr();
+    let first = match ctx.data(|data| data.get_temp::<(u64, u64)>(list)) {
+        Some((first, last)) if last + 1 >= now => first,
+        _ => now,
+    };
+    ctx.data_mut(|data| data.insert_temp(list, (first, now)));
+    // The key that opened the list is still down while it is first drawn:
+    // it must not choose as well. One pass later the keyboard moves in.
+    let opening = now == first;
+    let settling = now == first + 1;
+    if opening {
+        ctx.request_repaint();
+    }
+    let id = |index: usize| list.with(("entry", index));
+    let start = entries
+        .iter()
+        .position(|entry| entry.selected && entry.enabled)
+        .or_else(|| entries.iter().position(|entry| entry.enabled));
+    let mut goes_to = None;
+    if settling {
+        goes_to = start;
+    } else if let Some(at) =
+        (0..entries.len()).find(|index| ctx.memory(|m| m.has_focus(id(*index))))
+    {
+        for key in [Key::ArrowDown, Key::ArrowUp, Key::Home, Key::End] {
+            if ctx.input(|input| input.key_pressed(key)) {
+                goes_to = entry_after(entries, at, key);
+            }
+        }
+        ctx.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                id(at),
+                EventFilter {
+                    vertical_arrows: true,
+                    horizontal_arrows: true,
+                    ..EventFilter::default()
+                },
+            );
+        });
+    }
+    if let Some(index) = goes_to {
+        ctx.memory_mut(|memory| {
+            memory.request_focus(id(index));
+            // Moved here already: the toolkit's own move would come on top.
+            memory.move_focus(FocusDirection::None);
+        });
+        ctx.request_repaint();
+    }
+
+    let mut picked = None;
+    egui::ScrollArea::vertical()
+        .id_salt("entries")
+        .max_height(LIST_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+            for (index, entry) in entries.iter().enumerate() {
+                let height = if entry.note.is_empty() { 34.0 } else { 48.0 };
+                let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
+                let sense = if entry.enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                };
+                let response = ui.interact(rect, id(index), sense);
+                response.widget_info(|| {
+                    WidgetInfo::selected(
+                        WidgetType::SelectableLabel,
+                        entry.enabled,
+                        entry.selected,
+                        format!("{} {}", entry.text, entry.note).trim(),
+                    )
+                });
+                if entry.enabled && response.clicked() && !opening {
+                    picked = Some(index);
+                }
+                if goes_to == Some(index) {
+                    response.scroll_to_me(None);
+                }
+                if !ui.is_rect_visible(rect) {
+                    continue;
+                }
+                let look = entry_look(
+                    theme,
+                    entry,
+                    response.hovered(),
+                    response.is_pointer_button_down_on(),
+                );
+                let room = rect.width() - 24.0;
+                let text = one_line(ui, &entry.text, body_font(), look.ink, room);
+                let note = (!entry.note.is_empty())
+                    .then(|| one_line(ui, &entry.note, small_font(), look.note, room));
+                let tall = text.size().y + note.as_ref().map_or(0.0, |note| 2.0 + note.size().y);
+                let top = (rect.center().y - tall / 2.0).round();
+                let left = rect.left() + 12.0;
+                let painter = ui.painter();
+                painter.rect_filled(rect, CornerRadius::same(6), look.fill);
+                let below = top + text.size().y + 2.0;
+                painter.galley(pos2(left, top), text, Color32::PLACEHOLDER);
+                if let Some(note) = note {
+                    painter.galley(pos2(left, below), note, Color32::PLACEHOLDER);
+                }
+                if response.has_focus() {
+                    focus_ring(ui, theme, rect.shrink(3.0), 3.0);
+                }
+            }
+        });
+    picked
+}
+
 /// How far along something is, 0 to 1.
 pub fn progress(ui: &mut Ui, theme: &Theme, fraction: f32, width: f32) {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
@@ -610,4 +906,63 @@ pub fn rail_item(ui: &mut Ui, theme: &Theme, selected: bool, text: &str) -> Resp
         focus_ring(ui, theme, rect.shrink(3.0), theme::CONTROL_RADIUS as f32);
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropdown_is_readable_in_every_state_and_both_themes() {
+        let mut entries = vec![Entry::off("a", "b")];
+        entries.extend([true, false].map(|selected| Entry::new("a", "b", selected)));
+        for theme in [Theme::dark(), Theme::light()] {
+            for entry in &entries {
+                for (hovered, pressed) in [(false, false), (true, false), (true, true)] {
+                    let look = entry_look(&theme, entry, hovered, pressed);
+                    for ink in [look.ink, look.note] {
+                        let apart = theme::contrast(ink, look.fill);
+                        assert!(apart >= 4.5, "{apart} {entry:?} {look:?}");
+                    }
+                }
+            }
+            // The button itself, with its list open and pressed.
+            for amount in [0.07, 0.13] {
+                let fill = Theme::blend(theme.raised, theme.text, amount);
+                assert!(theme::contrast(theme.text, fill) >= 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn what_can_be_chosen_looks_it() {
+        let theme = Theme::dark();
+        let plain = Entry::new("a", "", false);
+        let rest = entry_look(&theme, &plain, false, false);
+        assert_ne!(rest, entry_look(&theme, &plain, true, false));
+        assert_ne!(
+            entry_look(&theme, &plain, true, false),
+            entry_look(&theme, &plain, true, true)
+        );
+        let off = Entry::off("a", "");
+        assert_eq!(
+            entry_look(&theme, &off, false, false),
+            entry_look(&theme, &off, true, true)
+        );
+        assert_ne!(rest, entry_look(&theme, &off, false, false));
+    }
+
+    #[test]
+    fn the_keyboard_passes_over_what_cannot_be_chosen() {
+        let on = || Entry::new("", "", false);
+        let off = || Entry::off("", "");
+        let entries = [off(), on(), off(), on(), off()];
+        assert_eq!(entry_after(&entries, 1, Key::ArrowDown), Some(3));
+        assert_eq!(entry_after(&entries, 3, Key::ArrowDown), None);
+        assert_eq!(entry_after(&entries, 3, Key::ArrowUp), Some(1));
+        assert_eq!(entry_after(&entries, 1, Key::ArrowUp), None);
+        assert_eq!(entry_after(&entries, 3, Key::Home), Some(1));
+        assert_eq!(entry_after(&entries, 1, Key::End), Some(3));
+        assert_eq!(entry_after(&[], 0, Key::End), None);
+    }
 }

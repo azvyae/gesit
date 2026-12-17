@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::config::{self, Config, Engine, ProviderConfig, QwenSize};
+use crate::config::{self, CohereSize, Config, Engine, ProviderConfig, QwenSize};
 use crate::edit::{self, Change};
-use crate::{parakeet, qwen, stt};
+use crate::{cohere, parakeet, qwen, stt};
 
 /// The application icon, written out by `gesit setup`. Linux only: the
 /// other systems want their own picture formats, which Gesit has none of
@@ -546,6 +546,7 @@ pub fn ensure_config() -> Result<Option<&'static str>> {
 pub enum Download {
     Qwen(QwenSize),
     Parakeet,
+    Cohere(CohereSize),
 }
 
 /// The `gesit setup` flag that downloads a size of Qwen3-ASR.
@@ -556,8 +557,16 @@ pub fn qwen_flag(size: QwenSize) -> &'static str {
     }
 }
 
-/// Downloads Qwen3-ASR or Parakeet and the server that runs it, and makes
-/// it the speech engine. The server is the build for the graphics card
+/// The `gesit setup` flag that downloads a size of Cohere Transcribe.
+pub fn cohere_flag(size: CohereSize) -> &'static str {
+    match size {
+        CohereSize::Nano => "--cohere",
+        CohereSize::Large => "--cohere-2b",
+    }
+}
+
+/// Downloads an engine and the server that runs it, and makes it the
+/// speech engine. The server is the build for the graphics card
 /// when the config asks for that.
 pub fn fetch_engine(wanted: Download) -> Result<()> {
     let gpu = Config::load()?.voice.gpu;
@@ -573,6 +582,12 @@ pub fn fetch_engine(wanted: Download) -> Result<()> {
             "Parakeet",
             parakeet::ready(gpu),
             parakeet::missing_bytes(gpu),
+        ),
+        Download::Cohere(size) => (
+            Engine::Cohere,
+            cohere::title(size),
+            cohere::ready(size, gpu),
+            cohere::missing_bytes(size, gpu),
         ),
     };
     if ready {
@@ -594,6 +609,9 @@ pub fn fetch_engine(wanted: Download) -> Result<()> {
         match wanted {
             Download::Qwen(size) => runtime.block_on(qwen::install(&http, size, gpu, report))?,
             Download::Parakeet => runtime.block_on(parakeet::install(&http, gpu, report))?,
+            Download::Cohere(size) => {
+                runtime.block_on(cohere::install(&http, size, gpu, report))?
+            }
         }
     }
     let mut changes: Vec<(&[&str], Change)> =
@@ -601,8 +619,16 @@ pub fn fetch_engine(wanted: Download) -> Result<()> {
     if let Download::Qwen(size) = wanted {
         changes.push((&["voice", "qwen_model"], Change::Text(size.key().into())));
     }
-    edit::save(&changes)?;
+    if let Download::Cohere(size) = wanted {
+        changes.push((&["voice", "cohere_model"], Change::Text(size.key().into())));
+    }
+    let config = edit::save(&changes)?;
     println!("Speech to text: {name}, on this computer. Quit Gesit and open it again to use it.");
+    if engine == Engine::Cohere
+        && let Some(gap) = cohere::gap(&config.voice.languages())
+    {
+        println!("{gap}");
+    }
     Ok(())
 }
 
@@ -637,6 +663,14 @@ fn fetch_speech_model(config: &Config) {
         }
         Engine::Parakeet => println!(
             "Speech to text: Parakeet is not downloaded yet. Run `gesit setup --parakeet`, or use the settings window."
+        ),
+        Engine::Cohere if cohere::ready(config.voice.cohere_model, false) => {
+            println!("Speech to text: {}", stt::engine_label(&config.voice))
+        }
+        Engine::Cohere => println!(
+            "Speech to text: {} is not downloaded yet. Run `gesit setup {}`, or use the settings window.",
+            cohere::title(config.voice.cohere_model),
+            cohere_flag(config.voice.cohere_model)
         ),
         Engine::Whisper if !stt::BUILT_IN => println!(
             "Speech to text: this build has no Whisper; choose another speech engine in the settings window"
@@ -861,7 +895,7 @@ fn gpu_check(config: &Config) -> Option<Check> {
     }
     let hint = match voice.engine() {
         Engine::Whisper => {
-            "this build of Gesit has Whisper for the processor only: see Build in the README, or choose Qwen3-ASR or Parakeet"
+            "this build of Gesit has Whisper for the processor only: see Build in the README, or choose Qwen3-ASR, Parakeet or Cohere Transcribe"
         }
         _ => "download its build for the graphics card in the settings window, under Voice",
     };
@@ -870,6 +904,27 @@ fn gpu_check(config: &Config) -> Option<Check> {
         false,
         "voice: speech to text on the graphics card",
         hint,
+    ))
+}
+
+/// Says so when the engine in use does not understand a language the user
+/// speaks.
+fn language_check(config: &Config) -> Option<Check> {
+    let voice = &config.voice;
+    if voice.engine() != Engine::Cohere {
+        return None;
+    }
+    let gap = cohere::gap(&voice.languages());
+    Some(check(
+        gap.is_none(),
+        false,
+        &format!(
+            "voice: {} knows the languages you speak",
+            cohere::title(voice.cohere_model)
+        ),
+        &gap.map_or(String::new(), |gap| {
+            format!("{gap} Choose another speech engine in the settings window, under Voice")
+        }),
     ))
 }
 
@@ -894,6 +949,18 @@ fn voice_check(config: &Config) -> Check {
                 false,
                 "voice: Parakeet",
                 "download it in the settings window, under Voice, or run `gesit setup --parakeet`",
+            );
+        }
+        Engine::Cohere => {
+            let size = config.voice.cohere_model;
+            return check(
+                cohere::ready(size, false),
+                false,
+                &format!("voice: {}", cohere::title(size)),
+                &format!(
+                    "download it in the settings window, under Voice, or run `gesit setup {}`",
+                    cohere_flag(size)
+                ),
             );
         }
         Engine::Whisper if !stt::BUILT_IN => {
@@ -1027,6 +1094,7 @@ pub fn checks() -> Vec<Check> {
             checks.push(check(true, true, "config is valid", ""));
             checks.push(provider_check(config));
             checks.push(voice_check(config));
+            checks.extend(language_check(config));
             checks.extend(gpu_check(config));
         }
         Err(e) => checks.push(check(false, true, "config is valid", &format!("{e:#}"))),
@@ -1064,6 +1132,22 @@ pub fn doctor() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doctor_warns_about_a_language_the_engine_lacks() {
+        let with = |voice: &str| {
+            let text = format!(
+                "provider = \"p\"\n[providers.p]\nkind = \"claude-code\"\n[voice]\n{voice}"
+            );
+            language_check(&Config::parse(&text).unwrap())
+        };
+        let lacking = with("engine = \"cohere\"\nlanguage = \"en,id\"").unwrap();
+        // A warning: the engine still runs.
+        assert!(!lacking.ok && !lacking.required);
+        assert!(lacking.hint.contains("Indonesian"), "{}", lacking.hint);
+        assert!(with("engine = \"cohere\"\nlanguage = \"en\"").unwrap().ok);
+        assert_eq!(with("engine = \"whisper\"\nlanguage = \"id\""), None);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

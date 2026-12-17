@@ -135,6 +135,21 @@ impl Anthropic {
         Ok(Auth::Bearer(token))
     }
 
+    /// What the API says about its models, signed in as for a request.
+    pub async fn models(&self) -> Result<Value> {
+        super::guard_key(&self.base_url)?;
+        let base = self.base_url.trim_end_matches('/');
+        let request = self
+            .http
+            .get(format!("{base}/v1/models?limit=1000"))
+            .header("anthropic-version", API_VERSION);
+        let request = match self.auth().await? {
+            Auth::Key(key) => request.header("x-api-key", key),
+            Auth::Bearer(token) => request.bearer_auth(token),
+        };
+        super::model_list(request).await
+    }
+
     pub async fn prewarm(&self) {
         // Any response opens the connection; the answer itself is not used.
         let _ = self.http.head(&self.base_url).send().await;

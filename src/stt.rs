@@ -1,7 +1,8 @@
 //! Speech to text. By default it runs on this machine through whisper.cpp
 //! (the `local-stt` feature) with a model that is downloaded once, so voice
 //! works with nothing configured. `voice.engine` picks another engine:
-//! Qwen3-ASR, also on this machine (see `qwen.rs`), or any OpenAI-compatible
+//! Qwen3-ASR (`qwen.rs`), Parakeet (`parakeet.rs`) or Cohere Transcribe
+//! (`cohere.rs`), also on this machine, or any OpenAI-compatible
 //! speech-to-text endpoint.
 
 use std::path::{Path, PathBuf};
@@ -346,7 +347,7 @@ pub fn addressed(text: &str, wake_word: &str) -> Option<String> {
 
 /// Reads a spoken answer to "may I?": yes, no, or neither. Only a short
 /// utterance that opens with a clear yes or no counts; anything else is
-/// treated as a new request, which also cancels the waiting action.
+/// treated as a new request, which waits its turn: the question stays open.
 pub fn spoken_answer(text: &str) -> Option<bool> {
     const YES: &[&str] = &[
         "yes",
@@ -507,9 +508,9 @@ pub enum Stt {
     Remote(reqwest::Client, String),
     #[cfg(feature = "local-stt")]
     Local(std::sync::Arc<local::Whisper>),
-    /// An engine that runs as its own program beside Gesit, and how it
-    /// reads to the user.
-    Beside(Box<crate::sidecar::Server>, reqwest::Client, String),
+    /// An engine that runs as its own program beside Gesit, how it reads
+    /// to the user, and the language it is told. Empty: it works that out.
+    Beside(Box<crate::sidecar::Server>, reqwest::Client, String, String),
     /// Qwen3-ASR in its server, how it reads to the user, and what it is
     /// told before it listens: the languages to keep to, the names to
     /// expect.
@@ -580,6 +581,11 @@ impl Stt {
             Engine::Parakeet if !crate::parakeet::ready(false) => bail!(
                 "Parakeet is not downloaded yet: open the settings, Voice, and press Download (or run `gesit setup --parakeet`)"
             ),
+            Engine::Cohere if !crate::cohere::ready(voice.cohere_model, false) => bail!(
+                "{} is not downloaded yet: open the settings, Voice, and press Download (or run `gesit setup {}`)",
+                crate::cohere::title(voice.cohere_model),
+                crate::setup::cohere_flag(voice.cohere_model)
+            ),
             Engine::Endpoint if voice.stt_base_url.is_none() => {
                 bail!("the speech endpoint has no address: set it in the settings, Voice")
             }
@@ -589,9 +595,9 @@ impl Stt {
 
     /// Gets the engine ready. For whisper.cpp that means loading the model,
     /// after downloading it the first time; `on_download` is told the size
-    /// in bytes before a download starts. For Qwen3-ASR and Parakeet it
-    /// means starting their server and waiting until the model is loaded;
-    /// with `lasting`, a server that is running already is used instead,
+    /// in bytes before a download starts. For the engines that run beside
+    /// Gesit it means starting their server and waiting until the model is
+    /// loaded; with `lasting`, a server that is running already is used instead,
     /// and it can be left for the Gesit that starts in this one's place.
     pub async fn open(
         voice: &Voice,
@@ -630,7 +636,24 @@ impl Stt {
                     crate::parakeet::start(http, gpu.then_some(card), lasting)
                 })
                 .await?;
-                Ok(Stt::Beside(server, http.clone(), label))
+                Ok(Stt::Beside(server, http.clone(), label, String::new()))
+            }
+            Engine::Cohere => {
+                let size = voice.cohere_model;
+                let spoken = voice.clone();
+                let hint = tokio::task::spawn_blocking(move || hint(&spoken))
+                    .await
+                    .unwrap_or_default();
+                let have = crate::cohere::ready(size, true);
+                let card = voice.gpu_device;
+                let hint = hint.as_str();
+                let (server, label) =
+                    start_beside(crate::cohere::title(size), voice.gpu, have, |gpu| {
+                        crate::cohere::start(http, size, hint, gpu.then_some(card), lasting)
+                    })
+                    .await?;
+                let language = crate::cohere::language(&voice.languages());
+                Ok(Stt::Beside(server, http.clone(), label, language))
             }
             Engine::Whisper => Self::open_local(voice, http, on_download).await,
         }
@@ -677,7 +700,10 @@ impl Stt {
     /// The engine in these settings runs as a server that a Gesit starting
     /// over could take from the one before it.
     pub fn lasts(voice: &Voice) -> bool {
-        matches!(voice.engine(), Engine::Qwen | Engine::Parakeet)
+        matches!(
+            voice.engine(),
+            Engine::Qwen | Engine::Parakeet | Engine::Cohere
+        )
     }
 
     pub fn label(&self) -> String {
@@ -685,7 +711,7 @@ impl Stt {
             Stt::Remote(..) => "speech-to-text endpoint".into(),
             #[cfg(feature = "local-stt")]
             Stt::Local(whisper) => whisper.label(),
-            Stt::Beside(_, _, label) | Stt::Qwen(_, _, label, _) => label.clone(),
+            Stt::Beside(_, _, label, _) | Stt::Qwen(_, _, label, _) => label.clone(),
         }
     }
 
@@ -712,7 +738,9 @@ impl Stt {
                 .await
                 .context("transcription was interrupted")??
             }
-            Stt::Beside(server, http, _) => server.transcribe(http, &samples).await?,
+            Stt::Beside(server, http, _, language) => {
+                server.transcribe_in(http, language, &samples).await?
+            }
             Stt::Qwen(server, http, _, speech) => match how.words {
                 Some(words) => {
                     let speech = speech.expecting(words);
@@ -721,7 +749,8 @@ impl Stt {
                 None => crate::qwen::transcribe(server, http, &samples, speech).await?,
             },
         };
-        // "Up up up up" is four live commands, not a model that got stuck.
+        // "Up up up" is three live commands. Where the model got stuck on one,
+        // `Live::read` sees to it, with the length of the voice to go by.
         Ok(match how.words {
             Some(_) => text,
             None => clean_transcript(&text),
@@ -746,6 +775,10 @@ pub fn engine_label(voice: &Voice) -> String {
             crate::qwen::title(voice.qwen_model)
         ),
         Engine::Parakeet => format!("Parakeet on this computer{card}"),
+        Engine::Cohere => format!(
+            "{} on this computer{card}",
+            crate::cohere::title(voice.cohere_model)
+        ),
         Engine::Endpoint => "the speech server in the settings".to_string(),
     }
 }
@@ -758,6 +791,7 @@ pub fn gpu_in_reach(voice: &Voice) -> bool {
             Engine::Whisper => BUILT_IN && WHISPER_GPU.is_some(),
             Engine::Qwen => crate::qwen::ready(voice.qwen_model, true),
             Engine::Parakeet => crate::parakeet::ready(true),
+            Engine::Cohere => crate::cohere::ready(voice.cohere_model, true),
             Engine::Endpoint => false,
         }
 }

@@ -48,7 +48,7 @@ export const id: readonly Guide[] = [
                 h2: "Contoh yang enak disuruh",
                 p: [
                     "Minta dia buka folder pajak, cari file invoice bulan Maret, atau hitung dua angka di kalkulator. Bisa juga minta dibacain isi rencana di folder Documents dan ditanya mana yang jatuh tempo minggu ini.",
-                    "Kalau permintaannya berubah di tengah jalan, ngomong aja lagi. Permintaan baru langsung gantiin yang lama.",
+                    "Kalau permintaannya berubah di tengah jalan, bilang stop dulu, lalu ngomong lagi. Permintaan baru yang diucapin selagi dia kerja bakal nunggu giliran.",
                 ],
             },
             {
@@ -66,7 +66,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Kapan belum cocok",
                 p: [
-                    "Gesit masih versi 0.2.0. Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
+                    "Gesit masih versi 0.3.0. Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
                     "Pemakaian harian sejauh ini baru di Linux. Di Windows dan Mac installernya baru dites sampai nyala di mesin tes.",
                 ],
             },

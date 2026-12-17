@@ -1,8 +1,8 @@
 [package]
 name = "gesit"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.91"
 description = "A fast, model-agnostic desktop agent: say or type what you want, it sees the screen and acts"
 license = "MIT"
 repository = "https://github.com/azvyae/gesit"
@@ -26,6 +26,9 @@ cuda = ["local-stt", "whisper-rs/cuda"]
 metal = ["local-stt", "whisper-rs/metal"]
 
 [dependencies]
+# Takes what the computer plays out of what the microphone hears: WebRTC's
+# echo canceller in Rust. Nothing is needed to build.
+aec3 = "0.5"
 anyhow = "1"
 base64 = "0.22"
 # The settings window. Pure Rust: the desktop's own GL and Wayland or X11
@@ -40,12 +43,20 @@ jpeg-encoder = { version = "0.7", features = ["simd"] }
 # the build as the TLS library's cryptography.
 ring = "0.17"
 reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "multipart", "rustls-no-provider", "stream"] }
+# The sound features Smart Turn looks at. Already in the build through aec3.
+rustfft = "6"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "signal", "fs"] }
 toml = "1"
 toml_edit = "0.25"
+# Runs the two small models that tell a voice from a noise and a finished
+# request from a pause: an ONNX engine in Rust, with no library to download
+# or link. Its fast paths are assembly (and, on ARM Linux, some C), built by
+# the C compiler that ring needs as well. Kept at one exact version: the one
+# another project found to give the right answers on the voice detector's model.
+tract-onnx = "=0.23.7"
 whisper-rs = { version = "0.16", optional = true }
 # Named only to switch on Vulkan in the whisper.cpp it builds. whisper-rs's
 # own vulkan feature also wants bindings its ready-made ones lack, which
