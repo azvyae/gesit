@@ -1,5 +1,6 @@
 ; The Windows installer, for the current user: no administrator needed.
-; Built by windows.sh, which passes VERSION, PROGRAM, ICON and OUT.
+; Built by windows.sh, which passes VERSION, PROGRAM, COMPANION,
+; ICON and OUT.
 Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
@@ -44,6 +45,8 @@ FunctionEnd
 
 Section
     !insertmacro StopGesit
+    SetOutPath "$INSTDIR\companion"
+    File /r "${COMPANION}"
     SetOutPath "$INSTDIR"
     File "/oname=gesit.exe" "${PROGRAM}"
     WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -65,6 +68,7 @@ Section Uninstall
     Delete "$SMPROGRAMS\Gesit.lnk"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Gesit"
     DeleteRegKey HKCU "${UNINSTALL}"
+    RMDir /r "$INSTDIR\companion"
     Delete "$INSTDIR\gesit.exe"
     Delete "$INSTDIR\uninstall.exe"
     RMDir "$INSTDIR"

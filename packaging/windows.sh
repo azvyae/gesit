@@ -20,5 +20,6 @@ cargo rustc --release --locked --target x86_64-pc-windows-gnu \
 
 makensis -V2 -WX "-DVERSION=$version" \
     "-DPROGRAM=$PWD/target/x86_64-pc-windows-gnu/release/gesit.exe" \
+    "-DCOMPANION=$PWD/companion/browser" \
     "-DICON=$work/gesit.ico" "-DOUT=$PWD/out/gesit-windows-x64.exe" packaging/windows.nsi
 ls -l out
