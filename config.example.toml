@@ -54,13 +54,6 @@ effort = "low"
 # base_url = "http://127.0.0.1:11434/v1"
 # model = "your-vision-model"
 
-# Gesit Cloud, for who does not want to set up an AI: a hosted one you buy
-# credits for, once and without a subscription. It is never used unless you
-# choose it here or in the settings window, where this computer is linked to your
-# account first (or run `gesit cloud connect`). It picks the model itself.
-# [providers.gesit-cloud]
-# kind = "gesit-cloud"
-
 # An agent you already have on this computer. It does the thinking with its own
 # sign-in; Gesit passes your request on and lends it the screen, the mouse and
 # the keyboard. Pick one in the settings window, under Model, or here.
@@ -232,31 +225,36 @@ learn = true           # let it write down what helps next time: your name,
 # reads them anyway; no for every other model.
 # shared = true
 
-# Experimental, and off. A small model on this computer that looks at the words
-# you said before the big one is asked: one of the commands at hand is done at
-# once, talk that was not for Gesit is dropped, everything else goes on as
-# before. It only picks; what is risky is still asked about.
-# `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB) under the
-# LFM Open License v1.0, which leaves out commercial use by organisations with
-# a yearly revenue of 10 million US dollars or more:
+# A quick decision before your AI is asked: one of the commands at hand is done
+# at once, talk that was not for Gesit is left alone, everything else goes on as
+# before. It only picks; what is risky is still asked about. Off by default.
+#
+# "local" (experimental): a small model on this computer that looks at the words
+# you said. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB)
+# under the LFM Open License v1.0, which leaves out commercial use by
+# organisations with a yearly revenue of 10 million US dollars or more:
 # https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE
 # Its makers do not list Indonesian among its languages.
+#
+# "remote": Gesit Cloud's decision model, for credits. It hears the recording of
+# what you said while this computer still turns it into text, so it is quicker.
+# Link this computer first, on the Model page of the settings or with
+# `gesit cloud connect`, which says what is sent. Thinking and writing are done
+# by your own AI either way, and it decides alone when the credits run out.
 [router]
-kind = "off"           # "local" turns it on. "remote" asks Gesit Cloud
-                       # instead, which costs credits, for a computer that is
-                       # linked to it; the words you say are sent there
-threshold = 0.8        # how sure it has to be, 0 to 1; below that the model
-                       # decides. Not for "remote", which judges that itself
-timeout_ms = 400       # how long it may take; after that the model decides.
-                       # "remote" crosses the internet and may need more
-model = "d1-omni-600m" # or the path of another .gguf model
-gpu = false            # run it on the graphics card (Vulkan)
+kind = "off"           # "local" or "remote"
+threshold = 0.8        # how sure the local one has to be, 0 to 1; below that
+                       # your AI decides. "remote" judges that itself
+timeout_ms = 400       # how long the local one may take; after that your AI
+                       # decides
+cloud_timeout_ms = 1500  # the same for "remote", which crosses the internet
+screen = false         # true: "remote" also gets a small picture of the screen
+model = "d1-omni-600m" # for "local"; or the path of another .gguf model
+gpu = false            # run the local one on the graphics card (Vulkan)
 
-# Where Gesit Cloud is. Nothing is sent there until you choose it.
+# Where Gesit Cloud is. Nothing is sent there until router.kind is "remote".
 # [cloud]
 # url = "https://gesit-cloud.azvya.dev"
-# before = "claude"     # written by the settings window: the provider to go
-                        # back to
 
 [app]
 name = "Gesit"         # what the assistant is called. In a meeting, and when

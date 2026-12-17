@@ -15,8 +15,9 @@ use tokio::sync::{Notify, RwLock, watch};
 use tokio::task::JoinHandle;
 
 use crate::actions::{Action, shorten};
-use crate::agent::{self, Ctx, Event, Gate, TaskInput};
+use crate::agent::{self, AbortOnDrop, Ctx, Event, Gate, TaskInput};
 use crate::config::{Autonomy, Config, Pace};
+use crate::crossing::{Crossing, Step};
 use crate::desktop::Desktop;
 use crate::echo::{Cleaner, Reference};
 use crate::frames::FrameHub;
@@ -45,6 +46,10 @@ const REQUEST_WAIT: Duration = Duration::from_secs(10);
 /// How long the others have to be quiet before Gesit words an answer to
 /// them: half a question is not answered.
 const REPLY_PAUSE: Duration = Duration::from_millis(900);
+/// Something said that is no longer than this may be one of the words that
+/// were prepared for the window in front, which are done without asking
+/// anybody. In milliseconds of voice.
+const PREPARED_MS: u64 = 1800;
 /// The same for code, where a problem is rarely stated in one breath.
 const CODE_PAUSE: Duration = Duration::from_millis(2200);
 
@@ -121,6 +126,26 @@ fn heard_line(ms: u64, fate: Fate) -> String {
 
 fn tell(ms: u64, fate: Fate) {
     log!("{}", heard_line(ms, fate));
+}
+
+/// What can make the words of something said matter before anybody else may
+/// hear it: Gesit's own checks come first, and nothing is sent that one of
+/// them would have settled here.
+struct WordsFirst<'a> {
+    /// Only what is said to Gesit by name is for it.
+    call_word: &'a str,
+    /// A question waits for a yes or a no.
+    asking: bool,
+    /// A request runs, which "stop" ends.
+    occupied: bool,
+    /// The microphone may be hearing the loudspeakers.
+    hears_computer: bool,
+}
+
+impl WordsFirst<'_> {
+    fn holds(&self) -> bool {
+        !self.call_word.is_empty() || self.asking || self.occupied || self.hears_computer
+    }
 }
 
 /// Whether this only asks to stop what is being done.
@@ -235,11 +260,14 @@ enum Settled {
     Told,
     /// Among people: talk, and no request.
     Talk(String),
+    /// The router took it for talk that is not for Gesit.
+    Ignored(String),
     /// A request that has to wait for the running one.
     Request(Wish),
     /// The router made it out to be this command: done once it is known that
-    /// nothing follows it. The request is what it is if that does not work.
-    Direct(String, Wish),
+    /// nothing follows it. The request is what it is if that does not work;
+    /// none while only the recording was understood so far.
+    Direct(String, Option<Wish>),
 }
 
 /// Something asked for by voice.
@@ -257,12 +285,18 @@ impl Wish {
             writing: false,
         }
     }
+
+    fn is_empty(&self) -> bool {
+        agent::normalize(&self.text).len() < 2
+    }
 }
 
 /// What the router made of an utterance, and which one that was.
 struct Routed {
     take: u64,
-    text: String,
+    /// None for a command that was made out of the recording, before the
+    /// words were.
+    text: Option<String>,
     route: Route,
 }
 
@@ -299,15 +333,6 @@ impl Ears {
     /// Lines are shown on the bar, as they were said or translated.
     fn shows(&self) -> bool {
         self.captions || !self.translate.is_empty()
-    }
-}
-
-/// Stops a helper task when what it helps is over.
-struct AbortOnDrop(JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 
@@ -393,6 +418,8 @@ pub struct Daemon {
     router: Mutex<Option<Arc<dyn Router>>>,
     /// It was started, or is being started.
     router_started: AtomicBool,
+    /// The user was told that the credits for Gesit Cloud have run out.
+    told_out: AtomicBool,
 }
 
 /// What a finished spoken request leaves on screen: title, body, and
@@ -436,6 +463,7 @@ pub async fn run() -> Result<()> {
         crate::config::config_path(),
         crate::config::env_path(),
         crate::link::token_path(),
+        crate::link::agreed_path(),
         crate::memory::path(),
     ] {
         crate::private::close(&file);
@@ -542,6 +570,7 @@ pub async fn run() -> Result<()> {
         next: Notify::new(),
         router: Mutex::new(None),
         router_started: AtomicBool::new(false),
+        told_out: AtomicBool::new(told_out_file().exists()),
     });
     {
         let daemon = daemon.clone();
@@ -573,6 +602,7 @@ pub async fn run() -> Result<()> {
         tokio::spawn(async move { ctx.provider.prewarm(SYSTEM).await });
     }
     tell_of_retired_engine(&daemon.ctx.config.voice);
+    tell_of_hosted(&daemon.ctx.config);
     // A speech server left by the Gesit before this one is used again when
     // this one listens with the same engine, and stopped now when not.
     {
@@ -2356,6 +2386,38 @@ impl Daemon {
         // What the router made of an utterance. It is asked beside this loop,
         // which has live commands to see to meanwhile.
         let (route_tx, mut route_rx) = unbounded_channel::<Routed>();
+        let ask_router = |take: u64, text: String, sound: Option<Arc<Vec<i16>>>| {
+            let (daemon, route_tx) = (self.clone(), route_tx.clone());
+            tokio::spawn(async move {
+                let route = daemon.route(&text, sound).await;
+                let text = Some(text);
+                let _ = route_tx.send(Routed { take, text, route });
+            });
+        };
+        let send_route = |take: u64, text: Option<String>, route: Route| {
+            let _ = route_tx.send(Routed { take, text, route });
+        };
+        // One that takes the recording itself is asked the moment something
+        // was said, while the speech engine makes out the words.
+        let mut crossing = Crossing::default();
+        let (decided_tx, mut decided_rx) = unbounded_channel::<(u64, Option<Route>)>();
+        let ask_ahead = |crossing: &mut Crossing, take: u64, audio: &[i16], voiced_ms: u64| {
+            let Some(router) = self.asked_router().filter(|router| router.hears()) else {
+                return;
+            };
+            let sound = Arc::new(audio.to_vec());
+            let asking = (!self.words_first()).then(|| {
+                let (daemon, decided_tx) = (self.clone(), decided_tx.clone());
+                let sound = sound.clone();
+                tokio::spawn(async move {
+                    let route = daemon
+                        .route_by_sound(router.as_ref(), sound, voiced_ms)
+                        .await;
+                    let _ = decided_tx.send((take, route));
+                })
+            });
+            crossing.heard(take, Some(sound), asking);
+        };
 
         // Live commands: the stretches they are looked for in, and what was
         // made of each.
@@ -2435,6 +2497,7 @@ impl Daemon {
                         VadEvent::Paused(audio) => {
                             take += 1;
                             settled = None;
+                            ask_ahead(&mut crossing, take, &audio, length.voiced_ms);
                             send_to_stt(take, audio);
                             if !self.captioning() {
                                 self.overlay.scene(Scene::Transcribing);
@@ -2442,6 +2505,7 @@ impl Daemon {
                         }
                         VadEvent::Resumed => {
                             // The user is still talking: the guess is void.
+                            crossing.forget(take);
                             take += 1;
                             settled = None;
                             if let Some((generation, gate)) = speculative.take() {
@@ -2458,6 +2522,7 @@ impl Daemon {
                             if changed_since_pause {
                                 take += 1;
                                 settled = None;
+                                ask_ahead(&mut crossing, take, &audio, length.voiced_ms);
                                 send_to_stt(take, audio);
                                 awaiting.push(Utterance { take, length, live: None });
                                 if !self.captioning() {
@@ -2480,9 +2545,19 @@ impl Daemon {
                                         let fate = self.take_request(wish).await;
                                         tell(length.ms, fate);
                                     }
-                                    Some(Settled::Direct(command, wish)) => {
+                                    Some(Settled::Ignored(text)) => {
+                                        self.overheard(&text);
+                                        tell(length.ms, Fate::Ignored);
+                                    }
+                                    Some(Settled::Direct(command, Some(wish))) => {
                                         let fate = self.take_direct(&command, wish, length).await;
                                         tell(length.ms, fate);
+                                    }
+                                    // Done below, like one that was decided
+                                    // after the end.
+                                    Some(Settled::Direct(command, None)) => {
+                                        awaiting.push(Utterance { take, length, live: None });
+                                        send_route(take, None, Route::Direct(command));
                                     }
                                     // The pause's transcript has not arrived
                                     // yet.
@@ -2553,6 +2628,15 @@ impl Daemon {
                     }
                     let confirmed = ended.is_some();
                     let of = ended.as_ref().map_or(length, |said| said.length);
+                    if crossing.needs_no_words(of_take) {
+                        // The recording was enough. The words are only there
+                        // for a command that turns out not to work.
+                        let text = result.unwrap_or_default();
+                        crate::debug!("heard: {text}");
+                        crossing.words(of_take, text);
+                        awaiting.extend(ended);
+                        continue;
+                    }
                     let outcome = 'made: {
                         let text = match result {
                             Ok(text) => text,
@@ -2631,20 +2715,25 @@ impl Daemon {
                             self.refresh_tray().await;
                             break 'made Some(Settled::Fate(Fate::Stopped));
                         }
-                        let router = self.router.lock().unwrap().clone();
-                        if let Some(router) = router {
-                            // It goes on below, once the router has answered.
-                            // Until then it counts as not made out yet.
-                            if confirmed {
-                                awaiting.push(Utterance { take: of_take, length: of, live: None });
+                        let request = match crossing.words(of_take, request) {
+                            Step::Words(request) if self.asked_router().is_none() => request,
+                            step => {
+                                // It goes on below, once the router has
+                                // answered. Until then it counts as not made
+                                // out yet.
+                                if confirmed {
+                                    awaiting.push(Utterance { take: of_take, length: of, live: None });
+                                }
+                                match step {
+                                    Step::Words(text) => {
+                                        ask_router(of_take, text, crossing.sound(of_take));
+                                    }
+                                    Step::Go(route, text) => send_route(of_take, Some(text), route),
+                                    Step::Wait | Step::Do(_) => {}
+                                }
+                                continue 'hear;
                             }
-                            let (daemon, route_tx) = (self.clone(), route_tx.clone());
-                            tokio::spawn(async move {
-                                let route = daemon.route(router.as_ref(), &request).await;
-                                let _ = route_tx.send(Routed { take: of_take, text: request, route });
-                            });
-                            continue 'hear;
-                        }
+                        };
                         let wish = Wish::new(request);
                         if confirmed {
                             break 'made Some(Settled::Fate(self.take_request(wish).await));
@@ -2657,6 +2746,9 @@ impl Daemon {
                             Err(wish) => Some(Settled::Request(wish)),
                         }
                     };
+                    // Settled here: whatever the router still says about the
+                    // recording is of no use.
+                    crossing.forget(of_take);
                     match outcome {
                         outcome if !confirmed => settled = outcome,
                         Some(Settled::Fate(fate)) => tell(of.ms, fate),
@@ -2665,7 +2757,25 @@ impl Daemon {
                             tell(of.ms, Fate::Written);
                         }
                         // Taken or kept above.
-                        Some(Settled::Told | Settled::Request(_) | Settled::Direct(..)) | None => {}
+                        Some(
+                            Settled::Told
+                            | Settled::Ignored(_)
+                            | Settled::Request(_)
+                            | Settled::Direct(..),
+                        )
+                        | None => {}
+                    }
+                }
+                Some((of_take, route)) = decided_rx.recv() => {
+                    if of_take != take && !awaiting.iter().any(|said| said.take == of_take) {
+                        // The user went on speaking: more than this was said.
+                        continue;
+                    }
+                    match crossing.decided(of_take, route) {
+                        Step::Wait => {}
+                        Step::Words(text) => ask_router(of_take, text, crossing.sound(of_take)),
+                        Step::Do(command) => send_route(of_take, None, Route::Direct(command)),
+                        Step::Go(route, text) => send_route(of_take, Some(text), route),
                     }
                 }
                 Some(Routed { take: of_take, text, route }) = route_rx.recv() => {
@@ -2677,33 +2787,63 @@ impl Daemon {
                         // The user went on speaking: more than this was said.
                         continue;
                     }
-                    let wish = Wish { text, writing: route == Route::Write };
-                    if let Some(Utterance { length: of, .. }) = ended {
-                        let fate = match route {
-                            Route::Ignore => {
+                    let writing = route == Route::Write;
+                    let wish = text.map(|text| Wish { text, writing });
+                    if let Some(said) = ended {
+                        let of = said.length;
+                        let fate = match (route, wish) {
+                            (Route::Direct(command), None) => {
+                                if self.do_direct(&command, of.voiced_ms).await {
+                                    crossing.done(of_take);
+                                    Fate::Live
+                                } else {
+                                    // A request after all, as soon as the
+                                    // words for it are there.
+                                    awaiting.push(said);
+                                    if let Step::Go(route, text) = crossing.not_done(of_take) {
+                                        send_route(of_take, Some(text), route);
+                                    }
+                                    continue;
+                                }
+                            }
+                            // Nothing was made out of it.
+                            (_, wish) if wish.as_ref().is_none_or(Wish::is_empty) => {
                                 self.rest_bar();
+                                Fate::Nothing
+                            }
+                            (_, None) => Fate::Nothing,
+                            (Route::Ignore, Some(wish)) => {
+                                self.rest_bar();
+                                self.overheard(&wish.text);
                                 Fate::Ignored
                             }
-                            Route::Direct(command) => self.take_direct(&command, wish, of).await,
-                            Route::Write | Route::Think => self.take_request(wish).await,
+                            (Route::Direct(command), Some(wish)) => {
+                                self.take_direct(&command, wish, of).await
+                            }
+                            (Route::Write | Route::Think, Some(wish)) => {
+                                self.take_request(wish).await
+                            }
                         };
                         tell(of.ms, fate);
                     } else {
                         // Only a pause so far: nothing is done before it is
                         // known to be the end.
-                        settled = match route {
-                            Route::Ignore => {
+                        settled = match (route, wish) {
+                            (Route::Direct(command), wish) => Some(Settled::Direct(command, wish)),
+                            (_, None) => None,
+                            (Route::Ignore, Some(wish)) => {
                                 self.rest_bar();
-                                Some(Settled::Fate(Fate::Ignored))
+                                Some(Settled::Ignored(wish.text))
                             }
-                            Route::Direct(command) => Some(Settled::Direct(command, wish)),
-                            Route::Write | Route::Think => match self.guess(wish).await {
-                                Ok(started) => {
-                                    speculative = Some(started);
-                                    None
+                            (Route::Write | Route::Think, Some(wish)) => {
+                                match self.guess(wish).await {
+                                    Ok(started) => {
+                                        speculative = Some(started);
+                                        None
+                                    }
+                                    Err(wish) => Some(Settled::Request(wish)),
                                 }
-                                Err(wish) => Some(Settled::Request(wish)),
-                            },
+                            }
                         };
                     }
                 }
@@ -2718,9 +2858,11 @@ impl Daemon {
                     take += 1;
                     settled = None;
                     (acted, told) = (false, false);
+                    let length = Length::of(&clip);
+                    ask_ahead(&mut crossing, take, &clip.audio, length.voiced_ms);
                     awaiting.push(Utterance {
                         take,
-                        length: Length::of(&clip),
+                        length,
                         live: Some(clip.done),
                     });
                     send_to_stt(take, clip.audio);
@@ -2864,6 +3006,12 @@ impl Daemon {
                 }
                 Err(e) => {
                     log!("no router, so the model decides: {e:#}");
+                    if cloud::refusal(&e) == Some(&cloud::Refusal::NotAgreed) {
+                        notify(
+                            "Gesit Cloud is off until you agree again",
+                            &format!("{e:#}"),
+                        );
+                    }
                     // Listening anew tries again.
                     daemon.router_started.store(false, Ordering::Relaxed);
                 }
@@ -2871,31 +3019,144 @@ impl Daemon {
         });
     }
 
-    /// Asks the router what is to become of a request.
-    async fn route(&self, router: &dyn Router, text: &str) -> Route {
+    /// The router, while there is one that answers.
+    fn asked_router(&self) -> Option<Arc<dyn Router>> {
+        let router = self.router.lock().unwrap().clone();
+        router.filter(|router| !router.rests())
+    }
+
+    /// Whether the words have to be made out before a recording is sent.
+    fn words_first(&self) -> bool {
+        WordsFirst {
+            call_word: &self.call_word(),
+            asking: self.ctx.pending_confirm.lock().unwrap().is_some(),
+            occupied: self.occupied(),
+            hears_computer: self.hears_computer(),
+        }
+        .holds()
+    }
+
+    /// Asks the router what is to become of a request, of which the words are
+    /// known. One that takes recordings gets `sound` as well.
+    async fn route(&self, text: &str, sound: Option<Arc<Vec<i16>>>) -> Route {
+        let Some(router) = self.asked_router() else {
+            return Route::Think;
+        };
         let front = crate::front::front().await;
+        let sound = sound.filter(|_| router.hears());
+        let state = self.route_state(text, sound, front).await;
+        self.decided(router.as_ref(), &state).await
+    }
+
+    /// The same from the recording alone. None when the words are to be made
+    /// out first after all.
+    async fn route_by_sound(
+        &self,
+        router: &dyn Router,
+        sound: Arc<Vec<i16>>,
+        voiced_ms: u64,
+    ) -> Option<Route> {
+        let front = crate::front::front().await;
+        if voiced_ms <= PREPARED_MS
+            && self.ctx.live().is_none()
+            && let Some(front) = &front
+            && !self.ctx.shelf.lock().unwrap().words(front).is_empty()
+        {
+            return None;
+        }
+        let state = self.route_state("", Some(sound), front).await;
+        let route = self.decided(router, &state).await;
+        // It turned out not to take recordings: it is asked with the words.
+        router.hears().then_some(route)
+    }
+
+    async fn decided(&self, router: &dyn Router, state: &RouteState) -> Route {
+        let decision = route::decide(router, state, &self.ctx.config.router).await;
+        self.tell_of_credits();
+        decision.route
+    }
+
+    /// What a router is told. The recording and the screen only go to one
+    /// that takes recordings.
+    async fn route_state(
+        &self,
+        text: &str,
+        sound: Option<Arc<Vec<i16>>>,
+        front: Option<crate::front::Front>,
+    ) -> RouteState {
+        let listening = self.ctx.in_meeting.load(Ordering::Relaxed);
         // The same words that [`Daemon::do_direct`] can carry out.
         let commands = match self.ctx.live() {
             Some(live) => live.words(),
-            None if self.ctx.in_meeting.load(Ordering::Relaxed)
-                || self.ctx.pending_confirm.lock().unwrap().is_some() =>
-            {
-                Vec::new()
-            }
+            None if listening || self.ctx.pending_confirm.lock().unwrap().is_some() => Vec::new(),
             None => front
                 .as_ref()
                 .map(|front| self.ctx.shelf.lock().unwrap().words(front))
                 .unwrap_or_default(),
         };
-        let state = RouteState {
+        let mut state = RouteState {
             transcript: text.to_string(),
             app: front.map(|front| front.title),
             last_action: self.ctx.last_action(),
             commands,
+            listening,
+            ..RouteState::default()
         };
-        route::decide(router, &state, &self.ctx.config.router)
-            .await
-            .route
+        if let Some(sound) = sound {
+            state.note = self.router_note(state.app.as_deref());
+            let looks = self.ctx.config.router.screen;
+            let frame = looks.then(|| self.ctx.hub.latest()).flatten();
+            let made = tokio::task::spawn_blocking(move || {
+                let screen = frame.and_then(|frame| route::picture(&frame));
+                (route::recording(&sound), screen)
+            });
+            if let Ok((audio, screen)) = made.await {
+                (state.audio, state.screen) = (Some(audio), screen);
+            }
+        }
+        state
+    }
+
+    /// The short line from Gesit's memory that goes along with a recording:
+    /// about this computer and the application in front.
+    fn router_note(&self, app: Option<&str>) -> Option<String> {
+        crate::memory::Memory::load_from(&self.ctx.world.memory_file())
+            .short_note(app.unwrap_or_default(), route::MEMORY_ROOM)
+    }
+
+    /// Says once that the credits have run out, and what happens now: the
+    /// user's own AI decides, so that nothing stops. Said again only after
+    /// there were credits in between.
+    fn tell_of_credits(&self) {
+        let out = cloud::SPENT.is_out();
+        if !out && cloud::SPENT.asked() == 0 {
+            // Nothing was answered yet: it may still be so.
+            return;
+        }
+        if self.told_out.swap(out, Ordering::Relaxed) == out {
+            return;
+        }
+        let file = told_out_file();
+        if !out {
+            let _ = std::fs::remove_file(file);
+            return;
+        }
+        first_time(&file, "out");
+        let text = format!(
+            "Gesit goes on with your own AI alone. To have quick decisions again, buy credits: {}",
+            crate::link::pricing_url(&self.ctx.config)
+        );
+        notify("No Gesit Cloud credits left", &text);
+    }
+
+    /// Keeps talk that the router found not to be for Gesit, so that a later
+    /// request can ask about it.
+    fn overheard(self: &Arc<Self>, text: &str) {
+        if self.ctx.in_meeting.load(Ordering::Relaxed) {
+            self.on_heard(Who::Mic, text);
+        } else {
+            self.ctx.heard.lock().unwrap().push(Who::Mic, text);
+        }
     }
 
     /// Carries out a command the router named, like any live command and with
@@ -3203,6 +3464,7 @@ impl Daemon {
             trouble: self.trouble.lock().unwrap().clone(),
             fetching: *self.fetching.lock().unwrap(),
             version: env!("CARGO_PKG_VERSION").into(),
+            cloud_asked: cloud::SPENT.asked(),
             cloud_used: cloud::SPENT.used(),
             cloud_out: cloud::SPENT.is_out(),
         }
@@ -3220,6 +3482,25 @@ fn tell_of_retired_engine(voice: &crate::config::Voice) {
             &stt::retired_note(voice, was),
         );
     }
+}
+
+/// Puts a config that had Gesit Cloud think and write in order, and says what
+/// changed. It is said once: afterwards the config no longer asks for it.
+fn tell_of_hosted(config: &Config) {
+    match crate::setup::settle_hosted(config) {
+        Ok(Some(text)) => {
+            log!("the settings had Gesit Cloud think: the user's own AI does now");
+            notify("Gesit thinks with your own AI now", &text);
+        }
+        Ok(None) => {}
+        Err(e) => log!("the settings could not be put in order: {e:#}"),
+    }
+}
+
+/// Remembers that the user knows the credits have run out, until an answer
+/// comes again.
+fn told_out_file() -> std::path::PathBuf {
+    crate::config::state_dir().join("told-credits-out")
 }
 
 /// Whether `file` does not say `what` yet. It does from now on.
@@ -3311,9 +3592,40 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(8);
 #[cfg(test)]
 mod tests {
     use super::{
-        Fate, MOST_WAITING, doubted_line, heard_line, keep_waiting, screen_list, spoken_outcome,
-        stops,
+        Fate, MOST_WAITING, WordsFirst, doubted_line, heard_line, keep_waiting, screen_list,
+        spoken_outcome, stops,
     };
+
+    #[test]
+    fn a_recording_is_held_back_where_gesit_needs_the_words_itself() {
+        let free = || WordsFirst {
+            call_word: "",
+            asking: false,
+            occupied: false,
+            hears_computer: false,
+        };
+        assert!(!free().holds());
+        for held in [
+            WordsFirst {
+                call_word: "Gesit",
+                ..free()
+            },
+            WordsFirst {
+                asking: true,
+                ..free()
+            },
+            WordsFirst {
+                occupied: true,
+                ..free()
+            },
+            WordsFirst {
+                hears_computer: true,
+                ..free()
+            },
+        ] {
+            assert!(held.holds());
+        }
+    }
 
     #[test]
     fn the_log_says_how_long_and_what_became_of_it() {

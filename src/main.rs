@@ -44,6 +44,7 @@ mod agent;
 mod config;
 mod context;
 mod crisp;
+mod crossing;
 mod daemon;
 #[cfg(target_os = "linux")]
 mod desktop;
@@ -162,9 +163,10 @@ Usage:
                             (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE)
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
                             the desktop ask again which ones to share
-  gesit cloud connect       link this computer to Gesit Cloud, the paid way to run
-                            Gesit without an AI of your own: says what will be
-                            sent, asks whether you agree and opens your browser
+  gesit cloud connect       link this computer to Gesit Cloud, which makes quick
+                            decisions from your voice for credits; your own AI
+                            does the thinking. Says what will be sent, asks
+                            whether you agree and opens your browser
   gesit cloud status        your credits left
   gesit cloud disconnect    forget the link
   gesit doctor              check that everything Gesit needs is here
@@ -1004,8 +1006,8 @@ mod tests {
             Command::Route(route::RouteState {
                 transcript: "go left".into(),
                 app: Some("2048".into()),
-                last_action: None,
                 commands: vec!["left".into(), "right".into()],
+                ..route::RouteState::default()
             })
         );
         assert!(parse_args(&args("route")).is_err());

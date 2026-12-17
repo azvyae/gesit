@@ -677,9 +677,8 @@ fn describe(provider: &ProviderConfig) -> String {
         ProviderConfig::Openai {
             base_url, model, ..
         } => format!("An OpenAI-compatible service at {base_url}, with {model}."),
-        ProviderConfig::GesitCloud { .. } => {
-            "Gesit Cloud, a hosted AI that uses your credits.".to_string()
-        }
+        // Read from an old config and gone again before anybody sees it.
+        ProviderConfig::GesitCloud {} => String::new(),
         ProviderConfig::Command { command } => format!(
             "Runs {} for every step, which is the slowest way.",
             command.first().map_or("a command", String::as_str)
@@ -846,9 +845,7 @@ fn provider_entries(config: &Config, seen: &[catalog::Seen]) -> Vec<(Choice, Ent
     let away: Vec<&catalog::Seen> = seen.iter().filter(|seen| !seen.installed).collect();
     for (name, provider) in &config.providers {
         let missing = away.iter().any(|seen| seen.app.is(provider));
-        // Gesit Cloud is chosen above this list, not in it.
-        let hosted = matches!(provider, ProviderConfig::GesitCloud { .. });
-        if listed.contains(&name.as_str()) || missing || hosted {
+        if listed.contains(&name.as_str()) || missing {
             continue;
         }
         let (title, note) = match provider {
@@ -997,43 +994,22 @@ fn model_of(provider: &ProviderConfig) -> (&str, bool) {
         ProviderConfig::ClaudeCode { model, .. } | ProviderConfig::Harness { model, .. } => {
             (model.as_deref().unwrap_or_default(), true)
         }
-        ProviderConfig::GesitCloud { .. } | ProviderConfig::Command { .. } => ("", true),
+        ProviderConfig::GesitCloud {} | ProviderConfig::Command { .. } => ("", true),
     }
 }
 
-/// The name the window gives Gesit Cloud in the settings file.
-const CLOUD_NAME: &str = "gesit-cloud";
-
-/// The provider in the settings that is Gesit Cloud.
-fn cloud_table(config: &Config) -> Option<&str> {
-    config
-        .providers
-        .iter()
-        .find(|(_, provider)| matches!(provider, ProviderConfig::GesitCloud { .. }))
-        .map(|(name, _)| name.as_str())
-}
-
-/// The AI of the user's own to go back to from Gesit Cloud: the one that was
-/// in use before it, or any other that is in the settings.
-fn own_provider(config: &Config) -> Option<&str> {
-    let own = |name: &str| {
-        config
-            .providers
-            .get(name)
-            .is_some_and(|provider| !matches!(provider, ProviderConfig::GesitCloud { .. }))
+/// What Gesit Cloud did since Gesit started. Credits are left out while it
+/// does not say what a decision cost.
+fn used_in_words(asked: u64, used: u64) -> String {
+    let decisions = match asked {
+        1 => "1 decision".to_string(),
+        _ => format!("{} decisions", link::grouped(asked)),
     };
-    config
-        .cloud
-        .before
-        .as_deref()
-        .filter(|name| own(name))
-        .or_else(|| {
-            config
-                .providers
-                .keys()
-                .map(String::as_str)
-                .find(|name| own(name))
-        })
+    match used {
+        0 => decisions,
+        1 => format!("{decisions}, 1 credit"),
+        _ => format!("{decisions}, {} credits", link::grouped(used)),
+    }
 }
 
 /// The text fields and sliders: what is being typed, before it is saved.
@@ -1128,6 +1104,18 @@ fn load_config() -> Result<Config, String> {
     Config::load().map_err(|e| format!("{e:#}"))
 }
 
+/// The same, and what the user is to know of a config that had Gesit Cloud
+/// think, which is put in order on the way.
+fn load_settled() -> (Result<Config, String>, Option<String>) {
+    let config = load_config();
+    let told = config.as_ref().ok().map(setup::settle_hosted);
+    match told {
+        Some(Ok(Some(text))) => (load_config(), Some(text)),
+        Some(Err(e)) => (config, Some(sentence(&format!("{e:#}")))),
+        _ => (config, None),
+    }
+}
+
 fn open_path(path: &Path) -> Result<()> {
     crate::os::open(path).with_context(|| format!("could not open {}", path.display()))
 }
@@ -1188,11 +1176,13 @@ struct Window {
     asked_apps: bool,
     /// The same for what is left at Gesit Cloud.
     asked_account: bool,
-    /// Gesit Cloud's part of the Model page is shown although it is not in
-    /// use: it was pressed, and this computer has to be linked first.
+    /// Gesit Cloud was switched on, and this computer has to be linked first
+    /// or the user has to agree.
     cloud_open: bool,
     /// This computer has a token for it.
     linked: bool,
+    /// The user agreed to what is sent, as it is now.
+    agreed: bool,
     /// Calls off the link that is being made.
     stop_linking: Arc<AtomicBool>,
     /// For each [`Slot`].
@@ -1252,7 +1242,7 @@ impl Window {
             });
         }
 
-        let config = load_config();
+        let (config, notice) = load_settled();
         let form = config.as_ref().map(Form::of).unwrap_or_default();
         let engine = config
             .as_ref()
@@ -1270,7 +1260,7 @@ impl Window {
             replaced,
             wants_close: false,
             left: false,
-            notice: None,
+            notice,
             reload_at: None,
             focused: false,
             asked_checks: false,
@@ -1278,6 +1268,7 @@ impl Window {
             asked_account: false,
             cloud_open: false,
             linked: link::is_linked(),
+            agreed: link::has_agreed(),
             stop_linking: Default::default(),
             typing: [Typing::No; 2],
             copied: None,
@@ -1369,6 +1360,7 @@ impl Window {
         self.memory = Memory::load();
         // Credits may have been bought in the browser meanwhile.
         self.linked = link::is_linked();
+        self.agreed = link::has_agreed();
         self.asked_account = false;
         // What could not be read may work now: a key was added, or an app
         // signed in. And an app may have been installed meanwhile.
@@ -2539,16 +2531,6 @@ impl Window {
             self.asked_apps = true;
             self.send(Job::Apps);
         }
-        if self.whose_ai(ui, config, shared) {
-            return;
-        }
-        if config.uses_cloud() || self.cloud_open {
-            self.cloud(ui, config, shared);
-        }
-        if config.uses_cloud() {
-            self.quick_model(ui, config);
-            return;
-        }
         if self.provider(ui, config, shared) {
             // What is below is about the one that was left.
             return;
@@ -2621,6 +2603,7 @@ impl Window {
         }
 
         self.quick_model(ui, config);
+        self.quick_decisions(ui, config, shared);
 
         ui.add_space(16.0);
         widgets::group(ui, &theme, |g| {
@@ -2638,10 +2621,10 @@ impl Window {
         });
     }
 
-    /// The two ways to run Gesit. True when the other one was taken into use.
-    fn whose_ai(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) -> bool {
+    /// The quick decisions of Gesit Cloud: a switch, and what goes with it.
+    fn quick_decisions(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let theme = self.theme.clone();
-        let hosted = config.uses_cloud();
+        let on = config.uses_cloud();
         // The browser has answered.
         let answered = shared
             .linking
@@ -2650,85 +2633,55 @@ impl Window {
         if let Some((linked, said)) = answered {
             self.shared.lock().unwrap().linking = None;
             self.linked = link::is_linked();
+            self.agreed = link::has_agreed();
             self.asked_account = false;
-            if linked && !hosted {
-                self.use_cloud(config);
-                return true;
+            if linked {
+                self.decide_in_cloud(true);
             }
             self.notice = (!linked).then_some(said);
+            return;
         }
-        widgets::section(ui, &theme, "Two ways to run Gesit");
-        let (mut own, mut cloud) = (false, false);
+        widgets::section(ui, &theme, "Quick decisions");
+        let mut wanted = on || self.cloud_open;
+        let mut pressed = false;
         widgets::group(ui, &theme, |g| {
-            let tag = |on: bool| on.then_some(("In use", theme.accent));
-            own = g
-                .choice(
-                    !hosted,
-                    true,
-                    "Your own AI, free",
-                    "An AI app, a key or a local model you already have. Gesit asks for no account and no money.",
-                    tag(!hosted),
-                )
-                .clicked();
-            cloud = g
-                .choice(
-                    hosted,
-                    true,
-                    "Gesit Cloud, pay once",
-                    "Nothing to set up: sign in, buy credits once and start. No subscription. Everything that is free stays free.",
-                    tag(hosted),
-                )
-                .clicked();
+            g.row(
+                "Let Gesit Cloud decide first",
+                "It hears what you say while your computer still turns it into text, and names a command you can say or passes it on. The thinking and the writing stay with your own AI above. It uses credits, and it is optional.",
+                |ui| {
+                    pressed = widgets::toggle(
+                        ui,
+                        &theme,
+                        &mut wanted,
+                        "Let Gesit Cloud decide first",
+                    )
+                    .changed();
+                },
+            );
         });
-        if cloud && !hosted {
-            if self.linked {
-                self.use_cloud(config);
-                return true;
-            }
-            self.cloud_open = true;
-        }
-        if own {
+        if pressed && !wanted {
             self.stop_link();
             self.cloud_open = false;
-            if hosted {
-                self.use_own(config);
-                return true;
+            if on {
+                self.decide_in_cloud(false);
             }
+            return;
         }
-        false
+        if pressed && self.linked && self.agreed {
+            self.decide_in_cloud(true);
+            return;
+        }
+        self.cloud_open |= pressed;
+        if wanted {
+            ui.add_space(12.0);
+            self.cloud(ui, config, shared);
+        }
     }
 
-    /// Takes Gesit Cloud into use, and keeps what was in use for later.
-    fn use_cloud(&mut self, config: &Config) {
+    fn decide_in_cloud(&mut self, on: bool) {
         self.cloud_open = false;
-        let name = match cloud_table(config) {
-            Some(name) => name.to_string(),
-            None => free_name(config, CLOUD_NAME),
-        };
-        self.save(
-            &[
-                (&["cloud", "before"], Change::Text(config.provider.clone())),
-                (
-                    &["providers", name.as_str(), "kind"],
-                    Change::Text("gesit-cloud".into()),
-                ),
-                (&["provider"], Change::Text(name.clone())),
-            ],
-            true,
-        );
-    }
-
-    /// Goes back to the user's own AI.
-    fn use_own(&mut self, config: &Config) {
-        self.typing = [Typing::No; 2];
-        match own_provider(config) {
-            Some(name) => self.set(&["provider"], Change::Text(name.to_string())),
-            // There never was one: the first that can be added.
-            None => {
-                let (name, rows) = Api::Claude.table();
-                self.add_provider(&free_name(config, name), &rows);
-            }
-        }
+        let kind = if on { "remote" } else { "off" };
+        self.set(&["router", "kind"], Change::Text(kind.into()));
     }
 
     fn stop_link(&mut self) {
@@ -2745,8 +2698,7 @@ impl Window {
     /// Gesit Cloud: linking this computer, and what is left once it is.
     fn cloud(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let theme = self.theme.clone();
-        widgets::section(ui, &theme, "Gesit Cloud");
-        if !self.linked {
+        if !self.linked || !self.agreed {
             match &shared.linking {
                 Some(linking) => self.waiting_for_browser(ui, linking),
                 None => self.before_linking(ui, config),
@@ -2781,23 +2733,32 @@ impl Window {
                 &theme,
                 Tone::Warn,
                 "Your credits have run out",
-                "Buy more below, or choose Your own AI above. What is free keeps working.",
+                "Your own AI decides now, so nothing stops. Buy credits below to have quick decisions again.",
             );
             ui.add_space(12.0);
         }
         let (mut buy, mut forget) = (false, false);
+        let mut looks = None;
         widgets::group(ui, &theme, |g| {
+            g.row(
+                "Let it look at the screen",
+                "Sends a small picture of the screen along with what you say, so it can tell what you mean by \u{201c}this\u{201d}. Off, it only knows the title of the window in front.",
+                |ui| {
+                    let mut on = config.router.screen;
+                    if widgets::toggle(ui, &theme, &mut on, "Let it look at the screen").changed()
+                    {
+                        looks = Some(on);
+                    }
+                },
+            );
             g.row("Credits left", &note, |ui| {
                 widgets::remark(ui, theme.text, &left);
             });
-            g.row(
-                "Used this session",
-                "Since Gesit was started. An answer that was stopped halfway may be missing here.",
-                |ui| {
-                    let used = state.map_or(0, |state| state.cloud_used);
-                    widgets::remark(ui, theme.text, &link::grouped(used));
-                },
-            );
+            g.row("Used this session", "Since Gesit was started.", |ui| {
+                let (asked, used) =
+                    state.map_or((0, 0), |state| (state.cloud_asked, state.cloud_used));
+                widgets::remark(ui, theme.text, &used_in_words(asked, used));
+            });
             g.row(
                 "Buy credits",
                 "Opens the website. You pay once, nothing renews and credits do not expire. Within 14 days you can cancel and get the price of unused credits back. Not offered in the European Economic Area, the United Kingdom and Switzerland.",
@@ -2808,23 +2769,24 @@ impl Window {
             );
             g.row(
                 "This computer",
-                "Linked to your account. Disconnecting forgets the link here and goes back to your own AI. To end its access for good, remove it on the website too.",
+                "Linked to your account. Disconnecting forgets the link here, and your own AI decides alone. To end its access for good, remove it on the website too.",
                 |ui| {
                     forget = widgets::button(ui, &theme, Kind::Plain, "Disconnect").clicked();
                 },
             );
         });
+        if let Some(on) = looks {
+            self.set(&["router", "screen"], Change::Flag(on));
+        }
         if buy {
             self.open_page(&link::pricing_url(config));
         }
         if forget {
-            match link::forget(&link::token_path()) {
+            match link::disconnect() {
                 Ok(_) => {
-                    self.linked = false;
+                    (self.linked, self.agreed) = (false, false);
                     self.shared.lock().unwrap().account = None;
-                    if config.uses_cloud() {
-                        self.use_own(config);
-                    }
+                    self.decide_in_cloud(false);
                 }
                 Err(e) => self.notice = Some(sentence(&format!("{e:#}"))),
             }
@@ -2843,6 +2805,20 @@ impl Window {
             link::NOTICE,
         );
         ui.add_space(12.0);
+        if self.linked {
+            // Linked under an older notice: there is nothing left to do but
+            // to agree again.
+            if widgets::button(ui, &theme, Kind::Primary, "Agree").clicked() {
+                match link::agree() {
+                    Ok(()) => {
+                        self.agreed = true;
+                        self.decide_in_cloud(true);
+                    }
+                    Err(e) => self.notice = Some(sentence(&format!("{e:#}"))),
+                }
+            }
+            return;
+        }
         widgets::callout(
             ui,
             &theme,
@@ -2854,6 +2830,10 @@ impl Window {
         ui.horizontal(|ui| {
             let agree = widgets::button(ui, &theme, Kind::Primary, "Agree and connect");
             if agree.clicked() {
+                if let Err(e) = link::agree() {
+                    self.notice = Some(sentence(&format!("{e:#}")));
+                    return;
+                }
                 self.notice = None;
                 self.stop_linking = Default::default();
                 self.shared.lock().unwrap().linking = Some(Linking::default());
@@ -3786,29 +3766,25 @@ mod tests {
     }
 
     #[test]
-    fn gesit_cloud_is_no_entry_of_the_users_own_list_and_leads_back() {
+    fn gesit_cloud_is_no_way_to_think_any_more() {
         let hosted = "[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n";
-        let own = config(&format!("{CLAUDE}{hosted}"));
-        assert!(!own.uses_cloud());
-        assert_eq!(cloud_table(&own), Some("gesit-cloud"));
-        let entries = provider_entries(&own, &apps(&["Claude Code"]));
-        let cloud = Choice::Table("gesit-cloud".into());
-        assert!(!entries.iter().any(|(choice, _)| *choice == cloud));
-
-        let back = |text: &str| own_provider(&config(text)).map(str::to_string);
-        let both = format!(
-            "provider = \"gesit-cloud\"\n{hosted}[providers.a]\nkind = \"claude-code\"\n[providers.z]\nkind = \"claude-code\"\n"
-        );
-        assert_eq!(back(&both).as_deref(), Some("a"));
-        let known = format!("{both}[cloud]\nbefore = \"z\"\n");
-        assert_eq!(back(&known).as_deref(), Some("z"));
-        // What it names is gone, or is Gesit Cloud itself.
-        for gone in ["b", "gesit-cloud"] {
-            let text = format!("{both}[cloud]\nbefore = \"{gone}\"\n");
-            assert_eq!(back(&text).as_deref(), Some("a"));
+        for text in [
+            format!("{CLAUDE}{hosted}"),
+            format!("provider = \"gesit-cloud\"\n{hosted}[providers.a]\nkind = \"claude-code\"\n"),
+        ] {
+            let config = config(&text);
+            let entries = provider_entries(&config, &apps(&["Claude Code"]));
+            let cloud = Choice::Table("gesit-cloud".into());
+            assert!(!entries.iter().any(|(choice, _)| *choice == cloud));
+            assert!(entries.iter().any(|(_, entry)| entry.selected));
         }
-        let alone = format!("provider = \"gesit-cloud\"\n{hosted}");
-        assert_eq!(back(&alone), None);
+    }
+
+    #[test]
+    fn what_was_used_says_no_credits_where_they_are_not_known() {
+        assert_eq!(used_in_words(0, 0), "0 decisions");
+        assert_eq!(used_in_words(1, 1), "1 decision, 1 credit");
+        assert_eq!(used_in_words(1200, 0), "1,200 decisions");
     }
 
     #[test]

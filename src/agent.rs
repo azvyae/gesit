@@ -30,7 +30,6 @@ use crate::live::Live;
 use crate::pad::Controller;
 use crate::prepared::Shelf;
 use crate::prompt::{HANDS, SYSTEM};
-use crate::providers::cloud::{self, Refusal};
 use crate::providers::harness::{Harness, Told};
 use crate::providers::{Part, Provider, Turn, Usage, prune_frames};
 use crate::wishes::{Control, Effect};
@@ -403,7 +402,7 @@ impl Ctx {
 }
 
 /// Stops the model stream when the turn that owns it ends early.
-struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+pub struct AbortOnDrop<T>(pub tokio::task::JoinHandle<T>);
 
 impl<T> Drop for AbortOnDrop<T> {
     fn drop(&mut self) {
@@ -600,8 +599,6 @@ pub async fn run(
     } else {
         None
     };
-    ctx.provider.begin_task(task, input.writing);
-    let confirmed = gate.clone();
     let mut tally = Tally::new();
     let result = {
         let tally = &mut tally;
@@ -623,7 +620,6 @@ pub async fn run(
         ctx.let_go().await;
     }
     ctx.provider.end_task().await;
-    let result = offer_credits(&ctx, result, confirmed, &events).await;
     // A wrong guess leaves no trace.
     if !matches!(result, Ok(None)) {
         tally.close(task);
@@ -645,29 +641,6 @@ pub async fn run(
     }
     // Starts the next session early, where the provider has one to start.
     ctx.provider.prewarm(SYSTEM).await;
-}
-
-/// A task that ended because no credits are left: offers to open the page
-/// where they are bought. It stays ended, and what is said then names the
-/// other way out as well.
-async fn offer_credits(
-    ctx: &Ctx,
-    result: Result<Option<String>>,
-    mut gate: watch::Receiver<Gate>,
-    events: &mpsc::UnboundedSender<Event>,
-) -> Result<Option<String>> {
-    let out = matches!(&result, Err(e) if cloud::refusal(e) == Some(&Refusal::NoCredits));
-    if !out {
-        return result;
-    }
-    // Nobody is asked about a sentence that is not finished yet.
-    if !wait_for_go(&mut gate).await {
-        return Ok(None);
-    }
-    if ctx.confirm(events, cloud::TOP_UP.into()).await {
-        ctx.world.show(&crate::link::pricing_url(&ctx.config))?;
-    }
-    result
 }
 
 /// Has the hub notice every change for as long as this runs, and a little
@@ -987,22 +960,7 @@ async fn run_inner(
 
     for step in 1..=agent.max_steps {
         let started = Instant::now();
-        let mut outcome = loop {
-            match one_turn(ctx, task, &turns, hands, &mut gate, events).await {
-                // The provider wants the user asked before this task uses
-                // more. Nothing of the turn was done yet.
-                Err(e) if cloud::refusal(&e) == Some(&Refusal::SessionLimit) => {
-                    if !wait_for_go(&mut gate).await {
-                        return Ok(None);
-                    }
-                    if !ctx.confirm(events, cloud::GO_ON.into()).await {
-                        return Ok(Some(cloud::STAYED.into()));
-                    }
-                    ctx.provider.go_on(task);
-                }
-                outcome => break outcome?,
-            }
-        };
+        let mut outcome = one_turn(ctx, task, &turns, hands, &mut gate, events).await?;
         if outcome.aborted {
             return Ok(None);
         }
@@ -2289,111 +2247,6 @@ mod tests {
         let (_, events) = free.run().await;
         assert!(!events.iter().any(|e| matches!(e, Event::Confirm(_))));
         assert_eq!(free.performed().len(), 2);
-    }
-
-    // --- Gesit Cloud ---
-
-    use crate::providers::cloud::tests::{TOKEN, cloud as cloud_at, no, reply};
-    use crate::providers::fake;
-
-    /// A rig whose model is Gesit Cloud, at a server that gives these answers.
-    async fn cloud_rig(
-        name: &str,
-        answers: Vec<(u16, String)>,
-    ) -> (Rig, mpsc::UnboundedReceiver<String>) {
-        let (base, asked) = fake::server(answers).await;
-        let mut rig = rig(name, "true", Autonomy::Ask);
-        let ctx = Arc::get_mut(&mut rig.ctx).unwrap();
-        ctx.provider = Provider::Cloud(Box::new(cloud_at(&base, name, true)));
-        ctx.config.cloud.url = base;
-        (rig, asked)
-    }
-
-    /// Waits for the next question and answers it. Returns what was asked.
-    async fn answer_next(
-        rig: &Rig,
-        events: &mut mpsc::UnboundedReceiver<Event>,
-        yes: bool,
-    ) -> String {
-        let asked = loop {
-            if let Event::Confirm(text) = events.recv().await.expect("the task must ask") {
-                break text;
-            }
-        };
-        while !rig.ctx.answer_confirm(yes) {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        asked
-    }
-
-    #[tokio::test]
-    async fn a_task_in_the_cloud_is_held_to_the_same_questions() {
-        let batch =
-            "{\"do\":\"type\",\"text\":\"rm -rf x\"}\n{\"do\":\"key\",\"keys\":\"enter\"}\n";
-        let done = "{\"do\":\"done\",\"text\":\"Left it.\"}\n";
-        let (rig, _asked) = cloud_rig("cloud-risky", vec![reply(batch, 1), reply(done, 1)]).await;
-        let (handle, _gate, mut events) = rig.start(Gate::Go);
-        let asked = answer_next(&rig, &mut events, false).await;
-        assert!(asked.contains("rm -rf x"), "{asked}");
-        assert_eq!(handle.await.unwrap().unwrap().as_deref(), Some("Left it."));
-        assert_eq!(rig.performed().len(), 1, "typed, not run");
-    }
-
-    #[tokio::test]
-    async fn a_task_that_used_a_lot_goes_on_only_after_a_yes() {
-        let done = reply("{\"do\":\"done\",\"text\":\"finished\"}\n", 1);
-        for yes in [true, false] {
-            let name = format!("cloud-limit-{yes}");
-            let answers = vec![no(409, "session_limit"), done.clone()];
-            let (mut rig, mut asked) = cloud_rig(&name, answers).await;
-            // Running risky actions unasked is no yes to spending more.
-            Arc::get_mut(&mut rig.ctx).unwrap().config.agent.autonomy = Autonomy::Auto;
-            let (handle, _gate, mut events) = rig.start(Gate::Go);
-            let question = answer_next(&rig, &mut events, yes).await;
-            assert!(question.contains("credits"), "{question}");
-            let said = handle.await.unwrap().unwrap().unwrap();
-            assert!(!asked.recv().await.unwrap().contains("confirm_session"));
-            if yes {
-                assert_eq!(said, "finished");
-                let again = asked.recv().await.unwrap();
-                assert!(again.contains("\"confirm_session\":true"), "{again}");
-            } else {
-                assert_eq!(said, cloud::STAYED);
-                assert!(asked.try_recv().is_err(), "nothing more was asked");
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn without_credits_a_task_ends_and_the_page_to_buy_them_is_offered() {
-        for yes in [true, false] {
-            let name = format!("cloud-out-{yes}");
-            let (rig, _asked) = cloud_rig(&name, vec![no(402, "no_credits")]).await;
-            let (_gate_tx, gate) = watch::channel(Gate::Go);
-            let (tx, mut events) = mpsc::unbounded_channel();
-            let input = TaskInput {
-                text: "do it".into(),
-                attachments: vec![],
-                use_screen: false,
-                spoken: true,
-                writing: false,
-            };
-            let task = tokio::spawn(run(rig.ctx.clone(), input, gate, tx));
-            answer_next(&rig, &mut events, yes).await;
-            task.await.unwrap();
-            let end = events.recv().await.unwrap();
-            let Event::Error(text) = end else {
-                panic!("unexpected {end:?}")
-            };
-            assert!(text.contains("your own AI"), "{text}");
-            assert!(!text.contains(TOKEN), "{text}");
-            let World::Made { opened, .. } = &rig.ctx.world else {
-                unreachable!()
-            };
-            let opened = opened.lock().unwrap().clone();
-            assert_eq!(opened.len(), usize::from(yes));
-            assert!(opened.iter().all(|page| page.ends_with("/pricing")));
-        }
     }
 
     #[tokio::test]
