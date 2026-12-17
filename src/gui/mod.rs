@@ -28,7 +28,8 @@ use crate::config::{
 };
 use crate::edit::{self, Change};
 use crate::ipc::{ListenMode, Reply, Request, State};
-use crate::memory::Memory;
+use crate::memory::device::Device;
+use crate::memory::{Keep, Memory, Store};
 use crate::overlay::{Badge, Mood};
 use crate::providers::cloud::{Cloud, Me};
 use crate::providers::{catalog, harness};
@@ -1116,6 +1117,10 @@ fn load_settled() -> (Result<Config, String>, Option<String>) {
     }
 }
 
+fn store() -> Store {
+    Store::at(crate::memory::path())
+}
+
 fn open_path(path: &Path) -> Result<()> {
     crate::os::open(path).with_context(|| format!("could not open {}", path.display()))
 }
@@ -1199,8 +1204,11 @@ struct Window {
     pictures: Option<Pictures>,
     /// The microphones the system has, as they were when last looked for.
     microphones: Vec<crate::voice::Source>,
-    /// What Gesit remembers, as the file says now.
+    /// What Gesit remembers, as the files say now: of the user, of this
+    /// computer and of the applications.
     memory: Memory,
+    device: Device,
+    pages: Vec<crate::memory::Page>,
 }
 
 impl Window {
@@ -1281,6 +1289,8 @@ impl Window {
             pictures: None,
             microphones: crate::mic::sources(),
             memory: Memory::load(),
+            device: store().device(),
+            pages: store().pages(),
         }
     }
 
@@ -1357,7 +1367,7 @@ impl Window {
         }
         self.autostart = setup::autostart_on();
         self.microphones = crate::mic::sources();
-        self.memory = Memory::load();
+        self.reread_memory();
         // Credits may have been bought in the browser meanwhile.
         self.linked = link::is_linked();
         self.agreed = link::has_agreed();
@@ -1381,16 +1391,22 @@ impl Window {
     /// Changes what Gesit remembers. The next request reads the file, so
     /// nothing has to start again.
     fn remember(&mut self, change: impl FnOnce(&mut Memory)) {
-        match crate::memory::change(&crate::memory::path(), change) {
-            Ok(()) => self.notice = None,
-            Err(e) => {
-                self.notice = Some(format!(
-                    "That was not saved. {}",
-                    sentence(&format!("{e:#}"))
-                ))
-            }
-        }
+        self.remembered_as(crate::memory::change(&crate::memory::path(), change));
+    }
+
+    /// Says when something could not be kept, and shows what is kept now.
+    fn remembered_as<T>(&mut self, result: Result<T>) {
+        self.notice = result.err().map(|e| {
+            let why = sentence(&format!("{e:#}"));
+            format!("That was not saved. {why}")
+        });
+        self.reread_memory();
+    }
+
+    fn reread_memory(&mut self) {
         self.memory = Memory::load();
+        self.device = store().device();
+        self.pages = store().pages();
     }
 
     /// Writes changes to the settings file. `restart` is for settings the
@@ -2255,7 +2271,7 @@ impl Window {
         widgets::group(ui, &theme, |g| {
             g.row(
                 "Learn by itself",
-                "Lets it write down what helps next time: your name, what you prefer, words it misheard. Never passwords.",
+                "Lets it write down what helps next time: your name, what you prefer, words it misheard, how an application is used and what you asked for there. Never passwords.",
                 |ui| {
                     let mut on = config.memory.learn;
                     if widgets::toggle(ui, &theme, &mut on, "Learn by itself").changed() {
@@ -2305,9 +2321,10 @@ impl Window {
                     typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                 if entered && !self.form.fact.trim().is_empty() {
                     let fact = std::mem::take(&mut self.form.fact);
-                    self.remember(|memory| {
-                        memory.remember(&fact);
-                    });
+                    self.remembered_as(store().remember(&Keep {
+                        text: &fact,
+                        ..Keep::default()
+                    }));
                 }
             });
         });
@@ -2318,6 +2335,7 @@ impl Window {
                 }
             });
         }
+        self.of_the_computer(ui, &theme);
 
         widgets::section(ui, &theme, "Names and terms you say");
         let words = self.memory.words.clone();
@@ -2353,6 +2371,62 @@ impl Window {
                     memory.words.remove(index);
                 }
             });
+        }
+    }
+
+    /// What is remembered of this computer and of each application: files of
+    /// their own, which open in the user's editor.
+    fn of_the_computer(&mut self, ui: &mut Ui, theme: &Theme) {
+        widgets::section(ui, theme, "This computer and its applications");
+        let (mut open, mut forget) = (None, None);
+        widgets::group(ui, theme, |g| {
+            let known = self.device.line();
+            g.row(
+                "This computer",
+                if known.is_empty() {
+                    "Gesit writes down its screens and its system when it runs."
+                } else {
+                    &known
+                },
+                |ui| {
+                    if !known.is_empty()
+                        && widgets::button(ui, theme, Kind::Plain, "Open").clicked()
+                    {
+                        open = Some(store().device_file());
+                    }
+                },
+            );
+            if self.pages.is_empty() {
+                g.fact(
+                    "No application yet",
+                    "What Gesit learns about one, and what it did there, is kept in a file for each.",
+                    |_| {},
+                );
+            }
+            for page in &self.pages {
+                let app = &page.app;
+                let mut note = app.counts();
+                if !app.about.is_empty() {
+                    note = format!("{} ({note})", app.about);
+                }
+                g.row(&app.name, &note, |ui| {
+                    if widgets::button(ui, theme, Kind::Plain, "Forget").clicked() {
+                        forget = Some(page.file.clone());
+                    }
+                    if widgets::button(ui, theme, Kind::Plain, "Open").clicked() {
+                        open = Some(page.file.clone());
+                    }
+                });
+            }
+        });
+        if let Some(file) = open
+            && let Err(e) = open_path(&file)
+        {
+            self.notice = Some(sentence(&format!("{e:#}")));
+        }
+        if let Some(file) = forget {
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            self.remembered_as(store().forget_app(&name));
         }
     }
 

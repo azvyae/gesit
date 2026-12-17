@@ -1,4 +1,4 @@
-// `node --test companion/`
+// `node --test companion/*.test.js`
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 require("./browser/rules.js");

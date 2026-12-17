@@ -109,7 +109,7 @@ pub async fn plan(ctx: &Arc<Ctx>, name: &str, arguments: &Value) -> Result<Work>
             quiet(step("open", arguments)?)
         }
         "remember" => {
-            let given = ["text", "words"].iter().any(|name| {
+            let given = ["text", "words", "about"].iter().any(|name| {
                 !arguments[*name]
                     .as_str()
                     .unwrap_or_default()
@@ -117,26 +117,40 @@ pub async fn plan(ctx: &Arc<Ctx>, name: &str, arguments: &Value) -> Result<Work>
                     .is_empty()
             });
             if !given {
-                bail!("give text, words or both");
+                bail!("give text, words or, with app, about");
             }
             quiet(step("remember", arguments)?)
         }
         "forget" => quiet(json!({"do": "forget", "text": needed(arguments, "text")?})),
-        "apps" | "recall" => {
-            let (ctx, apps) = (ctx.clone(), name == "apps");
-            let about = arguments["about"].as_str().unwrap_or_default().to_string();
-            let lines = tokio::task::spawn_blocking(move || {
-                if apps {
-                    ctx.world.apps().into_iter().map(|app| app.name).collect()
-                } else {
-                    crate::memory::Store::at(ctx.world.memory_file()).recall(&about)
-                }
+        "apps" => {
+            let ctx = ctx.clone();
+            let apps = tokio::task::spawn_blocking(move || ctx.world.apps()).await?;
+            let names: Vec<String> = apps.into_iter().map(|app| app.name).collect();
+            words(match names.is_empty() {
+                false => names.join("\n"),
+                true => "No installed applications were found.".into(),
+            })
+        }
+        "recall" => {
+            let given = |name: &str| arguments[name].as_str().unwrap_or_default().to_string();
+            let (about, app) = (given("about"), given("app"));
+            let detail = arguments["detail"] == true;
+            let (front, view) = ctx.in_view().await;
+            let ctx = ctx.clone();
+            let found = tokio::task::spawn_blocking(move || {
+                ctx.world.memory().recall(&crate::memory::Question {
+                    about: &about,
+                    app: &app,
+                    detail,
+                    counted: ctx.config.memory.learn,
+                    front: front.as_ref(),
+                    view: Some(&view),
+                })
             })
             .await?;
-            words(match (lines.is_empty(), name) {
-                (false, _) => lines.join("\n"),
-                (true, "apps") => "No installed applications were found.".into(),
-                (true, _) => "Nothing is remembered about that.".into(),
+            words(match found.is_empty() {
+                false => found,
+                true => "Nothing is remembered about that.".into(),
             })
         }
         _ => bail!("there is no tool called \"{name}\""),

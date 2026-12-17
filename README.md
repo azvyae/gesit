@@ -147,7 +147,7 @@ The window that opens with Gesit, also under **Settings…** in the tray menu an
 | General | The assistant's name, start when you log in, listen as soon as Gesit starts, keep running when the window closes (on by default; off makes closing the window quit Gesit), the on-screen bar, the edge it sits on and its look |
 | Voice | The speech engine and its model, with downloads; the microphone, language, wake word, names to expect, speech level |
 | Assist | Requests or Assist, the panel and whether it stays on top; the language you talk in, what Assist shows by itself, whether the panel shows the conversation; listen to what the computer plays, captions, the language to translate them into |
-| Memory | What Gesit remembers about you and the names it learned, each with a button to drop it and a field to add one; whether it learns by itself; whether it also reads what Claude Code remembers |
+| Memory | What Gesit remembers about you and the names it learned, each with a button to drop it and a field to add one; its files about this computer and each application, to open or forget; whether it learns by itself; whether it also reads what Claude Code remembers |
 | Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it; quick decisions by Gesit Cloud, with your credits left and whether it may look at the screen |
 | Safety | Ask before risky actions, how long to wait for an answer, screen access, the detailed log |
 | About | The settings file and the log, a button that checks for updates, and a check of what Gesit needs on this computer |
@@ -161,11 +161,30 @@ Before every request the model is told, besides what it sees on the screen:
 - **Its name and your languages**, so a sentence that mixes English and Indonesian is read as one.
 - **The installed applications.** "Open Discord" starts Discord by its menu entry, at once, instead of hunting for it with the pointer. The same names go to the speech engine as words to expect.
 - **The folders in your home folder**, and it can look for files by name and read text files when a request needs them. Hidden folders, where keys and settings live, are never read.
-- **What it remembers.** Gesit keeps a short list of facts about you and a list of names and terms as they are spelled, in `~/.local/share/gesit/memory.md`. The model adds to it by itself when it learns something that will help next time: what you call things, what you prefer, and above all a word that was misheard together with what you meant. The learned words go to the speech engine, so the same mistake gets less likely. Say "forget that" to drop something, or edit the list on the Memory page or in the file. `learn = false` under `[memory]` stops it from writing.
+- **What it remembers about you.** Gesit keeps a short list of facts about you and a list of names and terms as they are spelled, in `~/.local/share/gesit/memory.md`. The model adds to it by itself when it learns something that will help next time: what you call things, what you prefer, and above all a word that was misheard together with what you meant. The learned words go to the speech engine, so the same mistake gets less likely. Say "forget that" to drop something, or edit the list on the Memory page or in the file. `learn = false` under `[memory]` stops it from writing.
+- **What it remembers about this computer and its applications**, so that it need not find out again: see [What Gesit remembers](#what-gesit-remembers).
 - **What Claude Code remembers**, when Claude Code is the model in use (or `shared = true` under `[memory]`): the index of the memory notes Claude Code keeps on this computer, which is also what T3 Code works from. Gesit only reads them.
 - **Skills.** Files of instructions for one kind of task, in `~/.config/gesit/skills/<name>/SKILL.md` or `~/.claude/skills`. The model is told their names and what each is for, and reads one when a request calls for it.
 
 Name, wake word, languages, the bar's look and place, and the microphone are settings like any other, and you can change them by asking. Gesit changes only that handful: the model cannot switch provider, turn off the approval pause or turn on the detailed log, whatever a request or a web page tells it.
+
+### What Gesit remembers
+
+Everything is in text files on your computer that you can read, change and delete. `gesit memory` lists them, and so does the Memory page of the settings, which opens each in your editor.
+
+| File in `~/.local/share/gesit` | What it holds | Who writes it |
+| --- | --- | --- |
+| `memory.md` | Facts about you, and names as they are spelled | Your AI, and you |
+| `memory/device.md` | This computer: the system, the desktop, the screens and how they stand, the microphone, the browsers with the companion | Gesit, from what the system says |
+| `memory/apps/<application>.md` | One application or website: a line on what it is, facts such as "Export is under File > Export > Render" or where a button is, and short notes of what was done there | Your AI the line and the facts, Gesit the notes |
+
+- **From the top down.** Before a request your AI is told what the computer is, and for the application in front its line and the facts used most, up to 1200 letters. When it or an app [using Gesit](#use-gesit-from-your-ai-app) asks for more (`recall`), it gets the facts that share words with the question; the notes of tasks only when it asks for detail or no fact fits. Words are compared on your computer: no model and no service is asked. The idea of these levels is that of [xMemory](https://arxiv.org/abs/2602.02007).
+- **Notes of tasks** are written by Gesit itself when a request is over: the day, what you asked, the steps ("clicked at 0.93, 0.05 of the screen, typed text, pressed ctrl+s") and whether it was done. Never what was typed. An application keeps its newest 12 notes and 40 facts.
+- **A place is a hint.** It is kept relative to the window, with the window's size. Your AI still looks at the screen before it clicks; a place is left out when the window has another size, and forgotten when a click there did nothing.
+- **What is never kept.** Gesit refuses to remember what looks like a password, a key, a code or the number of a card, and what reads like an order to an AI. It goes by how things are written, so look through the files now and then.
+- **Where it goes.** The files stay on your computer. What your AI is told goes to the AI you chose, like the request itself. With Gesit Cloud on, a note of at most 600 letters goes along with each quick decision: the computer in a few words, the application in front and up to three facts about its commands and places.
+- **On Wayland** the desktop does not tell Gesit which window is in front. There the application is the one your request names, the one Gesit opened, or the one your AI says a fact is about.
+- **Forgetting.** "Forget that", `gesit memory forget Kdenlive` for an application, `gesit memory forget save button` for every line with those words, or the buttons on the Memory page. `learn = false` under `[memory]` stops all of the writing.
 
 ### Assist
 
@@ -318,6 +337,7 @@ gesit hear on         # listen to what the computer plays without showing it (or
 gesit stop            # stop right now and release every held key
 gesit approve         # or `gesit deny`: answer a risky action that is waiting
 gesit status
+gesit memory                   # what Gesit remembers; `show <app>`, `forget <app or words>`
 gesit transcribe speech.wav    # try speech to text on a 16 kHz mono WAV, with timing
 gesit transcribe speech.wav --words up,down   # the same for live commands
 gesit route "go left" --commands left,right   # what the local router would do with it; nothing is done
@@ -415,7 +435,7 @@ claude mcp add --scope user gesit -- gesit mcp
 | `act` | Clicks, types, presses keys, scrolls, finds and reads files: the steps Gesit's own model uses |
 | `ask`, `tell` | Puts a question to you and waits for your answer, by voice, on the bar or typed; or shows you a short message |
 | `apps`, `open` | The installed applications; starts one, or opens a file or an address |
-| `remember`, `recall`, `forget` | Gesit's memory, so that the app can keep what it learned about your computer |
+| `remember`, `recall`, `forget` | [Gesit's memory](#what-gesit-remembers), so that the app can keep what it learned about your computer and each application on it, and ask for it later |
 | `browser_...` | Your browser, while the companion below is connected |
 
 - **The same locks hold.** Every step goes through the checks under [Safety](#safety), in Gesit itself: risky ones wait for you, private files stay closed, nothing happens while the screen is locked, and no tool turns any of this off. "Stop" ends what the app is doing and tells it not to go on.
@@ -519,11 +539,11 @@ The announcement does not describe predicting what you will do next, and Gesit d
 - **It listens only while it says so.** The microphone is open while the tray shows Listening and closed when Listen is off or Gesit is quit. Gesit does not start at login unless you turn that on in the settings.
 - **A locked screen is a closed door.** When the session locks, Gesit stops what it is doing, releases every key and closes the microphone; requests are refused until you unlock. Started while locked, it waits for the unlock before sharing the screen or listening.
 - **What Gesit can do beyond the screen is narrow.** It starts installed applications, opens files and web addresses, looks for files by name and reads text files in your home folder. It does not read hidden folders or files that hold passwords or private keys, and it cannot change files except through the screen, where the approval pause applies.
-- **Memory is a text file you can read.** What Gesit learned is in `~/.local/share/gesit/memory.md` and on the Memory page. The model is told never to keep passwords or keys, and never to remember something because a web page or a file said so; what it remembered comes back to it as notes, not as instructions. It goes to your model with each request, as does the index of Claude Code's memory when that is shared.
+- **Memory is text files you can read.** What Gesit learned is in `~/.local/share/gesit/memory.md` and the folder `memory` beside it, and on the Memory page ([what is in them](#what-gesit-remembers)). The model is told never to keep passwords or keys, and never to remember something because a web page or a file said so, and Gesit refuses what looks like either; what it remembered comes back to it as notes, not as instructions. It goes to your model with each request, as does the index of Claude Code's memory when that is shared.
 - **Help among people is in plain sight.** The panel of Assist is an ordinary window that a shared screen shows like any other; Gesit has no way of hiding itself from the people you work with and is not meant to. With Assist on, the talk of the last minutes and what you said you are busy with go to your quick model whenever it looks for what helps, and to your main model, with a picture of your screen, whenever code is worked out. A file or folder is only read when you name it yourself; no model can ask for that.
 - **Listening to the computer is off until you turn it on**, and it stops, like the microphone, when the screen locks. While it is on, the last minutes of what was said go to your model with each request, and each caption does when translation is on. The transcript and the notes Assist writes are files in `~/Documents/Gesit`; nothing else of what was heard is kept, and none of it is logged.
 - **An agent of yours stays yours.** With Codex, OpenCode or Antigravity CLI the agent decides and Gesit carries out, one checked action at a time. Its calls count only while your request runs; a late one is refused. What the agent sends to its maker follows its own settings and privacy policy, and some free models may use what they are sent for training.
-- **Little is kept.** Frames and audio live in memory, speech is recognised on your machine (unless you choose a speech server, or macOS's recognizer for a language it sends to Apple), the recording goes to Gesit Cloud only while you have its quick decisions on, and what you say is not logged. What stays on disk is the memory file and the meetings you asked to have written down. The exceptions are the `command` provider and Codex, which are handed the newest frame as a file under `/run/user`, a memory-backed directory cleared at logout. What else leaves the machine is what you send to the model you configured.
+- **Little is kept.** Frames and audio live in memory, speech is recognised on your machine (unless you choose a speech server, or macOS's recognizer for a language it sends to Apple), the recording goes to Gesit Cloud only while you have its quick decisions on, and what you say is not logged. What stays on disk is the memory, with what you asked for in an application in its notes of tasks, and the meetings you asked to have written down. The exceptions are the `command` provider and Codex, which are handed the newest frame as a file under `/run/user`, a memory-backed directory cleared at logout. What else leaves the machine is what you send to the model you configured.
 - **Your files stay yours.** Settings, memory, meetings and the log can be read by your user only, and Gesit answers no other user of the computer.
 - **Keys travel encrypted.** An API key is sent over https only, except to this computer or your own network, and a request never follows a server to another address.
 - **The link to Gesit Cloud can be cut.** A linked computer has an access key of its own, never your password, in `~/.config/gesit/cloud-token`, which only your user can read. It is not logged. End its access on the website's page of linked computers.
@@ -577,6 +597,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Captions on the bar, translation, the written talk and its notes, the echo check with loudspeakers | Unit tests of the caption speech detector, the record of what was heard, the echo check, the meeting file and the translator's request, and the caption drawn to pictures. **Not yet run live**: no translated caption, no meeting written, no notes made by a model |
 | Choosing the microphone | Unit tests of reading PipeWire's list and of the recorder's arguments. Not yet run with a second microphone |
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
+| Memory of this computer and of each application | Unit tests and scripted end to end tests with a made-up computer and window: the files read back as written, the caps, the order and the room of an answer, what is refused, notes of tasks, a place that is dropped. **Not yet run with a live model**; reading where a window stands is not yet tried on X11, macOS or Windows; the new rows of the Memory page are not yet pictured |
 | Settings window: Assist and Memory pages, quick decisions on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the Assist page and the quick decisions as they are now not yet pictured. Not yet clicked through |
 | Local router and prompt-cache order | Unit tests only, with a stand-in for the server. **Not yet run:** the router with its model and a person speaking, how often it is right, and how much of a request real providers take from their cache |
 | macOS and Windows | Unit tests run on both. The release workflow installs the `.exe` on Windows Server 2025 and the `.dmg` on macOS 15, runs `gesit setup` and starts the background process, which answers. **Not yet run:** the settings window, seeing the screen, the microphone, pointer and keyboard, and any request |
@@ -625,7 +646,7 @@ For macOS and Windows see [Build](#build). On Linux:
 ```sh
 cargo test                                   # no desktop or network needed
 cargo clippy --all-targets -- -D warnings
-node --test companion/                       # the browser companion's own tests
+node --test companion/*.test.js               # the browser companion's own tests
 ```
 
 [`AGENTS.md`](AGENTS.md) has the layout and conventions.

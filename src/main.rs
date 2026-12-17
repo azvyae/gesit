@@ -186,6 +186,12 @@ Usage:
                             whether you agree and opens your browser
   gesit cloud status        your credits left
   gesit cloud disconnect    forget the link
+  gesit memory              what Gesit remembers: how much about you, what this
+                            computer is, and the applications it has notes of
+  gesit memory show <app>   the notes of one application, and their file
+  gesit memory forget <app | words>
+                            drop everything about an application of that name,
+                            or else every line with all of these words in it
   gesit doctor              check that everything Gesit needs is here
   gesit update              look whether there is a newer Gesit, and newer
                             versions of the AI apps on this computer; it says
@@ -250,6 +256,8 @@ enum Command {
     /// Plays the on-screen bar's moments on the real screen.
     OverlayDemo,
     Doctor,
+    /// Shows what is remembered, or drops some of it.
+    Memory(memory::Wanted),
     /// Looks for newer versions, and only says what it found.
     Update,
     /// The tool an agent reaches the desktop with, for one request.
@@ -431,6 +439,15 @@ fn parse_args(args: &[String]) -> Result<Command> {
             _ => bail!("cloud takes connect, status or disconnect"),
         },
         "doctor" => Ok(Command::Doctor),
+        "memory" => {
+            let what = rest.get(1..).unwrap_or_default().join(" ");
+            Ok(Command::Memory(match rest.first().map(String::as_str) {
+                None => memory::Wanted::List,
+                Some("show") if !what.is_empty() => memory::Wanted::Show(what),
+                Some("forget") if !what.is_empty() => memory::Wanted::Forget(what),
+                _ => bail!("memory takes nothing, show <app> or forget <app or words>"),
+            }))
+        }
         "update" if rest.is_empty() => Ok(Command::Update),
         "update" => bail!("update takes nothing: it only looks, and installs nothing"),
         "transcribe" => {
@@ -885,6 +902,7 @@ fn run(command: Command) -> Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Memory(wanted) => memory::command(&wanted)?,
         Command::Update => update::command()?,
         Command::Daemon => {
             // Two workers: the daemon waits on I/O almost all the time.
@@ -1012,6 +1030,24 @@ mod tests {
             panic!("expected ask")
         };
         assert_eq!(text, "type -5 in the box");
+    }
+
+    #[test]
+    fn memory_is_listed_shown_and_forgotten() {
+        use memory::Wanted;
+        let wanted = |line: &str| parse_args(&args(line)).map_err(drop);
+        assert_eq!(wanted("memory"), Ok(Command::Memory(Wanted::List)));
+        assert_eq!(
+            wanted("memory show Google Chrome"),
+            Ok(Command::Memory(Wanted::Show("Google Chrome".into())))
+        );
+        assert_eq!(
+            wanted("memory forget Kdenlive"),
+            Ok(Command::Memory(Wanted::Forget("Kdenlive".into())))
+        );
+        for wrong in ["memory show", "memory forget", "memory drop x"] {
+            assert_eq!(wanted(wrong), Err(()), "{wrong}");
+        }
     }
 
     #[test]
