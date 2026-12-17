@@ -230,6 +230,61 @@ impl Memory {
     }
 }
 
+/// What can be done with the memory, whoever asks: Gesit's own model or an AI
+/// app. What it is kept in is nobody else's business.
+pub struct Store(PathBuf);
+
+/// What [`Store::remember`] kept of what it was given.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kept {
+    Fact,
+    Words,
+    /// All of it was known already, or said nothing.
+    Nothing,
+}
+
+impl Store {
+    pub fn at(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    /// Keeps a fact, and how names and terms are spelled.
+    pub fn remember(&self, fact: &str, words: &str) -> Result<Kept> {
+        let (fact, words) = change(&self.0, |memory| {
+            (memory.remember(fact), memory.learn(words))
+        })?;
+        Ok(match (fact, words) {
+            (true, _) => Kept::Fact,
+            (false, 0) => Kept::Nothing,
+            (false, _) => Kept::Words,
+        })
+    }
+
+    /// What is remembered, newest last: everything, or what has one of the
+    /// words of `about` in it.
+    pub fn recall(&self, about: &str) -> Vec<String> {
+        let memory = Memory::load_from(&self.0);
+        let wanted = key(about);
+        let wanted: Vec<&str> = wanted.split(' ').filter(|word| word.len() > 2).collect();
+        let mut found = memory.facts;
+        if !memory.words.is_empty() {
+            found.push(format!("Spelled so: {}", memory.words.join(", ")));
+        }
+        if !wanted.is_empty() {
+            found.retain(|line| {
+                let line = key(line);
+                line.split(' ').any(|word| wanted.contains(&word))
+            });
+        }
+        found
+    }
+
+    /// Drops what has all the words of `what` in it, and says what that was.
+    pub fn forget(&self, what: &str) -> Result<Vec<String>> {
+        change(&self.0, |memory| memory.forget(what))
+    }
+}
+
 /// Changes the memory file under the lock and writes it back. Returns what
 /// the change returned.
 pub fn change<T>(path: &Path, change: impl FnOnce(&mut Memory) -> T) -> Result<T> {
@@ -323,6 +378,25 @@ pub fn shared_note(dirs: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_kept_is_recalled_by_its_words_and_dropped() {
+        let dir = std::env::temp_dir().join(format!("gesit-store-{}", std::process::id()));
+        let store = Store::at(dir.join("memory.md"));
+        assert_eq!(store.recall(""), Vec::<String>::new());
+        let fact = "In the tax application the year is chosen first";
+        assert_eq!(store.remember(fact, "").unwrap(), Kept::Fact);
+        assert_eq!(store.remember(fact, "").unwrap(), Kept::Nothing);
+        assert_eq!(store.remember("", "Coretax").unwrap(), Kept::Words);
+        store.remember("Photos are in ~/Pictures", "").unwrap();
+        assert_eq!(store.recall("how does the TAX site work"), [fact]);
+        assert_eq!(store.recall("blender"), Vec::<String>::new());
+        assert_eq!(store.recall(" ").len(), 3);
+        assert_eq!(store.recall("coretax"), ["Spelled so: Coretax"]);
+        assert_eq!(store.forget("tax year").unwrap(), [fact]);
+        assert_eq!(store.recall("").len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_quick_note_is_about_the_application_in_front_and_the_computer() {
