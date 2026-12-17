@@ -882,29 +882,64 @@ footer .mark g {
     font-size: clamp(1.25rem, 2vw, 1.5rem);
     letter-spacing: -0.01em;
 }
+.joke .strip {
+    margin-top: 22px;
+    overflow: hidden;
+    position: relative;
+}
 .joke ul {
+    --space: clamp(24px, 4vw, 56px);
     display: flex;
     flex-wrap: wrap;
-    font: 850 clamp(1.375rem, 2.4vw, 2rem) / 1.1 var(--display);
+    font: 850 clamp(1.375rem, 2.4vw, 2rem) / 1.2 var(--display);
     font-stretch: 116%;
-    gap: 12px clamp(24px, 4vw, 56px);
+    gap: 12px var(--space);
     justify-content: center;
     letter-spacing: -0.02em;
-    margin-top: 22px;
+    padding-inline: calc(var(--space) / 2);
 }
 .joke li {
     align-items: center;
     display: inline-flex;
+    flex: none;
     gap: 0.4em;
 }
 .joke .logo {
     height: 1em;
     width: 1em;
 }
-.joke p {
-    font-size: 1rem;
-    margin: 24px auto 0;
-    max-width: 68ch;
+.joke button {
+    background: none;
+    border: 0;
+    cursor: pointer;
+    inset: 0;
+    position: absolute;
+    width: 100%;
+}
+.joke button:focus-visible {
+    outline-offset: -3px;
+}
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+    .joke .strip {
+        display: flex;
+    }
+    .joke ul {
+        flex: none;
+        flex-wrap: nowrap;
+        min-width: 100%;
+    }
+    .joke .moving ul {
+        animation: pass 32s linear infinite;
+    }
+    .joke .moving:hover ul,
+    .joke .moving:has([aria-pressed="true"]) ul {
+        animation-play-state: paused;
+    }
+}
+@keyframes pass {
+    to {
+        transform: translateX(-100%);
+    }
 }
 
 .use {

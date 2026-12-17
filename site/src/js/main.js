@@ -4,3 +4,4 @@ import "./demos.js";
 import "./film.js";
 import "./downloads.js";
 import "./feedback.js";
+import "./joke.js";
