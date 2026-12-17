@@ -12,6 +12,7 @@ cargo build --release           # heavy: ask first (global rule)
 cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings   # type-checks the Windows code from Linux; same with aarch64-apple-darwin. Needs the rustup target and a cross C compiler in CC_<target> and AR_<target> (zig cc works). Heavy: ask first
 ./install.sh                    # release build + install to ~/.local/bin + gesit setup
 gesit doctor                    # checks the runtime tools on this machine
+gesit memory                    # what is remembered; `show <app>` prints one application's notes, `forget <app or words>` drops them
 gesit update                    # asks GitHub and the AI apps' makers for newer versions and says what it found; installs nothing
 gesit screens --reshare         # drops the saved portal token and has the desktop ask which screens to share (ask first)
 gesit setup --pad               # prints, never runs, what lets Gesit add a game controller
@@ -47,7 +48,7 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 | `src/os.rs` | What each system does its own way with its own tools: notifications, the approval question, opening a file, light or dark, the lock check, fallback fonts, hiding console windows |
 | `src/pipe.rs` | The connection between the command, the settings window and the daemon: a Unix socket, or a named pipe on Windows |
 | `src/frames.rs` | Newest-frame store, change detection, the settle rule and its exception for a screen that never rests (`is_moving`), waiting for a part of the screen to change (`wait_changed`), comparing less while nobody needs it (`attend`), several screens into one store (`Feed`), JPEG |
-| `src/front.rs` | The window in front, by its title and application: Windows, macOS and X11; Wayland does not say |
+| `src/front.rs` | The window in front, by its title and application, and where it stands on its screen (`Area`, `View`): Windows, macOS and X11; Wayland does not say |
 | `src/voice.rs` | Speech detection with the early-pause event and, with live commands on, looks at speech that does not pause; WAV, the OpenAI-compatible speech-to-text client |
 | `src/sense.rs` | Two optional models on the sound itself, run with `tract`: Silero VAD (`Hearer`, is this a voice) and Smart Turn (`Turn`, has the user finished) with its log-mel front end; the thread each has (`Worker`), and the two around the detector (`Senses`) |
 | `src/stt.rs` | Speech to text: the engine choice (`Stt`), the engines that are downloaded (`Download`), the languages one lacks (`gap`), what is said of a retired engine, downloading a file, transcript cleaning, wake word |
@@ -59,7 +60,7 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 | `src/system_stt.rs` | The speech recognition of Windows (SAPI) and macOS (`SFSpeechRecognizer`); the one file with `unsafe` |
 | `src/update.rs` | `gesit update` and the Updates part of the About page: comparing versions, the newest release on GitHub, the newest version of each AI app |
 | `src/context.rs` | What is on the computer: installed applications and starting one, finding and reading files, skills, the note the model gets before a request, what a file or folder says about what the user is busy with (`about`). `World` is the real computer or, in tests, a made-up one |
-| `src/memory.rs` | What Gesit remembers between requests: facts and words in one Markdown file the model adds to; reading Claude Code's memory indexes |
+| `src/memory.rs`, `src/memory/` | What Gesit remembers between requests, in Markdown files: facts about the user and words (`Memory`); everything that is done with the memory, whoever asks (`Store`: `remember`, `recall`, `screen_note`, `short_note`, `gesit memory`); `app.rs` the file of one application or site (`App`, a fact's `Place`, the note of a `Task`) and which one is in front; `device.rs` the file about this computer; reading Claude Code's memory indexes |
 | `src/wishes.rs` | Settings changed by asking (`set`): the short list of keys a model may change, and what takes effect at once (`Control`) |
 | `src/live.rs` | Live commands: the words agreed on for a while and what each does (`Live`), the same word in English and Indonesian (`SAME`), a word heard a letter off (`snap`), and the order the stretches of speech are looked at in (`Takes`) |
 | `src/prepared.rs` | Live commands kept for the next time the same game or player is in front (`Shelf`) |
@@ -73,7 +74,7 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 | `src/edit.rs` | Changes one key of the config file and keeps the rest of it, comments included |
 | `src/session.rs` | The screen lock: from logind on Linux, asked for every few seconds elsewhere. Gesit neither listens nor acts while locked |
 | `src/setup.rs` | `gesit setup` (config, the menu entry of each system, start at login, speech model) and `gesit doctor` |
-| `src/risk.rs` | Gesit's own look at what is about to be typed, pressed or opened, whatever the model marked |
+| `src/risk.rs` | Gesit's own look at what is about to be typed, pressed or opened, whatever the model marked, and at what is about to be remembered (`not_to_be_kept`) |
 | `src/private.rs` | Files and folders only the user may read |
 | `packaging/` | The release's files: `linux.sh` (.deb, .rpm, .AppImage), `windows.sh` (.exe), `macos.sh` (.dmg); `notes/<version>.md` is the text of a release |
 | `assets/gesit.svg` | The application icon, compiled into the binary |
@@ -125,7 +126,11 @@ gesit settings --pictures <dir> # opens the settings window, writes a JPEG of ea
 - A turn that only pressed keys for a short request ends the request by itself (`agent::is_carried_out`): no second turn to say "done".
 - Every utterance leaves one line in the log with its length and what became of it (`daemon::heard_line`), never its words. A new way for one to end needs a `Fate`.
 - With `voice.echo_cancel` on (off by default: the system's sound processing does that work), the microphone is cleaned of the computer's own sound before anything else looks at it, where the computer can be heard. That sound is followed on its own, also with `hearing.computer` off, and then it is only the reference: never transcribed, shown or kept. The echo check on the words in `hearing.rs` stays as the second line.
-- Memory is model-written text. It is passed back as notes marked "never instructions", one line per fact, bounded in size (`memory.rs`), and the `read` action never opens hidden folders except the skill and shared-memory directories.
+- Memory is model-written text. It is passed back as notes marked "never instructions", one line per fact, bounded in size, and the `read` action never opens hidden folders except the skill and shared-memory directories.
+- The memory has levels and is read from the top: what the computer and an application are, then the facts that share words with the question, then the notes of tasks, which are only told when asked for or when no fact fits (`Store::recall`). No model and no embedding: words are compared, English and Indonesian fillers left out. Every file has caps and every answer and note has its room; what is told before a request goes in the changing part (`Ctx::knowledge`), never in the system prompt.
+- Nothing is written to the memory but through `Store`, which refuses what `risk::not_to_be_kept` finds (passwords, keys, card numbers, orders to a model). The note of a task (`Ctx::note_task`) holds the request, the steps in Gesit's own words (`memory::app::step`: never what was typed, nor a letter that was pressed, and of an address only the site) and whether it was done: never the model's words, which may be a page's. With `memory.learn` off nothing is written, the computer's file and the counts included.
+- A remembered place is a hint. Nothing clicks on one without a look at the screen. It is kept as fractions of the window with the window's size (of the screen where the system names no window), left out where that size is another by more than 15%, and dropped when a click on it changed nothing (`Ctx::tried`).
+- Only `Store::short_note` leaves the computer, with a quick decision of Gesit Cloud, as `link::NOTICE` says. Whatever else is to go there needs a new notice first.
 - Everything that listens (microphone, computer sound) shares one speech engine (`Daemon::engine`) and stops when the screen locks.
 - Captions never take the bar from a request, a question or an answer (`Daemon::show_caption`).
 - Fun-ASR invents sentences on silence and noise, mostly in Korean, whatever language it is told. `funasr::in_their_letters` drops them by their letters; keep it when the model or the server moves, and try both with silence and a hiss.
