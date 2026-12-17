@@ -29,9 +29,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Kebijakan privasi",
             title: "Kebijakan privasi Gesit, aplikasi dan situsnya",
             description:
-                "Aplikasi Gesit jalan tanpa akun dan tanpa pelacak. Ini yang tetap di komputermu, yang dikirim ke AI pilihanmu, dan yang beda kalau kamu pakai Gesit Cloud.",
+                "Aplikasi Gesit jalan tanpa akun dan tanpa pelacak. Ini yang tetap di komputermu, yang dikirim ke AI yang kamu pakai, dan yang diterima Gesit Cloud kalau nyala.",
             h1: "Kebijakan privasi",
-            lead: "Kalau kamu pakai AI-mu sendiri, pembuat Gesit nggak nerima data dari aplikasi ini. Nggak ada akun, nggak ada pelacak, dan nggak ada server milik kami di tengahnya. Kalau kamu milih Gesit Cloud yang berbayar, kamu perlu akun dan permintaanmu lewat server Gesit Cloud.",
+            lead: "Selama Gesit Cloud mati, pembuat Gesit nggak nerima data dari aplikasi ini. Nggak ada akun, nggak ada pelacak, dan nggak ada server milik kami di tengahnya. Gesit Cloud itu tambahan berbayar yang nggak wajib. Dia butuh akun, dan selama nyala dia nerima rekaman yang kamu ucapin buat keputusan cepat.",
             sections: [
                 {
                     h2: "Siapa yang bertanggung jawab",
@@ -42,24 +42,27 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Yang tetap di komputermu",
                     p: [
-                        "Suara dari mikrofon diubah jadi teks di komputermu sendiri pakai mesin suara bawaan. Rekamannya nggak disimpan.",
-                        "Pengaturan, ingatan Gesit, kunci API, dan catatan rapat disimpan sebagai file di folder penggunamu. File itu bisa kamu baca, ubah, dan hapus kapan aja.",
-                        "Apa yang kamu omongin nggak dicatat ke log, kecuali kamu sendiri nyalain log detail buat nyari masalah.",
+                        "Suara dari mikrofon diubah jadi teks di komputermu sendiri, dan rekamannya nggak disimpan. Ada tiga hal yang bikin suaranya keluar dari komputer, dan semuanya kamu sendiri yang nyalain. Pertama Gesit Cloud, yang dijelasin di bawah. Kedua server suara yang kamu pilih. Ketiga pengenal suara bawaan macOS, yang buat beberapa bahasa pakai server Apple.",
+                        "Pengaturan, ingatan Gesit, kunci API, dan catatan rapat disimpan sebagai file di folder penggunamu. File itu bisa kamu baca, ubah, dan hapus kapan aja. File ingatannya berisi catatan tentang kamu, komputermu, dan tiap aplikasi, termasuk apa yang pernah kamu minta di aplikasi itu.",
+                        "Pendamping browser dan server MCP, yaitu sambungan ke aplikasi AI-mu, cuma jalan di komputermu. Keduanya nggak ngirim apa pun ke pembuat Gesit.",
+                        "Omonganmu nggak dicatat ke log, kecuali kamu sendiri nyalain log detail buat nyari masalah.",
                     ],
                 },
                 {
-                    h2: "Yang dikirim ke AI pilihanmu",
+                    h2: "Yang dikirim ke AI yang kamu pakai",
                     p: [
-                        "Buat ngerjain permintaan, Gesit nerusin beberapa hal ke AI yang kamu pilih di pengaturan. Isinya teks permintaanmu, gambar layar, isi ingatan Gesit, daftar aplikasi, nama folder di folder home, dan isi file teks yang dibutuhin.",
-                        "Kalau kamu nyalain fitur dengerin suara komputer atau mode rapat, teks obrolan beberapa menit terakhir ikut dikirim. Dua fitur itu mati sampai kamu nyalain.",
+                        "Buat ngerjain permintaan, Gesit nerusin beberapa hal ke AI yang kamu pilih di pengaturan. Isinya teks permintaanmu, gambar layar, bagian ingatan Gesit yang nyambung, daftar aplikasi, nama folder di folder home, dan isi file teks yang dibutuhin.",
+                        "Kalau permintaannya kamu tulis di aplikasi AI yang pakai Gesit, aplikasi itu nerima apa yang dia minta dari Gesit. Misalnya gambar layar, isi file, atau catatan dari ingatan Gesit. Kalau pendamping browsernya dipakai, teks halaman di tab yang kamu kasih juga ikut.",
+                        "Kalau kamu nyalain fitur dengerin suara komputer atau Assist, teks obrolannya ikut dikirim. Dengan Assist, isi file atau folder yang kamu kasih juga ikut. Dua fitur itu mati sampai kamu nyalain.",
                         "Setelah sampai di sana, data itu ngikutin kebijakan privasi penyedia AI tersebut. Beberapa model gratis bisa makai kiriman buat melatih modelnya, jadi cek dulu aturannya sebelum ngerjain hal yang rahasia. Kalau modelnya jalan lokal, semua itu nggak keluar dari komputermu.",
                     ],
                 },
                 {
-                    h2: "Kalau kamu pilih Gesit Cloud",
+                    h2: "Kalau kamu nyalain Gesit Cloud",
                     p: [
-                        "Gesit Cloud itu layanan berbayar yang terpisah dan mati sampai kamu sendiri yang nyambungin. Sebelum disambungin, aplikasinya nunjukin dulu apa aja yang bakal dikirim dan nunggu kamu setuju.",
-                        "Sesudah itu, yang tertulis di bagian sebelumnya dikirim ke Gesit Cloud, lalu ke penyedia AI-nya. Gambar layar ikut kalau tugasnya perlu lihat layar. Server Gesit Cloud nggak nyimpen isi kiriman itu. Suaramu sendiri tetap diubah jadi teks di komputermu. Waktu nyambungin, nama komputer dan sistemnya ikut dikirim.",
+                        "Gesit Cloud itu layanan berbayar yang terpisah buat keputusan cepat, yaitu milah omonganmu itu perintah, sesuatu yang perlu ditulis, sesuatu yang perlu dipikirin, atau bukan buat Gesit. Dia nggak mikir dan nggak nulis. Itu tetap dikerjain AI-mu sendiri. Gesit Cloud belum dijual, dan mati sampai kamu sendiri yang nyambungin. Sebelum disambungin, aplikasinya nunjukin dulu apa aja yang bakal dikirim dan nunggu kamu setuju.",
+                        "Selama nyala, tiap kamu ngomong ke Gesit, ini yang dikirim ke Gesit Cloud lalu ke Cloudflare. Rekaman yang kamu ucapin, teksnya kalau Gesit udah punya, judul jendela yang lagi di depan, permintaan terakhirmu dan hasilnya, perintah yang tersedia, dan catatan pendek dari ingatan Gesit soal komputer dan aplikasi itu. Gambar layar cuma ikut kalau kamu izinin terpisah.",
+                        "Semua itu dipakai buat satu keputusan cepat, dan isinya nggak disimpan di sana. Suaramu juga tetap diubah jadi teks di komputermu. Waktu nyambungin, nama komputer dan sistemnya ikut dikirim. Kalau Gesit Cloud kamu matiin, rekamannya nggak dikirim lagi ke sana.",
                         "Komputermu nyimpen satu kunci akses buat sambungannya, di file yang cuma bisa dibaca penggunamu. Akun, pembelian, dan lama penyimpanan data di sana diatur dokumen Gesit Cloud sendiri.",
                     ],
                     links: [
@@ -74,6 +77,10 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         {
                             name: "Kebijakan refund Gesit Cloud",
                             url: cloud.id.refund,
+                        },
+                        {
+                            name: "Daftar subprosesor Gesit Cloud",
+                            url: cloud.id.subprocessors,
                         },
                     ],
                 },
@@ -119,16 +126,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data di aplikasi Gesit",
                     p: [
-                        "Semua pengolahan di tabel ini terjadi atas perintahmu. Selama kamu pakai AI-mu sendiri, nggak ada satu pun yang lewat server pembuat Gesit. Kalau AI pilihanmu itu Gesit Cloud, baca juga bagian sesudahnya.",
+                        "Semua pengolahan di tabel ini terjadi atas perintahmu. Selama Gesit Cloud mati, nggak ada satu pun yang lewat server pembuat Gesit. Kalau kamu nyalain, baca juga bagian sesudahnya.",
                     ],
                     table: {
                         head: ["", "Diolah di", "Buat apa", "Disimpan"],
                         rows: [
                             [
                                 "Suara mikrofon",
-                                "Komputermu",
-                                "Diubah jadi teks",
-                                "Nggak disimpan",
+                                "Komputermu. Juga Gesit Cloud, server suara, atau Apple kalau kamu nyalain itu",
+                                "Diubah jadi teks, dan buat keputusan cepat di Gesit Cloud",
+                                "Nggak disimpan oleh Gesit atau Gesit Cloud",
                             ],
                             [
                                 "Teks permintaan",
@@ -143,10 +150,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Di memori. Codex dan perintah buatanmu nerima gambar terakhir sebagai file sementara",
                             ],
                             [
-                                "Ingatan dan kosakata",
+                                "File ingatan dan kosakata",
+                                "Komputermu. Bagian yang nyambung dikirim ke AI pilihanmu",
+                                "Ngerti kebiasaanmu, komputermu, dan letak barang di aplikasi",
+                                "Di komputermu sampai kamu hapus",
+                            ],
+                            [
+                                "Teks halaman web",
                                 "Komputermu dan AI pilihanmu",
-                                "Ngerti namamu dan kebiasaanmu",
-                                "Sampai kamu hapus",
+                                "Kerja di tab yang kamu kasih lewat pendamping browser",
+                                "Nggak disimpan",
                             ],
                             [
                                 "Isi file teks",
@@ -155,9 +168,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Filenya tetap di tempatnya",
                             ],
                             [
-                                "Transkrip dan catatan rapat",
+                                "Transkrip dan catatan Assist",
                                 "Komputermu dan AI pilihanmu",
-                                "Cuma kalau mode rapat kamu nyalain",
+                                "Cuma kalau Assist kamu nyalain",
                                 "Di folder Documents sampai kamu hapus",
                             ],
                             [
@@ -172,7 +185,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data di Gesit Cloud",
                     p: [
-                        "Kalau kamu milih Gesit Cloud, data yang di tabel tadi tertulis diolah AI pilihanmu dikirim ke server Gesit Cloud, lalu ke penyedia AI-nya. Server Gesit Cloud nggak nyimpen isinya. Yang disimpan di sana antara lain akun, komputer yang tersambung, pembelian, catatan pemakaian, dan kredit tersisa.",
+                        "Gesit Cloud cuma bikin keputusan cepat dan nggak ngegantiin AI pilihanmu. Selama nyala, yang dikirim ke servernya lalu ke Cloudflare itu rekaman yang kamu ucapin, teksnya kalau udah ada, judul jendela di depan, permintaan terakhir dan hasilnya, perintah yang tersedia, dan catatan pendek dari ingatan Gesit. Gambar layar cuma ikut kalau kamu izinin. Isinya nggak disimpan di sana. Yang disimpan di sana antara lain akun, komputer yang tersambung, pembelian, catatan pemakaian, dan kredit tersisa.",
                         "Rinciannya, termasuk berapa lama disimpan dan siapa aja penyedianya, ada di dokumen Gesit Cloud.",
                     ],
                     links: [
@@ -188,12 +201,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             name: "Kebijakan refund Gesit Cloud",
                             url: cloud.id.refund,
                         },
+                        {
+                            name: "Daftar subprosesor Gesit Cloud",
+                            url: cloud.id.subprocessors,
+                        },
                     ],
                 },
                 {
                     h2: "Siapa berperan apa",
                     p: [
-                        "Kamu, atau organisasimu, yang nentuin data apa yang diolah dan buat apa. Selama kamu pakai AI-mu sendiri, pembuat Gesit cuma nyediain programnya dan nggak nerima datanya. Di Gesit Cloud kami ikut mengolah datanya, dan perannya dijelasin di dokumen Gesit Cloud.",
+                        "Kamu, atau organisasimu, yang nentuin data apa yang diolah dan buat apa. Selama Gesit Cloud mati, pembuat Gesit cuma nyediain programnya dan nggak nerima datanya. Di Gesit Cloud kami ikut mengolah datanya, dan perannya dijelasin di dokumen Gesit Cloud.",
                         "Penyedia AI yang kamu pilih mengolah data yang dikirim ke sana berdasarkan perjanjianmu dengan mereka. Kalau organisasimu butuh perjanjian pemrosesan data, buat perjanjian itu langsung dengan penyedia AI tersebut.",
                     ],
                 },
@@ -212,7 +229,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "GitHub",
-                                "Waktu kamu ngunduh Gesit atau mesin suara tambahan",
+                                "Waktu kamu ngunduh Gesit, waktu Gesit ngunduh mesin suara, dan waktu kamu ngecek versi baru",
                                 "Nyimpen file rilis",
                             ],
                             [
@@ -222,8 +239,13 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "Gesit Cloud",
-                                "Cuma kalau kamu milih dan nyambunginnya",
-                                "Nyediain AI dan ngitung kredit",
+                                "Cuma kalau kamu nyambungin dan nyalain",
+                                "Keputusan cepat dan ngitung kredit",
+                            ],
+                            [
+                                "Apple",
+                                "Cuma kalau kamu milih pengenal suara bawaan macOS dan bahasanya diproses di server Apple",
+                                "Ngubah suara jadi teks",
                             ],
                             [
                                 "Ko-fi",
@@ -241,7 +263,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data di luar negeri",
                     p: [
-                        "Banyak penyedia AI dan layanan di atas punya server di luar Indonesia. Kalau datanya harus tetap di dalam komputer atau jaringanmu, pakai model lokal.",
+                        "Banyak penyedia AI dan layanan di atas punya server di luar Indonesia. Kalau datanya harus tetap di dalam komputer atau jaringanmu, pakai model lokal dan biarin Gesit Cloud mati.",
                     ],
                 },
                 {
@@ -274,20 +296,20 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     p: [
                         "Gesit ngeklik dan ngetik di komputermu atas permintaanmu. AI bisa salah dengar dan salah langkah, jadi perhatiin layarnya, baca dulu sebelum mencet Allow, dan simpan cadangan buat file penting.",
                         "Pakai Gesit cuma di komputer dan akun yang memang boleh kamu pakai. Jangan dipakai buat ngelanggar hukum, masuk ke akun orang lain, nipu, atau ngakalin batasan sebuah layanan.",
-                        "Kalau kamu makai mode rapat, kasih tahu orang lain di rapat itu bahwa omongannya dicatat, dan minta izin kalau aturannya mengharuskan.",
+                        "Kalau kamu makai Assist waktu ngobrol sama orang lain, kasih tahu mereka bahwa omongannya dicatat, dan minta izin kalau aturannya mengharuskan.",
                     ],
                 },
                 {
                     h2: "AI pilihanmu punya aturan sendiri",
                     p: [
-                        "Aplikasi Gesit nggak nyertain model atau akun AI. Kalau kamu pakai AI-mu sendiri, kamu masang, login, dan bayar langsung ke penyedianya, dan pemakaianmu tunduk ke ketentuan mereka, termasuk soal kuota.",
-                        "Gesit ngejalanin aplikasi AI itu apa adanya di komputermu. Jangan pakai Gesit buat bagi-bagi akun, jual akses, atau ngelewatin batas paket.",
+                        "Aplikasi Gesit nggak nyertain model atau akun AI. Kamu masang, login, dan bayar langsung ke penyedianya, dan pemakaianmu tunduk ke ketentuan mereka, termasuk soal kuota.",
+                        "Gesit ngejalanin aplikasi AI itu apa adanya di komputermu, atau aplikasi itu yang pakai Gesit sebagai alat. Yang dikerjain aplikasi itu di luar Gesit nggak lewat pengecekan Gesit. Jangan pakai Gesit buat bagi-bagi akun, jual akses, atau ngelewatin batas paket.",
                     ],
                 },
                 {
                     h2: "Aplikasi gratis dan Gesit Cloud",
                     p: [
-                        "Aplikasinya gratis, kodenya terbuka, dan jalan tanpa akun. Gesit Cloud itu layanan berbayar yang terpisah buat yang nggak mau nyiapin AI sendiri. Kamu perlu akun di sana, beli kredit dengan sekali bayar, dan nggak ada langganan atau perpanjangan. Kreditnya nggak hangus. Kodenya nggak termasuk yang dirilis dengan lisensi MIT.",
+                        "Aplikasinya gratis, kodenya terbuka, dan jalan tanpa akun. Gesit Cloud itu layanan berbayar yang terpisah, nggak wajib, dan belum dijual. Kerjanya cuma keputusan cepat. Mikir dan nulis tetap pakai AI-mu sendiri. Kalau nanti kamu pakai, kamu perlu akun di sana, beli kredit dengan sekali bayar, dan nggak ada langganan atau perpanjangan. Kreditnya nggak hangus. Kodenya nggak termasuk yang dirilis dengan lisensi MIT.",
                         "Gesit Cloud buat yang umurnya minimal 18 tahun dan nggak ditawarin di Wilayah Ekonomi Eropa, Inggris Raya, dan Swiss. Aplikasi gratisnya bisa dipakai di mana aja.",
                         "Pembelian kredit bisa dibatalin dalam 14 hari, dan harga kredit yang belum dipakai balik tanpa potongan. Tagihan yang salah atau pembelian yang nggak berfungsi dikembaliin penuh kapan aja.",
                         "Pembelian, kredit, dan pengembalian uang diatur dokumen Gesit Cloud. Kalau isinya beda dengan halaman ini soal Gesit Cloud, dokumen itu yang berlaku.",
@@ -304,6 +326,10 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         {
                             name: "Kebijakan refund Gesit Cloud",
                             url: cloud.id.refund,
+                        },
+                        {
+                            name: "Daftar subprosesor Gesit Cloud",
+                            url: cloud.id.subprocessors,
                         },
                     ],
                 },
@@ -341,9 +367,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Privacy policy",
             title: "Privacy policy for the Gesit app and website",
             description:
-                "The Gesit app needs no account and has no tracking. What stays on your computer, what goes to the AI you pick, and what changes if you use Gesit Cloud.",
+                "The Gesit app needs no account and has no tracking. What stays on your computer, what goes to the AI you use, and what Gesit Cloud receives while on.",
             h1: "Privacy policy",
-            lead: "With your own AI, the maker of Gesit receives no data from the app. There is no account, no tracking and no server of ours in between. If you choose Gesit Cloud, the paid option, you need an account and your requests pass through its server.",
+            lead: "As long as Gesit Cloud is off, the maker of Gesit receives no data from the app. There is no account, no tracking and no server of ours in between. Gesit Cloud is an optional paid extra. It needs an account, and while it is on it receives the recording of what you say, to make quick decisions.",
             sections: [
                 {
                     h2: "Who is responsible",
@@ -354,24 +380,27 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "What stays on your computer",
                     p: [
-                        "Sound from the microphone is turned into text on your own computer by the built-in speech engine. The recording is not kept.",
-                        "Settings, Gesit's memory, API keys and meeting notes are files in your user folder. You can read, change and delete them at any time.",
+                        "Sound from the microphone is turned into text on your own computer, and the recording is not kept. Three things send the sound out, and you turn each of them on yourself. The first is Gesit Cloud, explained below. The second is a speech server you choose. The third is the recognizer built into macOS, which uses Apple's servers for some languages.",
+                        "Settings, Gesit's memory, API keys and meeting notes are files in your user folder. You can read, change and delete them at any time. The memory files hold notes about you, your computer and each application, including what you asked for in it.",
+                        "The browser companion and the MCP server, which is the link to your AI app, run only on your computer. They send nothing to the maker of Gesit.",
                         "What you say is not written to a log, unless you turn on the detailed log yourself to look for a problem.",
                     ],
                 },
                 {
-                    h2: "What goes to the AI you pick",
+                    h2: "What goes to the AI you use",
                     p: [
-                        "To carry out a request, Gesit passes a few things to the AI chosen in your settings. These are the text of your request, a picture of the screen, Gesit's memory, the list of applications, the folder names in your home folder, and the text files the request needs.",
-                        "If you turn on listening to the computer's sound or meeting mode, the text of the last minutes of talk is sent as well. Both are off until you turn them on.",
+                        "To carry out a request, Gesit passes a few things to the AI chosen in your settings. These are the text of your request, a picture of the screen, the parts of Gesit's memory that fit, the list of applications, the folder names in your home folder, and the text files the request needs.",
+                        "When you ask in an AI app that uses Gesit, that app receives what it asks Gesit for, such as a picture of the screen, a file or a note from Gesit's memory. When the browser companion is used, the text of pages in the tabs you shared goes along too.",
+                        "If you turn on listening to the computer's sound or Assist, the text of the talk is sent as well. With Assist, so is the text of a file or folder you give it. Both are off until you turn them on.",
                         "Once there, that data follows the privacy policy of that AI provider. Some free models may use what they are sent for training, so check their rules before you work on something confidential. With a model that runs locally, none of this leaves your computer.",
                     ],
                 },
                 {
-                    h2: "If you choose Gesit Cloud",
+                    h2: "If you turn on Gesit Cloud",
                     p: [
-                        "Gesit Cloud is a separate paid service, and it stays off until you connect it yourself. Before that, the app shows what will be sent and waits for you to agree.",
-                        "From then on, what the section above lists goes to Gesit Cloud and then to its AI provider. A picture of the screen goes along when the task has to see it. The Gesit Cloud server does not store this content. Your voice itself is still turned into text on your computer. Connecting also sends the computer's name and system.",
+                        "Gesit Cloud is a separate paid service for quick decisions. It settles whether what you said is a command, something to write, something to think about, or not meant for Gesit. It does no thinking or writing itself. Your own AI does that. Gesit Cloud is not for sale yet, and it stays off until you connect it yourself. Before that, the app shows what will be sent and waits for you to agree.",
+                        "While it is on, this goes to Gesit Cloud and from there to Cloudflare each time you say something to Gesit. The recording of what you said, its text where Gesit already has it, the title of the window in front, your last request and what came of it, the commands at hand, and a short note from Gesit's memory about this computer and that application. A picture of the screen goes along only if you allow that separately.",
+                        "All of it serves one quick decision, and none of it is kept there. Your voice is still turned into text on your computer as well. Connecting also sends the computer's name and system. Once you turn Gesit Cloud off, the recording no longer goes there.",
                         "Your computer keeps one access key for this connection, in a file that only your user can read. The account, purchases and how long data is kept there are covered by the documents of Gesit Cloud.",
                     ],
                     links: [
@@ -386,6 +415,10 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         {
                             name: "Gesit Cloud refund policy",
                             url: cloud.en.refund,
+                        },
+                        {
+                            name: "Gesit Cloud subprocessors",
+                            url: cloud.en.subprocessors,
                         },
                     ],
                 },
@@ -431,16 +464,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data in the Gesit app",
                     p: [
-                        "Everything in this table is processed because you asked for it. As long as you use your own AI, none of it passes through a server of Gesit's maker. If the AI you pick is Gesit Cloud, read the next section too.",
+                        "Everything in this table is processed because you asked for it. As long as Gesit Cloud is off, none of it passes through a server of Gesit's maker. If you turn it on, read the next section too.",
                     ],
                     table: {
                         head: ["", "Processed on", "What for", "Kept"],
                         rows: [
                             [
                                 "Microphone sound",
-                                "Your computer",
-                                "Turned into text",
-                                "Not kept",
+                                "Your computer. Also Gesit Cloud, a speech server or Apple, if you turn that on",
+                                "Turned into text, and for quick decisions in Gesit Cloud",
+                                "Not kept by Gesit or Gesit Cloud",
                             ],
                             [
                                 "Text of a request",
@@ -455,10 +488,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "In memory. Codex and commands of your own get the latest picture as a temporary file",
                             ],
                             [
-                                "Memory and vocabulary",
+                                "Memory files and vocabulary",
+                                "Your computer. The parts that fit go to the AI you pick",
+                                "Knowing your habits, your computer and where things are in an application",
+                                "On your computer until you delete them",
+                            ],
+                            [
+                                "Text of web pages",
                                 "Your computer and the AI you pick",
-                                "Knowing your name and habits",
-                                "Until you delete it",
+                                "Working in the tabs you shared through the browser companion",
+                                "Not kept",
                             ],
                             [
                                 "Contents of text files",
@@ -467,9 +506,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "The file stays where it is",
                             ],
                             [
-                                "Meeting transcripts and notes",
+                                "Assist transcripts and notes",
                                 "Your computer and the AI you pick",
-                                "Only when you turn on meeting mode",
+                                "Only when you turn on Assist",
                                 "In your Documents folder until you delete them",
                             ],
                             [
@@ -484,7 +523,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data in Gesit Cloud",
                     p: [
-                        "If you choose Gesit Cloud, the data that the table above says is processed on the AI you pick goes to the Gesit Cloud server and then to its AI provider. The Gesit Cloud server does not store that content. What it does store includes your account, the computers you linked, your purchases, a record of usage and your credits left.",
+                        "Gesit Cloud makes quick decisions and does not replace the AI you pick. While it is on, its server and then Cloudflare receive the recording of what you said, its text where there is one already, the title of the window in front, your last request and what came of it, the commands at hand and a short note from Gesit's memory. A picture of the screen goes along only if you allow it. That content is not stored there. What it does store includes your account, the computers you linked, your purchases, a record of usage and your credits left.",
                         "The details, such as how long it is kept and which providers are involved, are in the documents of Gesit Cloud.",
                     ],
                     links: [
@@ -500,12 +539,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             name: "Gesit Cloud refund policy",
                             url: cloud.en.refund,
                         },
+                        {
+                            name: "Gesit Cloud subprocessors",
+                            url: cloud.en.subprocessors,
+                        },
                     ],
                 },
                 {
                     h2: "Who has which role",
                     p: [
-                        "You, or your organisation, decide which data is processed and why. As long as you use your own AI, the maker of Gesit only supplies the program and receives none of that data. With Gesit Cloud we do process it, and its documents explain our role.",
+                        "You, or your organisation, decide which data is processed and why. As long as Gesit Cloud is off, the maker of Gesit only supplies the program and receives none of that data. With Gesit Cloud we do process it, and its documents explain our role.",
                         "The AI provider you pick processes what is sent to it under your agreement with them. If your organisation needs a data processing agreement, make it with that provider directly.",
                     ],
                 },
@@ -524,7 +567,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "GitHub",
-                                "When you download Gesit or an extra speech engine",
+                                "When you download Gesit, when Gesit downloads a speech engine, and when you check for a new version",
                                 "Holds the release files",
                             ],
                             [
@@ -534,8 +577,13 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "Gesit Cloud",
-                                "Only when you choose and connect it",
-                                "Supplies the AI and counts credits",
+                                "Only when you connect it and turn it on",
+                                "Quick decisions and counting credits",
+                            ],
+                            [
+                                "Apple",
+                                "Only when you pick the recognizer built into macOS and Apple handles the language on its servers",
+                                "Turns speech into text",
                             ],
                             [
                                 "Ko-fi",
@@ -553,7 +601,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data in other countries",
                     p: [
-                        "Many AI providers and the services above have servers in other countries. If data has to stay on your computer or in your network, use a local model.",
+                        "Many AI providers and the services above have servers in other countries. If data has to stay on your computer or in your network, use a local model and leave Gesit Cloud off.",
                     ],
                 },
                 {
@@ -586,20 +634,20 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     p: [
                         "Gesit clicks and types on your computer because you asked it to. An AI can mishear and take a wrong step, so watch the screen, read before you press Allow, and keep backups of important files.",
                         "Use Gesit only on computers and accounts you are allowed to use. Do not use it to break the law, get into other people's accounts, deceive anyone or get around the limits of a service.",
-                        "If you use meeting mode, tell the others in the meeting that what they say is written down, and ask for consent where the rules require it.",
+                        "If you use Assist while you talk with other people, tell them that what they say is written down, and ask for consent where the rules require it.",
                     ],
                 },
                 {
                     h2: "Your AI has its own terms",
                     p: [
-                        "The Gesit app comes without an AI model or account. With your own AI, you install it, sign in and pay the provider directly, and your use follows their terms, limits included.",
-                        "Gesit runs that AI app unchanged on your computer. Do not use Gesit to share accounts, sell access or get past the limits of a plan.",
+                        "The Gesit app comes without an AI model or account. You install your AI, sign in and pay the provider directly, and your use follows their terms, limits included.",
+                        "Gesit runs that AI app unchanged on your computer, or the app uses Gesit as a tool. What the app does outside Gesit does not pass through Gesit's checks. Do not use Gesit to share accounts, sell access or get past the limits of a plan.",
                     ],
                 },
                 {
                     h2: "The free app and Gesit Cloud",
                     p: [
-                        "The app is free, its code is open and it runs without an account. Gesit Cloud is a separate paid service for people who do not want to set up an AI. It needs an account, you buy credits with one payment, and there is no subscription or renewal. Credits do not expire. Its code is not part of what is released under the MIT license.",
+                        "The app is free, its code is open and it runs without an account. Gesit Cloud is a separate paid service. It is optional and not for sale yet. It makes quick decisions only, and thinking and writing stay with your own AI. If you use it later, it needs an account, you buy credits with one payment, and there is no subscription or renewal. Credits do not expire. Its code is not part of what is released under the MIT license.",
                         "Gesit Cloud is for people aged 18 and over, and it is not offered in the European Economic Area, the United Kingdom and Switzerland. The free app works everywhere.",
                         "You can cancel a purchase of credits within 14 days and get the price of the unused credits back, without a fee. A wrong charge or a purchase that did not work is refunded in full at any time.",
                         "Purchases, credits and refunds are covered by the documents of Gesit Cloud. Where they differ from this page about Gesit Cloud, they apply.",
@@ -616,6 +664,10 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         {
                             name: "Gesit Cloud refund policy",
                             url: cloud.en.refund,
+                        },
+                        {
+                            name: "Gesit Cloud subprocessors",
+                            url: cloud.en.subprocessors,
                         },
                     ],
                 },

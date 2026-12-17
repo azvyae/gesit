@@ -18,7 +18,7 @@ pub enum TrayCommand {
     Approve(bool),
     /// Show what the computer plays as text, or stop.
     Captions(bool),
-    /// What Gesit is there for: assistant, meeting or coding.
+    /// What Gesit is there for: requests, or Assist.
     Mode(Mode),
     /// Open the panel, or bring it to the front.
     Panel,
@@ -51,20 +51,16 @@ pub struct Shown {
 /// How each mode is named in the menu: what it is for, in a few words.
 fn mode_label(mode: Mode) -> &'static str {
     match mode {
-        Mode::Assistant => "Assistant: do what I say",
-        Mode::Meeting => "Meeting: help me answer, write it down",
-        Mode::Coding => "Coding: show the code to write",
+        Mode::Assistant => "Requests: do what I say",
+        Mode::Assist => "Assist: follow the talk or the code and help me",
     }
 }
 
 impl Shown {
     fn headline(&self) -> String {
         match self.activity {
-            Activity::Idle | Activity::Listening if self.mode == Mode::Meeting => {
-                "Gesit: in a meeting, writing it down".into()
-            }
-            Activity::Idle | Activity::Listening if self.mode == Mode::Coding => {
-                "Gesit: coding with you".into()
+            Activity::Idle | Activity::Listening if self.mode == Mode::Assist => {
+                "Gesit: assisting, writing down what is said".into()
             }
             Activity::Idle if self.screen_shared => "Gesit: ready, not listening".into(),
             Activity::Idle => "Gesit: screen not shared".into(),

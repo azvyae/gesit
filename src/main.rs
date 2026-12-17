@@ -41,10 +41,14 @@ pub(crate) use debug;
 
 mod actions;
 mod agent;
-mod cohere;
+mod browser_host;
+mod calls;
+mod companion;
 mod config;
+mod connect;
 mod context;
 mod crisp;
+mod crossing;
 mod daemon;
 #[cfg(target_os = "linux")]
 mod desktop;
@@ -55,6 +59,7 @@ mod echo;
 mod edit;
 mod frames;
 mod front;
+mod funasr;
 mod gui;
 mod hands;
 mod hearing;
@@ -62,6 +67,7 @@ mod ipc;
 mod keys;
 mod link;
 mod live;
+mod mcp;
 mod media;
 mod memory;
 #[cfg(target_os = "linux")]
@@ -88,6 +94,7 @@ mod session;
 mod setup;
 mod sidecar;
 mod stt;
+mod system_stt;
 mod tray;
 mod update;
 mod voice;
@@ -99,7 +106,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use ipc::{ListenMode, Reply, Request};
+use ipc::{ListenMode, Reply, Request, Want};
 use os::Quiet;
 use wishes::Control;
 
@@ -122,20 +129,23 @@ Usage:
       -n, --no-screen       answer without looking at or touching the screen
       -v, --verbose         show timings for every step
   gesit listen [on|off]     turn voice input on or off (toggles without argument)
-  gesit mode assistant|meeting|coding
+  gesit mode assistant|assist
                             what Gesit is there for. assistant: what you say
-                            gets done. meeting: it writes down what is said,
-                            suggests what you can answer and words what you say
-                            or type in the meeting's language, in a panel that
-                            stays on top; the notes are written when the mode
-                            is left. coding: the panel shows the code to write
-                            for what is asked or on the screen
-  gesit meeting on|off      the same as mode meeting, and back to assistant
+                            gets done. assist: it follows the talk and helps in
+                            a panel that stays on top: what you can answer, what
+                            was just said in plain words, the code to write; the
+                            notes are written when the mode is left. (meeting
+                            and coding, the two modes it was before, mean assist)
+  gesit assist [--read <path>] [<what it is about>]
+                            turn Assist on and say what you need help with: a
+                            few words, a file or a folder to read, or both
+  gesit meeting on|off      the same as mode assist, and back
   gesit panel               open the panel, or bring it to the front
-  gesit tell <text>         as if typed into the panel: what to say in a
-                            meeting, a question in coding mode, else a request
-  gesit suggest             in a meeting: what could I answer now. In coding
-                            mode: the code for what is asked or on the screen
+  gesit tell <text>         as if typed into the panel: in Assist what you want
+                            to say or a question, else a request
+  gesit suggest [reply|plain|code]
+                            in Assist: what helps now, or only what I could
+                            answer, what was just said, the code to write
   gesit captions on|off     show what the computer plays as text on the bar
   gesit translate <language> | off
                             show those captions in another language
@@ -146,27 +156,42 @@ Usage:
   gesit daemon              run in the foreground (normally started for you)
   gesit quit                stop the daemon
   gesit setup [--autostart | --no-autostart]
-              [--qwen | --qwen-1.7b | --parakeet | --cohere | --cohere-2b]
+              [--parakeet | --qwen | --qwen-1.7b | --fun-asr]
                             write a config, add Gesit to the application menu and
                             fetch the speech model; the flags turn starting at
-                            login on or off; --qwen downloads Qwen3-ASR 0.6B
-                            (1 GB), --qwen-1.7b the larger model (2.5 GB),
-                            --parakeet downloads Parakeet (English, 450 MB),
-                            --cohere Cohere Transcribe Nano (14 languages, not
-                            Indonesian, 550 MB), --cohere-2b its larger model
-                            (1.5 GB), and makes it the speech engine
+                            login on or off, or download a speech engine and put
+                            it to use: --parakeet (English, 450 MB, the one
+                            Gesit starts with), --qwen (Qwen3-ASR 0.6B, 1 GB),
+                            --qwen-1.7b (its larger model, 2.5 GB), --fun-asr
+                            (Fun-ASR, 31 languages, 1.3 GB)
   gesit setup --pad         say what the game controller needs on this computer
   gesit setup --router      download the model of the local router (experimental,
                             off until router.kind = \"local\"): d1-omni-600M by
                             Liquid AI, 410 MB, LFM Open License v1.0
                             (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE)
+  gesit setup --mcp [app]   say how Gesit is registered in your AI app: claude,
+                            codex, opencode, antigravity, t3code, amp, herdr or
+                            other; without a name, in all of them. It only says
+                            it and changes nothing
+  gesit setup --browser chrome|chromium|edge|brave|firefox
+                            let that browser reach Gesit, and say how to load
+                            the browser companion
+  gesit mcp                 the server such an app starts, to see and work this
+                            computer through Gesit
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
                             the desktop ask again which ones to share
-  gesit cloud connect       link this computer to Gesit Cloud, the paid way to run
-                            Gesit without an AI of your own: says what will be
-                            sent, asks whether you agree and opens your browser
+  gesit cloud connect       link this computer to Gesit Cloud, which makes quick
+                            decisions from your voice for credits; your own AI
+                            does the thinking. Says what will be sent, asks
+                            whether you agree and opens your browser
   gesit cloud status        your credits left
   gesit cloud disconnect    forget the link
+  gesit memory              what Gesit remembers: how much about you, what this
+                            computer is, and the applications it has notes of
+  gesit memory show <app>   the notes of one application, and their file
+  gesit memory forget <app | words>
+                            drop everything about an application of that name,
+                            or else every line with all of these words in it
   gesit doctor              check that everything Gesit needs is here
   gesit update              look whether there is a newer Gesit, and newer
                             versions of the AI apps on this computer; it says
@@ -201,14 +226,27 @@ enum Command {
     Setup {
         autostart: Option<bool>,
         /// A speech engine to download and switch to.
-        engine: Option<setup::Download>,
+        engine: Option<stt::Download>,
     },
     /// Says how to make the game controller possible.
     SetupPad,
     /// Downloads the local router's model.
     SetupRouter,
+    /// Says how an AI app is told about `gesit mcp`.
+    SetupMcp(Option<String>),
+    /// Connects a browser and says how the companion is loaded.
+    SetupBrowser(connect::Browser),
+    /// The tools of Gesit for any AI app.
+    Mcp,
+    /// What a browser starts for its companion.
+    BrowserHost,
     /// Asks the local router about something said, and does nothing.
     Route(route::RouteState),
+    /// Says what the user wants help with, and turns Assist on.
+    Assist {
+        about: String,
+        path: String,
+    },
     /// Links this computer to Gesit Cloud, or says how that stands.
     Cloud(link::Wanted),
     /// Writes pictures of the on-screen bar, to look at its design.
@@ -218,6 +256,8 @@ enum Command {
     /// Plays the on-screen bar's moments on the real screen.
     OverlayDemo,
     Doctor,
+    /// Shows what is remembered, or drops some of it.
+    Memory(memory::Wanted),
     /// Looks for newer versions, and only says what it found.
     Update,
     /// The tool an agent reaches the desktop with, for one request.
@@ -240,6 +280,9 @@ enum Command {
 }
 
 fn parse_args(args: &[String]) -> Result<Command> {
+    if browser_host::started_by_browser(args) {
+        return Ok(Command::BrowserHost);
+    }
     let Some(command) = args.first() else {
         return Ok(Command::Help);
     };
@@ -274,7 +317,32 @@ fn parse_args(args: &[String]) -> Result<Command> {
             _ => bail!("panel-window takes --pictures <directory> or nothing"),
         },
         "panel" => send(Request::Panel),
-        "suggest" => send(Request::Help),
+        "suggest" => {
+            let want = match rest.first().map(String::as_str) {
+                None => Want::Best,
+                Some("reply") => Want::Reply,
+                Some("plain") => Want::Plain,
+                Some("code") => Want::Code,
+                Some(other) => bail!("suggest takes reply, plain or code, not \"{other}\""),
+            };
+            send(Request::Help { want })
+        }
+        "assist" => {
+            let (mut path, mut words) = (String::new(), Vec::new());
+            let mut rest = rest.iter();
+            while let Some(arg) = rest.next() {
+                if arg == "--read" {
+                    let given = rest.next().context("--read needs a file or a folder")?;
+                    path = std::path::absolute(given)?.to_string_lossy().into_owned();
+                } else {
+                    words.push(arg.as_str());
+                }
+            }
+            Ok(Command::Assist {
+                about: words.join(" "),
+                path,
+            })
+        }
         "tell" => {
             let text = rest.join(" ");
             if text.trim().is_empty() {
@@ -285,7 +353,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
         "mode" => {
             let wanted = rest.first().map(String::as_str).unwrap_or_default();
             let Some(mode) = wishes::Mode::named(wanted) else {
-                bail!("mode takes assistant, meeting or coding");
+                bail!("mode takes assistant or assist");
             };
             send(Request::Hear {
                 control: Control::Mode(mode),
@@ -307,6 +375,16 @@ fn parse_args(args: &[String]) -> Result<Command> {
         // By itself: it only says something and changes nothing.
         "setup" if rest == ["--pad"] => Ok(Command::SetupPad),
         "setup" if rest == ["--router"] => Ok(Command::SetupRouter),
+        "setup" if rest.first().is_some_and(|flag| flag == "--mcp") => {
+            let name = rest[1..].join(" ");
+            Ok(Command::SetupMcp((!name.is_empty()).then_some(name)))
+        }
+        "setup" if rest.first().is_some_and(|flag| flag == "--browser") => match rest {
+            [_, browser] => Ok(Command::SetupBrowser(connect::Browser::named(browser)?)),
+            _ => bail!("setup --browser takes chrome, chromium, edge, brave or firefox"),
+        },
+        "mcp" => Ok(Command::Mcp),
+        "browser-host" => Ok(Command::BrowserHost),
         "route" => {
             let mut state = route::RouteState::default();
             let mut words = Vec::new();
@@ -343,15 +421,12 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 match flag.as_str() {
                     "--autostart" => autostart = Some(true),
                     "--no-autostart" => autostart = Some(false),
-                    "--qwen" => engine = Some(setup::Download::Qwen(config::QwenSize::Small)),
-                    "--qwen-1.7b" => engine = Some(setup::Download::Qwen(config::QwenSize::Large)),
-                    "--parakeet" => engine = Some(setup::Download::Parakeet),
-                    "--cohere" => engine = Some(setup::Download::Cohere(config::CohereSize::Nano)),
-                    "--cohere-2b" => {
-                        engine = Some(setup::Download::Cohere(config::CohereSize::Large));
-                    }
+                    "--parakeet" => engine = Some(stt::Download::Parakeet),
+                    "--qwen" => engine = Some(stt::Download::Qwen(config::QwenSize::Small)),
+                    "--qwen-1.7b" => engine = Some(stt::Download::Qwen(config::QwenSize::Large)),
+                    "--fun-asr" => engine = Some(stt::Download::FunAsr),
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --qwen, --qwen-1.7b, --parakeet, --cohere or --cohere-2b, or --pad or --router by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b or --fun-asr, or --pad, --router, --mcp or --browser by itself, not \"{other}\""
                     ),
                 }
             }
@@ -364,6 +439,15 @@ fn parse_args(args: &[String]) -> Result<Command> {
             _ => bail!("cloud takes connect, status or disconnect"),
         },
         "doctor" => Ok(Command::Doctor),
+        "memory" => {
+            let what = rest.get(1..).unwrap_or_default().join(" ");
+            Ok(Command::Memory(match rest.first().map(String::as_str) {
+                None => memory::Wanted::List,
+                Some("show") if !what.is_empty() => memory::Wanted::Show(what),
+                Some("forget") if !what.is_empty() => memory::Wanted::Forget(what),
+                _ => bail!("memory takes nothing, show <app> or forget <app or words>"),
+            }))
+        }
         "update" if rest.is_empty() => Ok(Command::Update),
         "update" => bail!("update takes nothing: it only looks, and installs nothing"),
         "transcribe" => {
@@ -570,8 +654,19 @@ fn transcribe(
 
     runtime.block_on(async {
         let loading = Instant::now();
-        let engine = stt::Stt::open(&voice, &http, false, |_| {
-            eprintln!("Downloading the speech model, once...");
+        let mut last = 0;
+        let engine = stt::Stt::open(&voice, &http, false, |done, total| {
+            if done == 0 {
+                eprintln!(
+                    "Downloading the speech model ({} MB), once...",
+                    total / 1_000_000
+                );
+            }
+            let tenth = (done * 10).checked_div(total).unwrap_or(0);
+            if tenth > last {
+                last = tenth;
+                eprintln!("  {}%", tenth * 10);
+            }
         })
         .await?;
         eprintln!(
@@ -579,14 +674,10 @@ fn transcribe(
             engine.label(),
             loading.elapsed().as_millis()
         );
-        let how = stt::How {
-            fast,
-            ..stt::How::plain(stt::Side::Microphone)
-        };
         for (number, said) in utterances.into_iter().enumerate() {
             let (from, to) = (sense::seconds(said.from), sense::seconds(said.to));
             let started = Instant::now();
-            let text = engine.transcribe(&voice, said.audio, how).await?;
+            let text = engine.transcribe(&voice, said.audio, None).await?;
             eprintln!(
                 "utterance {}: {:.1} s of audio, {from:.2} to {to:.2} s, text after {} ms",
                 number + 1,
@@ -616,7 +707,7 @@ fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()>
         .build()?
         .block_on(async {
             let http = providers::http_client()?;
-            let engine = stt::Stt::open(voice, &http, false, |_| {}).await?;
+            let engine = stt::Stt::open(voice, &http, false, |_, _| {}).await?;
             eprintln!("speech to text: {}", engine.label());
             let mut vad = Vad::new(voice);
             vad.set_manner(Manner::Words);
@@ -631,13 +722,7 @@ fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()>
                 let started = Instant::now();
                 let (text, again) = live::transcript(&live, voiced, |words| {
                     let (engine, audio) = (&engine, clip.audio.clone());
-                    async move {
-                        let how = stt::How {
-                            words: words.as_deref(),
-                            ..stt::How::plain(stt::Side::Microphone)
-                        };
-                        engine.transcribe(voice, audio, how).await
-                    }
+                    async move { engine.transcribe(voice, audio, words.as_deref()).await }
                 })
                 .await?;
                 if let Some(heard) = again {
@@ -764,6 +849,10 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::SetupPad => println!("{}", setup::pad_steps()),
         Command::SetupRouter => setup::fetch_router()?,
+        Command::SetupMcp(app) => println!("{}", connect::mcp_steps(app.as_deref())?),
+        Command::SetupBrowser(browser) => println!("{}", connect::set_up_browser(browser)?),
+        Command::Mcp => mcp::serve()?,
+        Command::BrowserHost => browser_host::serve()?,
         Command::Route(state) => route::command(&state)?,
         Command::Cloud(wanted) => link::command(wanted)?,
         Command::Launch { background } => launch(background)?,
@@ -813,6 +902,7 @@ fn run(command: Command) -> Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Memory(wanted) => memory::command(&wanted)?,
         Command::Update => update::command()?,
         Command::Daemon => {
             // Two workers: the daemon waits on I/O almost all the time.
@@ -834,6 +924,17 @@ fn run(command: Command) -> Result<ExitCode> {
         } if !running() => {
             println!("not running");
             return Ok(ExitCode::FAILURE);
+        }
+        Command::Assist { about, path } => {
+            if !(about.is_empty() && path.is_empty()) {
+                let control = Control::Context { about, path };
+                let code = converse(Request::Hear { control }, false)?;
+                if code != ExitCode::SUCCESS {
+                    return Ok(code);
+                }
+            }
+            let control = Control::Mode(wishes::Mode::Assist);
+            return converse(Request::Hear { control }, false);
         }
         Command::Send { request, verbose } => return converse(request, verbose),
     }
@@ -932,6 +1033,24 @@ mod tests {
     }
 
     #[test]
+    fn memory_is_listed_shown_and_forgotten() {
+        use memory::Wanted;
+        let wanted = |line: &str| parse_args(&args(line)).map_err(drop);
+        assert_eq!(wanted("memory"), Ok(Command::Memory(Wanted::List)));
+        assert_eq!(
+            wanted("memory show Google Chrome"),
+            Ok(Command::Memory(Wanted::Show("Google Chrome".into())))
+        );
+        assert_eq!(
+            wanted("memory forget Kdenlive"),
+            Ok(Command::Memory(Wanted::Forget("Kdenlive".into())))
+        );
+        for wrong in ["memory show", "memory forget", "memory drop x"] {
+            assert_eq!(wanted(wrong), Err(()), "{wrong}");
+        }
+    }
+
+    #[test]
     fn launch_and_setup_flags_parse() {
         assert_eq!(
             parse_args(&args("launch")).unwrap(),
@@ -971,25 +1090,22 @@ mod tests {
             parse_args(&args("setup --no-autostart --qwen")).unwrap(),
             Command::Setup {
                 autostart: Some(false),
-                engine: Some(setup::Download::Qwen(config::QwenSize::Small))
+                engine: Some(stt::Download::Qwen(config::QwenSize::Small))
             }
         );
         assert_eq!(
             parse_args(&args("setup --qwen-1.7b")).unwrap(),
             Command::Setup {
                 autostart: None,
-                engine: Some(setup::Download::Qwen(config::QwenSize::Large))
+                engine: Some(stt::Download::Qwen(config::QwenSize::Large))
             }
         );
-        for (flag, size) in [
-            ("--cohere", config::CohereSize::Nano),
-            ("--cohere-2b", config::CohereSize::Large),
-        ] {
+        for wanted in [stt::Download::Parakeet, stt::Download::FunAsr] {
             assert_eq!(
-                parse_args(&args(&format!("setup {flag}"))).unwrap(),
+                parse_args(&args(&format!("setup {}", wanted.flag()))).unwrap(),
                 Command::Setup {
                     autostart: None,
-                    engine: Some(setup::Download::Cohere(size))
+                    engine: Some(wanted)
                 }
             );
         }
@@ -1003,14 +1119,41 @@ mod tests {
     }
 
     #[test]
+    fn ai_apps_and_browsers_are_connected_by_name() {
+        assert_eq!(
+            parse_args(&args("setup --mcp")).unwrap(),
+            Command::SetupMcp(None)
+        );
+        assert_eq!(
+            parse_args(&args("setup --mcp claude code")).unwrap(),
+            Command::SetupMcp(Some("claude code".into()))
+        );
+        assert_eq!(
+            parse_args(&args("setup --browser firefox")).unwrap(),
+            Command::SetupBrowser(connect::Browser::Firefox)
+        );
+        assert!(parse_args(&args("setup --browser")).is_err());
+        assert!(parse_args(&args("setup --browser lynx")).is_err());
+        assert_eq!(parse_args(&args("mcp")).unwrap(), Command::Mcp);
+        assert_eq!(
+            parse_args(&args("browser-host")).unwrap(),
+            Command::BrowserHost
+        );
+        assert_eq!(
+            parse_args(&args("chrome-extension://abc/")).unwrap(),
+            Command::BrowserHost
+        );
+    }
+
+    #[test]
     fn the_router_is_tried_on_what_is_written_after_it() {
         assert_eq!(
             parse_args(&args("route go left --app 2048 --commands left,right,")).unwrap(),
             Command::Route(route::RouteState {
                 transcript: "go left".into(),
                 app: Some("2048".into()),
-                last_action: None,
                 commands: vec!["left".into(), "right".into()],
+                ..route::RouteState::default()
             })
         );
         assert!(parse_args(&args("route")).is_err());
@@ -1138,12 +1281,24 @@ mod tests {
         assert_eq!(hear("meeting on"), Some(Control::Meeting(true)));
         assert_eq!(
             hear("mode coding"),
-            Some(Control::Mode(wishes::Mode::Coding))
+            Some(Control::Mode(wishes::Mode::Assist))
         );
         assert_eq!(
             hear("mode rapat"),
-            Some(Control::Mode(wishes::Mode::Meeting))
+            Some(Control::Mode(wishes::Mode::Assist))
         );
+        assert_eq!(
+            parse_args(&args("assist --read /tmp/agenda.md the weekly")).unwrap(),
+            Command::Assist {
+                about: "the weekly".into(),
+                path: std::path::absolute("/tmp/agenda.md")
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            }
+        );
+        assert!(parse_args(&args("assist --read")).is_err());
+        assert!(parse_args(&args("suggest loudly")).is_err());
         assert_eq!(hear("mode"), None);
         assert_eq!(hear("mode party"), None);
         assert_eq!(hear("meeting stop"), Some(Control::Meeting(false)));

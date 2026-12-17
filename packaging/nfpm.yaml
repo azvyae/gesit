@@ -27,6 +27,9 @@ contents:
     dst: /usr/share/icons/hicolor/scalable/apps/gesit.svg
     file_info:
       mode: 0644
+  - src: companion/browser/
+    dst: /usr/share/gesit/companion/browser/
+    type: tree
   - src: LICENSE
     dst: /usr/share/doc/gesit/copyright
     file_info:
@@ -35,6 +38,7 @@ overrides:
   deb:
     depends:
       - libc6 (>= 2.35)
+      # For the speech engines' servers, which Gesit downloads.
       - libstdc++6
       - libgcc-s1
       - gstreamer1.0-tools

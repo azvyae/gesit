@@ -161,6 +161,7 @@ mod tests {
         Front {
             app: app.into(),
             title: title.into(),
+            area: None,
         }
     }
 

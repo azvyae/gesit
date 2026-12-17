@@ -429,6 +429,8 @@ impl Harness {
         let mut command = crate::os::program(&self.bin);
         command
             .current_dir(&self.dir)
+            // Its own `gesit mcp`, if the user registered that, keeps quiet.
+            .env(crate::mcp::STARTED_BY_GESIT, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

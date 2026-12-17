@@ -483,24 +483,12 @@ impl Server {
     /// language is the server's to work out. Qwen3-ASR is asked in its own
     /// way, in `qwen.rs`.
     pub async fn transcribe(&self, http: &reqwest::Client, samples: &[i16]) -> Result<String> {
-        self.transcribe_in(http, "", samples).await
-    }
-
-    /// The same in a language that is known, by its ISO 639-1 code. Empty:
-    /// the server works it out.
-    pub async fn transcribe_in(
-        &self,
-        http: &reqwest::Client,
-        language: &str,
-        samples: &[i16],
-    ) -> Result<String> {
         let base = self.base_url();
         let endpoint = crate::voice::Endpoint {
             base: &base,
             model: self.model,
-            language,
-            // Parakeet takes no hint, and Cohere Transcribe got its names
-            // when the server started.
+            language: "",
+            // Neither Parakeet nor Fun-ASR takes a hint.
             prompt: "",
             key: None,
         };

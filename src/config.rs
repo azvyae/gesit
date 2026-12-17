@@ -45,6 +45,23 @@ pub struct Config {
     /// the log is then a record of what the user said.
     #[serde(default)]
     pub debug: bool,
+    /// Gesit Cloud was the AI in this config, which it no longer can be. What
+    /// was put in its place, to be told once: see [`Config::leave_hosted`].
+    #[serde(skip)]
+    pub hosted: Option<Hosted>,
+}
+
+/// What a config that named Gesit Cloud as its AI was turned into.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hosted {
+    /// The provider that thinks now.
+    pub provider: String,
+    /// It had to be added: the config had no other.
+    pub added: Option<&'static str>,
+    /// The quick provider was Gesit Cloud and was left out.
+    pub quick: bool,
+    /// Quick decisions by Gesit Cloud were turned on for it.
+    pub router: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -79,13 +96,10 @@ pub enum ProviderConfig {
         #[serde(default)]
         extra: BTreeMap<String, toml::Value>,
     },
-    /// Gesit Cloud: a hosted AI paid for with credits, for this computer once
-    /// it is linked (`gesit cloud connect`). It picks the model itself.
-    GesitCloud {
-        /// From `[cloud]`, not from the provider's own table.
-        #[serde(skip)]
-        url: String,
-    },
+    /// What Gesit Cloud was for a short while: an AI that thinks. Read so that
+    /// such a config still loads, and taken out right after
+    /// ([`Config::leave_hosted`]): nothing past [`Config::parse`] meets one.
+    GesitCloud {},
     /// A persistent Claude Code session (uses your Claude Code sign-in).
     ClaudeCode {
         #[serde(default = "default_claude_bin")]
@@ -212,38 +226,20 @@ pub enum Autonomy {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EngineChoice {
-    /// The endpoint when `stt_base_url` is set, whisper.cpp otherwise. This
-    /// is what configs written before there was a choice mean.
+    /// The endpoint when `stt_base_url` is set, Parakeet otherwise. This is
+    /// what configs written before there was a choice mean.
     #[default]
     Auto,
-    Whisper,
-    Qwen,
     Parakeet,
-    Cohere,
+    Qwen,
+    #[serde(rename = "fun-asr", alias = "funasr")]
+    FunAsr,
+    System,
     Endpoint,
-}
-
-/// Which Cohere Transcribe 2.0 model runs when that engine is chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
-pub enum CohereSize {
-    /// 0.45B: half a gigabyte to download.
-    #[default]
-    #[serde(rename = "nano", alias = "Nano")]
-    Nano,
-    /// 2B: three times that, and more work for the computer.
-    #[serde(rename = "2b", alias = "2B")]
-    Large,
-}
-
-impl CohereSize {
-    pub const ALL: [CohereSize; 2] = [CohereSize::Nano, CohereSize::Large];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            CohereSize::Nano => "nano",
-            CohereSize::Large => "2b",
-        }
-    }
+    /// Engines Gesit had until 0.3. A config that still names one loads, and
+    /// Parakeet takes its place: see [`Voice::retired`].
+    Whisper,
+    Cohere,
 }
 
 /// Which Qwen3-ASR model runs when that engine is chosen.
@@ -272,15 +268,15 @@ impl QwenSize {
 /// The speech-to-text engine in use, once `auto` is resolved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Engine {
-    /// whisper.cpp, in this process.
-    Whisper,
-    /// Qwen3-ASR, through a llama.cpp server Gesit runs on this machine.
-    Qwen,
     /// Parakeet Unified English, through a CrispASR server Gesit runs on
     /// this machine.
     Parakeet,
-    /// Cohere Transcribe 2.0, through the same kind of server.
-    Cohere,
+    /// Qwen3-ASR, through a llama.cpp server Gesit runs on this machine.
+    Qwen,
+    /// Fun-ASR, through the same kind of server as Parakeet.
+    FunAsr,
+    /// The speech recognition of Windows or macOS.
+    System,
     /// An OpenAI-compatible speech-to-text endpoint.
     Endpoint,
 }
@@ -288,10 +284,10 @@ pub enum Engine {
 impl Engine {
     pub fn key(self) -> &'static str {
         match self {
-            Engine::Whisper => "whisper",
-            Engine::Qwen => "qwen",
             Engine::Parakeet => "parakeet",
-            Engine::Cohere => "cohere",
+            Engine::Qwen => "qwen",
+            Engine::FunAsr => "fun-asr",
+            Engine::System => "system",
             Engine::Endpoint => "endpoint",
         }
     }
@@ -302,18 +298,18 @@ impl Engine {
 pub struct Voice {
     /// Listen from the moment Gesit starts.
     pub listen_on_start: bool,
-    /// `whisper`, `qwen`, `parakeet`, `cohere` or `endpoint`. Left out: see
+    /// `parakeet`, `qwen`, `fun-asr`, `system` or `endpoint`. Left out: see
     /// [`EngineChoice::Auto`].
     pub engine: EngineChoice,
-    /// The whisper.cpp model that turns speech into text on this machine: a
-    /// model name such as `base-q5_1` (downloaded once) or the path of a
-    /// `.bin` file. Not used when `stt_base_url` is set.
-    pub model: String,
     /// Which Qwen3-ASR model the `qwen` engine runs: `0.6b` or `1.7b`.
     pub qwen_model: QwenSize,
-    /// Which Cohere Transcribe 2.0 model the `cohere` engine runs: `nano`
-    /// or `2b`.
-    pub cohere_model: CohereSize,
+    /// The Whisper model of Gesit until 0.3. Read so that such a config still
+    /// loads; that it is there says the config is from then.
+    #[serde(rename = "model")]
+    pub old_model: Option<serde::de::IgnoredAny>,
+    /// The Cohere Transcribe model of then.
+    #[serde(rename = "cohere_model")]
+    pub _old_cohere_model: serde::de::IgnoredAny,
     /// A word every request must open with, e.g. `computer`. Empty: act on
     /// everything that is said.
     pub wake_word: String,
@@ -328,8 +324,7 @@ pub struct Voice {
     /// The languages the user speaks, as ISO 639-1 codes separated by
     /// commas: `"en"`, or `"en,id"`. One is used as it is, several limit
     /// what the model may detect, none lets it detect any language.
-    /// Whisper and Qwen3-ASR keep to them; Cohere Transcribe is told one
-    /// when it knows no other of them.
+    /// Qwen3-ASR keeps to them. Parakeet knows English only.
     pub language: String,
     /// Silence that ends an utterance.
     pub silence_ms: u64,
@@ -345,17 +340,16 @@ pub struct Voice {
     /// Empty: whatever the system's default input is, also when that
     /// changes.
     pub microphone: String,
-    /// Run the speech model on the graphics card where the engine can:
-    /// Whisper when Gesit was built for it, the others through their
-    /// servers' Vulkan build (Metal on a Mac).
+    /// Run the speech model on the graphics card, through the Vulkan build
+    /// of the engine's server (Metal on a Mac).
     pub gpu: bool,
-    /// Which graphics card, counted from 0, when there are several. Whisper
-    /// and CrispASR's two engines take it; Qwen3-ASR's server chooses for
-    /// itself.
+    /// Which graphics card, counted from 0, when there are several. Parakeet
+    /// and Fun-ASR take it; Qwen3-ASR's server chooses for itself.
     pub gpu_device: u32,
     /// Take what the computer plays out of what the microphone hears, so
-    /// that a video or music does not pass for speech. Where the computer
-    /// cannot be heard this does nothing.
+    /// that a video or music does not pass for speech. Off: the system's own
+    /// sound processing does that work. Where the computer cannot be heard
+    /// this does nothing.
     pub echo_cancel: bool,
     /// What tells speech from other sound: `level`, or `neural` for a small
     /// model that knows a voice from a noise (`sense.rs`).
@@ -370,9 +364,9 @@ impl Default for Voice {
         Self {
             listen_on_start: true,
             engine: EngineChoice::Auto,
-            model: "base-q5_1".into(),
             qwen_model: QwenSize::Small,
-            cohere_model: CohereSize::Nano,
+            old_model: None,
+            _old_cohere_model: serde::de::IgnoredAny,
             wake_word: String::new(),
             vocabulary: String::new(),
             stt_base_url: None,
@@ -387,7 +381,7 @@ impl Default for Voice {
             microphone: String::new(),
             gpu: false,
             gpu_device: 0,
-            echo_cancel: true,
+            echo_cancel: false,
             detector: Detector::Level,
             smart_turn: false,
         }
@@ -397,13 +391,29 @@ impl Default for Voice {
 impl Voice {
     pub fn engine(&self) -> Engine {
         match self.engine {
-            EngineChoice::Whisper => Engine::Whisper,
             EngineChoice::Qwen => Engine::Qwen,
-            EngineChoice::Parakeet => Engine::Parakeet,
-            EngineChoice::Cohere => Engine::Cohere,
+            EngineChoice::FunAsr => Engine::FunAsr,
+            EngineChoice::System => Engine::System,
             EngineChoice::Endpoint => Engine::Endpoint,
             EngineChoice::Auto if self.stt_base_url.is_some() => Engine::Endpoint,
-            EngineChoice::Auto => Engine::Whisper,
+            EngineChoice::Parakeet
+            | EngineChoice::Whisper
+            | EngineChoice::Cohere
+            | EngineChoice::Auto => Engine::Parakeet,
+        }
+    }
+
+    /// The engine this config was written for, when Gesit no longer has it
+    /// and Parakeet listens in its place.
+    pub fn retired(&self) -> Option<&'static str> {
+        match self.engine {
+            EngineChoice::Whisper => Some("Whisper"),
+            EngineChoice::Cohere => Some("Cohere Transcribe"),
+            // Without an engine named, Whisper was the one.
+            EngineChoice::Auto if self.stt_base_url.is_none() && self.old_model.is_some() => {
+                Some("Whisper")
+            }
+            _ => None,
         }
     }
 
@@ -546,6 +556,8 @@ pub struct Hearing {
     pub reply: Replies,
     /// Show the conversation in the panel as it goes.
     pub transcript: bool,
+    /// Keep the panel above the other windows.
+    pub panel_on_top: bool,
 }
 
 impl Default for Hearing {
@@ -557,6 +569,7 @@ impl Default for Hearing {
             meeting_language: "English".into(),
             reply: Replies::Suggest,
             transcript: true,
+            panel_on_top: true,
         }
     }
 }
@@ -592,7 +605,8 @@ pub enum RouterKind {
     Off,
     /// A small model on this machine.
     Local,
-    /// Gesit Cloud's, for a computer that is linked to it.
+    /// Gesit Cloud's, for a computer that is linked to it. It hears the
+    /// recording itself.
     Remote,
 }
 
@@ -606,6 +620,11 @@ pub struct Routing {
     pub threshold: f32,
     /// How long it may take. After that the model decides.
     pub timeout_ms: u64,
+    /// The same for Gesit Cloud, which the recording has to travel to while
+    /// the speech engine works on it.
+    pub cloud_timeout_ms: u64,
+    /// Let Gesit Cloud's decision model look at the screen as well.
+    pub screen: bool,
     /// The local router's model: `d1-omni-600m`, or the path of a `.gguf`.
     pub model: String,
     /// Run it on the graphics card.
@@ -618,6 +637,8 @@ impl Default for Routing {
             kind: RouterKind::Off,
             threshold: 0.8,
             timeout_ms: 400,
+            cloud_timeout_ms: 1500,
+            screen: false,
             model: crate::route::MODEL_NAME.into(),
             gpu: false,
         }
@@ -625,12 +646,13 @@ impl Default for Routing {
 }
 
 /// Where Gesit Cloud is. Nothing is sent there until it is chosen as the
-/// provider or the router, or this computer is linked to it.
+/// router, this computer is linked to it and the user agreed to what is sent.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CloudSettings {
     pub url: String,
-    /// The provider that was in use before Gesit Cloud, to go back to.
+    /// The provider that was in use before Gesit Cloud, when that could still
+    /// be one. Only [`Config::leave_hosted`] reads it.
     pub before: Option<String>,
 }
 
@@ -824,11 +846,7 @@ pub fn socket_path() -> PathBuf {
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
         let mut config: Config = toml::from_str(text)?;
-        for provider in config.providers.values_mut() {
-            if let ProviderConfig::GesitCloud { url } = provider {
-                url.clone_from(&config.cloud.url);
-            }
-        }
+        config.leave_hosted();
         config.validate()?;
         Ok(config)
     }
@@ -842,6 +860,55 @@ impl Config {
             )
         })?;
         Self::parse(&text).with_context(|| format!("in {}", path.display()))
+    }
+
+    /// Gesit Cloud only decides, it no longer thinks. A config that names it as
+    /// an AI goes on with the user's own: the one that was in use before it,
+    /// any other in the config, or the one a new config would start with. Its
+    /// quick decisions are turned on in exchange, unless a local router was
+    /// chosen. Nothing else is touched.
+    fn leave_hosted(&mut self) {
+        let is_hosted =
+            |provider: &ProviderConfig| matches!(provider, ProviderConfig::GesitCloud {});
+        let was = |name: &str| self.providers.get(name).is_some_and(is_hosted);
+        let main = was(&self.provider);
+        let quick = self.quick_provider.as_deref().is_some_and(was);
+        self.providers.retain(|_, provider| !is_hosted(provider));
+        if quick {
+            self.quick_provider = None;
+        }
+        if !main {
+            if quick {
+                self.hosted = Some(Hosted {
+                    provider: self.provider.clone(),
+                    added: None,
+                    quick,
+                    router: false,
+                });
+            }
+            return;
+        }
+        let mut added = None;
+        let before = self.cloud.before.clone();
+        let own = before
+            .filter(|name| self.providers.contains_key(name))
+            .or_else(|| self.providers.keys().next().cloned());
+        self.provider = own.unwrap_or_else(|| {
+            let (name, table) = crate::setup::first_provider();
+            self.providers.insert(name.to_string(), table);
+            added = Some(name);
+            name.to_string()
+        });
+        let router = self.router.kind == RouterKind::Off;
+        if router {
+            self.router.kind = RouterKind::Remote;
+        }
+        self.hosted = Some(Hosted {
+            provider: self.provider.clone(),
+            added,
+            quick,
+            router,
+        });
     }
 
     fn validate(&self) -> Result<()> {
@@ -868,14 +935,13 @@ impl Config {
         if !(0.0..=1.0).contains(&self.router.threshold) {
             bail!("router.threshold must be between 0 and 1");
         }
-        if self.router.timeout_ms == 0 {
-            bail!("router.timeout_ms must be at least 1");
+        if self.router.timeout_ms == 0 || self.router.cloud_timeout_ms == 0 {
+            bail!("router.timeout_ms and router.cloud_timeout_ms must be at least 1");
         }
         crate::route::model_path(&self.router.model)?;
         if self.voice.speculate_ms >= self.voice.silence_ms {
             bail!("voice.speculate_ms must be shorter than voice.silence_ms");
         }
-        crate::stt::model(&self.voice.model)?;
         for code in self.voice.languages() {
             if !(2..=3).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_lowercase()) {
                 bail!(
@@ -913,9 +979,9 @@ impl Config {
         &self.providers[&self.provider]
     }
 
-    /// Gesit Cloud is what drives the agent.
+    /// Gesit Cloud makes the quick decisions.
     pub fn uses_cloud(&self) -> bool {
-        matches!(self.active_provider(), ProviderConfig::GesitCloud { .. })
+        self.router.kind == RouterKind::Remote
     }
 
     /// The provider for what has to be quick: the one named for it, or the
@@ -946,6 +1012,10 @@ mod tests {
         assert!(config.providers.contains_key(&config.provider));
         // What it shows as the defaults are the defaults.
         assert_eq!(config.screen.max_fps, Screen::default().max_fps);
+        assert_eq!(config.voice.echo_cancel, Voice::default().echo_cancel);
+        assert_eq!(config.voice.engine(), Voice::default().engine());
+        // It is what new users start with: nothing of it is of the past.
+        assert_eq!(config.voice.retired(), None);
         assert_eq!(
             config.agent.settle_moving_ms,
             Agent::default().settle_moving_ms
@@ -1004,10 +1074,11 @@ mod tests {
         assert!(config.voice.speculate);
         // Voice works with nothing configured: on from the start, on this machine.
         assert!(config.voice.listen_on_start);
-        assert_eq!(config.voice.model, "base-q5_1");
         assert!(config.voice.wake_word.is_empty());
         assert!(config.voice.stt_base_url.is_none());
-        assert_eq!(config.voice.engine(), Engine::Whisper);
+        assert_eq!(config.voice.engine(), Engine::Parakeet);
+        assert_eq!(config.voice.retired(), None);
+        assert!(!config.voice.echo_cancel);
         // The settings window closes to the tray and the bar is on.
         assert!(config.app.close_to_tray);
         assert!(config.app.overlay);
@@ -1073,25 +1144,53 @@ mod tests {
         let own = "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n";
         // A config from before there was one: the same provider as ever.
         let config = Config::parse(own).unwrap();
-        assert!(!config.uses_cloud());
-        assert!(matches!(
-            config.active_provider(),
-            ProviderConfig::ClaudeCode { .. }
-        ));
+        assert!(!config.uses_cloud() && config.hosted.is_none());
+        assert!(!config.router.screen);
         assert!(!Config::parse(EXAMPLE).unwrap().uses_cloud());
         assert_eq!(config.cloud.url, "https://gesit-cloud.azvya.dev");
-
-        let cloud = "provider = \"gesit-cloud\"\n[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n";
-        let url = |text: &str| match Config::parse(text).unwrap().active_provider() {
-            ProviderConfig::GesitCloud { url } => url.clone(),
-            other => panic!("unexpected {other:?}"),
-        };
-        assert_eq!(url(cloud), "https://gesit-cloud.azvya.dev");
-        let here = format!("{cloud}[cloud]\nurl = \"http://localhost:5173\"\n");
-        assert_eq!(url(&here), "http://localhost:5173");
+        let chosen = Config::parse(&format!("{own}[router]\nkind = \"remote\"\n")).unwrap();
+        assert!(chosen.uses_cloud() && chosen.hosted.is_none());
         // The token would cross the internet in the open.
         let open = format!("{own}[cloud]\nurl = \"http://example.com\"\n");
         assert!(Config::parse(&open).is_err());
+    }
+
+    #[test]
+    fn a_config_that_thought_with_gesit_cloud_goes_on_with_the_users_own_ai() {
+        let hosted = "provider = \"gesit-cloud\"\n";
+        let tables = "[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n[providers.a]\nkind = \"claude-code\"\n[providers.z]\nkind = \"claude-code\"\n[voice]\nlanguage = \"id\"\n";
+        let read = |text: String| Config::parse(&text).unwrap();
+        let config = read(format!("{hosted}{tables}"));
+        assert_eq!(config.provider, "a");
+        assert!(config.uses_cloud(), "the decisions are on");
+        assert!(!config.providers.contains_key("gesit-cloud"));
+        assert_eq!(config.voice.language, "id");
+        let told = config.hosted.unwrap();
+        assert_eq!((told.provider.as_str(), told.router), ("a", true));
+        // The one that was in use before it, where that is still there.
+        let before = |name: &str| {
+            let text = format!("{hosted}{tables}[cloud]\nbefore = \"{name}\"\n");
+            read(text).provider
+        };
+        assert_eq!(before("z"), "z");
+        assert_eq!(before("gone"), "a");
+        assert_eq!(before("gesit-cloud"), "a");
+        // A router on this computer was the user's own choice.
+        let local = read(format!("{hosted}{tables}[router]\nkind = \"local\"\n"));
+        assert_eq!(local.router.kind, RouterKind::Local);
+        // There never was another: the one a new config would start with.
+        let alone = read(format!(
+            "{hosted}[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n"
+        ));
+        assert_eq!(alone.hosted.unwrap().added, Some(alone.provider.as_str()));
+        // Only in the file, or only for the quick work: nothing is turned on.
+        let unused = read(format!("provider = \"a\"\n{tables}"));
+        assert!(unused.hosted.is_none() && !unused.uses_cloud());
+        let quick = read(format!(
+            "provider = \"a\"\nquick_provider = \"gesit-cloud\"\n{tables}"
+        ));
+        assert!(quick.quick_provider.is_none() && !quick.uses_cloud());
+        assert!(quick.hosted.unwrap().quick);
     }
 
     #[test]
@@ -1136,8 +1235,21 @@ mod tests {
             with_voice(endpoint).unwrap().voice.engine(),
             Engine::Endpoint
         );
-        let named = format!("engine = \"whisper\"\n{endpoint}");
-        assert_eq!(with_voice(&named).unwrap().voice.engine(), Engine::Whisper);
+        let named = format!("engine = \"parakeet\"\n{endpoint}");
+        assert_eq!(with_voice(&named).unwrap().voice.engine(), Engine::Parakeet);
+        for engine in [
+            Engine::Parakeet,
+            Engine::Qwen,
+            Engine::FunAsr,
+            Engine::System,
+        ] {
+            let voice = with_voice(&format!("engine = \"{}\"", engine.key()))
+                .unwrap()
+                .voice;
+            assert_eq!(voice.engine(), engine);
+            assert_eq!(voice.retired(), None);
+        }
+        assert!(with_voice("engine = \"sphinx\"").is_err());
         assert_eq!(
             with_voice("engine = \"qwen\"").unwrap().voice.engine(),
             Engine::Qwen
@@ -1153,16 +1265,49 @@ mod tests {
             assert_eq!(voice.qwen_model, size);
         }
         assert!(with_voice("qwen_model = \"7b\"").is_err());
-        let cohere = with_voice("engine = \"cohere\"").unwrap().voice;
-        assert_eq!(cohere.engine(), Engine::Cohere);
-        assert_eq!(cohere.cohere_model, CohereSize::Nano);
-        for size in CohereSize::ALL {
-            let voice = with_voice(&format!("cohere_model = \"{}\"", size.key()))
-                .unwrap()
-                .voice;
-            assert_eq!(voice.cohere_model, size);
+    }
+
+    #[test]
+    fn a_config_of_a_retired_engine_loads_and_parakeet_takes_over() {
+        for (voice, engine, retired) in [
+            // As Gesit 0.3 wrote it: no engine named, its Whisper model is.
+            ("model = \"base-q5_1\"", Engine::Parakeet, Some("Whisper")),
+            (
+                "engine = \"auto\"\nmodel = \"small-q5_1\"",
+                Engine::Parakeet,
+                Some("Whisper"),
+            ),
+            (
+                "engine = \"whisper\"\nmodel = \"~/models/mine.bin\"",
+                Engine::Parakeet,
+                Some("Whisper"),
+            ),
+            (
+                "engine = \"cohere\"\ncohere_model = \"2b\"\nmodel = \"base-q5_1\"",
+                Engine::Parakeet,
+                Some("Cohere Transcribe"),
+            ),
+            // Engines that stayed are left alone, whatever else is there.
+            (
+                "engine = \"qwen\"\nmodel = \"base-q5_1\"\nqwen_model = \"0.6b\"",
+                Engine::Qwen,
+                None,
+            ),
+            (
+                "engine = \"parakeet\"\nmodel = \"base-q5_1\"\ncohere_model = \"nano\"",
+                Engine::Parakeet,
+                None,
+            ),
+            (
+                "stt_base_url = \"http://127.0.0.1:9000/v1\"\nmodel = \"base-q5_1\"",
+                Engine::Endpoint,
+                None,
+            ),
+        ] {
+            let read = with_voice(voice).unwrap().voice;
+            assert_eq!(read.engine(), engine, "{voice}");
+            assert_eq!(read.retired(), retired, "{voice}");
         }
-        assert!(with_voice("cohere_model = \"7b\"").is_err());
     }
 
     #[test]
@@ -1186,22 +1331,6 @@ mod tests {
         )
         .unwrap();
         assert!(config.voice.listen_on_start);
-    }
-
-    #[test]
-    fn a_model_that_is_neither_a_name_nor_a_file_is_rejected() {
-        let error = Config::parse(
-            r#"
-            provider = "c"
-            [providers.c]
-            kind = "claude-code"
-            [voice]
-            model = "base q5"
-            "#,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("voice.model"), "{error}");
     }
 
     #[test]

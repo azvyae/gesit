@@ -1,19 +1,15 @@
-//! NVIDIA's Parakeet Unified English 0.6B on this machine: a speech-to-text
-//! engine for English only, with punctuation and capitals, and quicker than
-//! a Whisper model of its accuracy. It runs in CrispASR's server, which Gesit
-//! starts for itself and talks to over the loopback interface (`crisp.rs`),
-//! as it does for Qwen3-ASR.
+//! NVIDIA's Parakeet Unified English 0.6B on this machine: the speech-to-text
+//! engine Gesit starts with. English only, with punctuation and capitals. It
+//! runs in CrispASR's server, which Gesit starts for itself and talks to over
+//! the loopback interface (`crisp.rs`), as it does for Qwen3-ASR.
 //!
-//! Choosing it means a one-time download of that server and one model file,
-//! about 450 MB together. The model file is the one that fits the server's
+//! It takes a one-time download of that server and one model file, about
+//! 450 MB together. The model file is the one that fits the server's
 //! release: one written for an earlier release gave nonsense.
 
-use anyhow::Result;
-
 use crate::crisp::Model;
-use crate::sidecar;
 
-const MODEL: Model = Model {
+pub const MODEL: Model = Model {
     name: "Parakeet",
     id: "parakeet",
     folder: "parakeet",
@@ -22,39 +18,8 @@ const MODEL: Model = Model {
     sha256: "3b4aa8a23fcfbaefb5c0cbaf7b3f79a62be637d95188e044c7f56428df143310",
 };
 
-/// Everything the engine needs is on this machine.
-pub fn ready(gpu: bool) -> bool {
-    MODEL.ready(gpu)
-}
-
-/// The engine can run here, or be made to with a download.
-pub fn available(gpu: bool) -> bool {
-    MODEL.available(gpu)
-}
-
-/// The bytes still to download before the engine can run.
-pub fn missing_bytes(gpu: bool) -> u64 {
-    MODEL.missing_bytes(gpu)
-}
-
-/// Downloads whatever the engine still lacks: see [`Model::install`].
-pub async fn install(
-    http: &reqwest::Client,
-    gpu: bool,
-    progress: impl FnMut(u64, u64),
-) -> Result<()> {
-    MODEL.install(http, gpu, progress).await
-}
-
-/// Starts CrispASR's server with the Parakeet model loaded, on the graphics
-/// card `gpu` when one is named.
-pub async fn start(
-    http: &reqwest::Client,
-    gpu: Option<u32>,
-    lasting: bool,
-) -> Result<sidecar::Server> {
-    MODEL.start(http, gpu, &[], lasting).await
-}
+/// The one language it knows.
+pub const LANGUAGES: [&str; 1] = ["en"];
 
 #[cfg(test)]
 mod tests {

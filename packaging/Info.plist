@@ -13,5 +13,6 @@
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>Gesit listens for what you ask it to do.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Gesit turns what you say into text.</string>
 </dict>
 </plist>
