@@ -18,8 +18,8 @@ export const legalKeys: readonly LegalKey[] = ["privacy", "data", "terms"];
 
 /** The day the present text took effect. */
 export const legalDate: Record<Locale, string> = {
-    en: "16 December 2026",
-    id: "16 Desember 2026",
+    en: "17 December 2026",
+    id: "17 Desember 2026",
 };
 
 export const legal: Record<Locale, Record<LegalKey, Legal>> = {
@@ -246,7 +246,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Nama dan merek",
                     p: [
-                        "Nama produk dan logo di situs ini milik pemiliknya masing-masing dan dipakai cuma buat nunjukin Gesit jalan di mana dan bareng apa. Gesit nggak berafiliasi, disponsori, atau didukung resmi oleh mereka.",
+                        "Nama produk dan logo di situs ini milik pemiliknya masing-masing. Gesit nggak berafiliasi, disponsori, atau didukung resmi oleh mereka.",
                     ],
                 },
                 {
@@ -487,7 +487,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Names and trademarks",
                     p: [
-                        "Product names and logos on this site belong to their owners and are used only to show what Gesit runs on and works with. Gesit is not affiliated with, sponsored by or endorsed by any of them.",
+                        "Product names and logos on this site belong to their owners. Gesit is not affiliated with, sponsored by or endorsed by any of them.",
                     ],
                 },
                 {

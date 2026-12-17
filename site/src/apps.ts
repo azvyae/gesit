@@ -38,8 +38,12 @@ export const known = [
 const sponsors = [
     { logo: "anthropic", name: "Anthropic" },
     { logo: "google", name: "Google" },
-    { logo: "opencode", name: "OpenCode" },
     { logo: "openai", name: "OpenAI" },
+    { logo: "microsoft", name: "Microsoft" },
+    { logo: "apple", name: "Apple" },
+    { logo: "nvidia", name: "NVIDIA" },
+    { logo: "meta", name: "Meta" },
+    { logo: "amazon", name: "Amazon" },
 ] as const;
 
 export const apps = (c: Copy) => `<section class="apps" id="apps">
@@ -78,13 +82,12 @@ ${([1, 2, 3] as const).map((n) => `<li>${inline(c[`apps_safe_${n}`])}</li>`).joi
 </div>
 </section>`;
 
-/** The joke bar under the hero. Its logos belong to their makers, so the line that says nobody sponsors Gesit stays with them. */
+/** The joke bar under the hero. src/js/joke.js lets the logos run past when they don't fit on one line. That nobody sponsors Gesit is in the terms. */
 export const joke = (c: Copy) => `<aside class="joke">
-<div class="wrap">
-<h2>${escapeHtml(c.joke_h2)}</h2>
+<h2 class="wrap">${escapeHtml(c.joke_h2)}</h2>
+<div class="strip" data-strip data-pause="${escapeHtml(c.demo_pause)}">
 <ul>
 ${sponsors.map(({ logo, name }) => `<li>${icon(logo)}${name}</li>`).join("\n")}
 </ul>
-<p>${escapeHtml(c.joke_p)}</p>
 </div>
 </aside>`;
