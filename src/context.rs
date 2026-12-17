@@ -550,18 +550,10 @@ fn listed<'a>(names: impl Iterator<Item = &'a str>, room: usize) -> String {
     list
 }
 
-/// What the model is told about the computer before a request.
-pub fn note(
-    home: &Path,
-    apps: &[App],
-    folders: &[String],
-    skills: &[Skill],
-    now: Option<&str>,
-) -> String {
+/// What the model is told about the computer before a request: only what is
+/// the same from one request to the next. The time is told apart from it.
+pub fn note(home: &Path, apps: &[App], folders: &[String], skills: &[Skill]) -> String {
     let mut note = String::new();
-    if let Some(now) = now {
-        note.push_str(&format!("Now: {now}.\n"));
-    }
     if !apps.is_empty() {
         // Long names are descriptions; the short ones are what people say.
         let mut names: Vec<&str> = apps.iter().map(|app| app.name.as_str()).collect();
@@ -719,18 +711,22 @@ impl World {
     /// listings, and what is installed changes while Gesit runs.
     pub fn note(&self) -> String {
         let home = self.home();
-        let now = match self {
-            World::Real => now(),
-            #[cfg(test)]
-            World::Made { .. } => None,
-        };
         note(
             &home,
             &self.apps(),
             &home_folders(&home),
             &skills(&self.skill_dirs()),
-            now.as_deref(),
         )
+    }
+
+    /// The time, as the model is told. Empty where the system does not say.
+    pub fn time_note(&self) -> String {
+        let now = match self {
+            World::Real => now(),
+            #[cfg(test)]
+            World::Made { .. } => Some("Wednesday 16 December 2026, 11:40".to_string()),
+        };
+        now.map_or_else(String::new, |now| format!("Now: {now}.\n"))
     }
 }
 
@@ -965,7 +961,7 @@ mod tests {
     #[test]
     fn the_note_names_what_is_there_and_nothing_else() {
         let home = PathBuf::from("/home/someone");
-        assert_eq!(note(&home, &[], &[], &[], None), "");
+        assert_eq!(note(&home, &[], &[], &[]), "");
         let apps = apps_named(&[
             "Discord",
             "A very long descriptive name of some tool",
@@ -981,12 +977,8 @@ mod tests {
             &apps,
             &["Documents".into(), "Downloads".into()],
             &skills,
-            Some("Wednesday 16 December 2026, 11:40"),
         );
-        assert!(
-            text.starts_with("Now: Wednesday 16 December 2026, 11:40.\n"),
-            "{text}"
-        );
+        assert!(!text.contains("Now:"), "{text}");
         // Short names first, so they are the ones that fit.
         assert!(
             text.contains("open action): Discord, Zed, A very long"),
@@ -997,7 +989,7 @@ mod tests {
         // More applications than fit are counted, not listed.
         let many: Vec<String> = (0..600).map(|n| format!("Application {n}")).collect();
         let many = apps_named(&many.iter().map(String::as_str).collect::<Vec<_>>());
-        let text = note(&home, &many, &[], &[], None);
+        let text = note(&home, &many, &[], &[]);
         assert!(
             text.len() < APPS_ROOM + 200 && text.contains("more)"),
             "{}",

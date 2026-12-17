@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 
 use crate::config::{self, CohereSize, Config, Engine, ProviderConfig, QwenSize};
 use crate::edit::{self, Change};
-use crate::{cohere, parakeet, qwen, stt};
+use crate::{cohere, parakeet, qwen, route, stt};
 
 /// The application icon, written out by `gesit setup`. Linux only: the
 /// other systems want their own picture formats, which Gesit has none of
@@ -632,6 +632,40 @@ pub fn fetch_engine(wanted: Download) -> Result<()> {
     Ok(())
 }
 
+/// Downloads the local router's model and the server that runs it. Turns
+/// nothing on: that is a line in the config.
+pub fn fetch_router() -> Result<()> {
+    let gpu = Config::load()?.router.gpu;
+    let title = route::MODEL_TITLE;
+    println!("{title}, under the {}:", route::LICENCE);
+    println!("  {}", route::LICENCE_URL);
+    println!("  {}", route::LICENCE_LIMIT);
+    let bytes = route::missing_bytes(gpu);
+    if bytes == 0 {
+        println!("{title} is already here.");
+    } else {
+        println!("Downloading {title} ({} MB), once...", bytes / 1_000_000);
+        let http = crate::providers::http_client()?;
+        let mut last = 0;
+        let report = |done: u64, total: u64| {
+            let tenth = (done * 10).checked_div(total).unwrap_or(0);
+            if tenth > last {
+                last = tenth;
+                println!("  {}%", tenth * 10);
+            }
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(route::install(&http, gpu, report))?;
+    }
+    println!(
+        "Try it with `gesit route \"go left\" --commands left,right`. To use it, write kind = \"local\" under [router] in {}, then quit Gesit and open it again.",
+        config::config_path().display()
+    );
+    Ok(())
+}
+
 fn download_speech_model(config: &Config) -> Result<PathBuf> {
     let http = crate::providers::http_client()?;
     tokio::runtime::Builder::new_current_thread()
@@ -985,6 +1019,19 @@ fn voice_check(config: &Config) -> Check {
     }
 }
 
+/// Whether the local router can run, where it is asked for.
+fn router_check(config: &Config) -> Option<Check> {
+    let router = &config.router;
+    (router.kind == config::RouterKind::Local).then(|| {
+        check(
+            route::ready(router),
+            false,
+            "local router (experimental)",
+            "run `gesit setup --router` to download its model, or write the path of a .gguf file as router.model",
+        )
+    })
+}
+
 /// The tools a Linux desktop has to have for Gesit to see, hear and act.
 #[cfg(target_os = "linux")]
 fn system_checks(checks: &mut Vec<Check>) {
@@ -1096,6 +1143,7 @@ pub fn checks() -> Vec<Check> {
             checks.push(voice_check(config));
             checks.extend(language_check(config));
             checks.extend(gpu_check(config));
+            checks.extend(router_check(config));
         }
         Err(e) => checks.push(check(false, true, "config is valid", &format!("{e:#}"))),
     }

@@ -81,6 +81,7 @@ mod qwen;
 #[cfg(any(not(target_os = "linux"), test))]
 mod resample;
 mod risk;
+mod route;
 mod sense;
 mod session;
 mod setup;
@@ -154,6 +155,10 @@ Usage:
                             Indonesian, 550 MB), --cohere-2b its larger model
                             (1.5 GB), and makes it the speech engine
   gesit setup --pad         say what the game controller needs on this computer
+  gesit setup --router      download the model of the local router (experimental,
+                            off until router.kind = \"local\"): d1-omni-600M by
+                            Liquid AI, 410 MB, LFM Open License v1.0
+                            (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE)
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
                             the desktop ask again which ones to share
   gesit doctor              check that everything Gesit needs is here
@@ -165,6 +170,9 @@ Usage:
                             --words up,down looks for live commands instead;
                             --detector level|neural and --smart-turn try the
                             two models of the voice settings on it
+  gesit route \"<text>\" [--app <title>] [--commands a,b,c]
+                            what the local router would do with something said,
+                            and how long it takes to decide; nothing is done
 ";
 
 /// What the command line asked for.
@@ -191,6 +199,10 @@ enum Command {
     },
     /// Says how to make the game controller possible.
     SetupPad,
+    /// Downloads the local router's model.
+    SetupRouter,
+    /// Asks the local router about something said, and does nothing.
+    Route(route::RouteState),
     /// Writes pictures of the on-screen bar, to look at its design.
     OverlayPreview {
         dir: String,
@@ -286,6 +298,37 @@ fn parse_args(args: &[String]) -> Result<Command> {
         }),
         // By itself: it only says something and changes nothing.
         "setup" if rest == ["--pad"] => Ok(Command::SetupPad),
+        "setup" if rest == ["--router"] => Ok(Command::SetupRouter),
+        "route" => {
+            let mut state = route::RouteState::default();
+            let mut words = Vec::new();
+            let mut rest = rest.iter();
+            while let Some(arg) = rest.next() {
+                match arg.as_str() {
+                    "--app" => {
+                        state.app =
+                            Some(rest.next().context("--app needs a window title")?.clone());
+                    }
+                    "--commands" => {
+                        let list = rest
+                            .next()
+                            .context("--commands needs words, with commas between them")?;
+                        state.commands = list
+                            .split(',')
+                            .map(|word| word.trim().to_string())
+                            .filter(|word| !word.is_empty())
+                            .collect();
+                    }
+                    flag if flag.starts_with("--") => bail!("route does not know \"{flag}\""),
+                    word => words.push(word.to_string()),
+                }
+            }
+            state.transcript = words.join(" ");
+            if state.transcript.trim().is_empty() {
+                bail!("route what? e.g. gesit route \"go left\" --commands left,right");
+            }
+            Ok(Command::Route(state))
+        }
         "setup" => {
             let (mut autostart, mut engine) = (None, None);
             for flag in rest {
@@ -300,7 +343,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
                         engine = Some(setup::Download::Cohere(config::CohereSize::Large));
                     }
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --qwen, --qwen-1.7b, --parakeet, --cohere or --cohere-2b, or --pad by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart, --qwen, --qwen-1.7b, --parakeet, --cohere or --cohere-2b, or --pad or --router by itself, not \"{other}\""
                     ),
                 }
             }
@@ -706,6 +749,8 @@ fn run(command: Command) -> Result<ExitCode> {
             }
         }
         Command::SetupPad => println!("{}", setup::pad_steps()),
+        Command::SetupRouter => setup::fetch_router()?,
+        Command::Route(state) => route::command(&state)?,
         Command::Launch { background } => launch(background)?,
         Command::Settings { pictures } => {
             let pictures = match pictures {
@@ -936,6 +981,26 @@ mod tests {
         assert!(parse_args(&args("setup --everything")).is_err());
         assert_eq!(parse_args(&args("setup --pad")).unwrap(), Command::SetupPad);
         assert!(parse_args(&args("setup --pad --qwen")).is_err());
+        assert_eq!(
+            parse_args(&args("setup --router")).unwrap(),
+            Command::SetupRouter
+        );
+    }
+
+    #[test]
+    fn the_router_is_tried_on_what_is_written_after_it() {
+        assert_eq!(
+            parse_args(&args("route go left --app 2048 --commands left,right,")).unwrap(),
+            Command::Route(route::RouteState {
+                transcript: "go left".into(),
+                app: Some("2048".into()),
+                last_action: None,
+                commands: vec!["left".into(), "right".into()],
+            })
+        );
+        assert!(parse_args(&args("route")).is_err());
+        assert!(parse_args(&args("route --app")).is_err());
+        assert!(parse_args(&args("route left --loud")).is_err());
     }
 
     #[test]

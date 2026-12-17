@@ -284,6 +284,14 @@ impl Live {
         format!("{}.", ways.join(", "))
     }
 
+    /// One way to say each command, in the order they were written.
+    pub fn words(&self) -> Vec<String> {
+        self.commands
+            .iter()
+            .map(|command| command.said[0].join(" "))
+            .collect()
+    }
+
     /// What each command does, in words.
     pub fn describe(&self) -> String {
         let mut words = self

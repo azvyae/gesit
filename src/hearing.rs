@@ -654,7 +654,9 @@ impl Scribe {
         let turns = [Turn::user(message)];
         let sent = self.provider.stream(session, system, &turns, &tx);
         match tokio::time::timeout(limit, sent).await {
-            Ok(result) => result?,
+            Ok(result) => {
+                result?;
+            }
             Err(_) => {
                 self.provider.end_task().await;
                 bail!("the model took too long")

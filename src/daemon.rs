@@ -31,6 +31,7 @@ use crate::pipe;
 use crate::prepared::{self, Shelf};
 use crate::prompt::SYSTEM;
 use crate::providers::{Provider, http_client};
+use crate::route::{self, Route, RouteState, Router};
 use crate::sense::Senses;
 use crate::stt::{self, How, Side, Stt};
 use crate::tray::{self, Activity, TrayCommand};
@@ -67,6 +68,8 @@ enum Fate {
     NotCalled,
     Nothing,
     Echo,
+    /// The router took it for talk that is not for Gesit.
+    Ignored,
     Short,
     Failed,
 }
@@ -109,6 +112,7 @@ fn heard_line(ms: u64, fate: Fate) -> String {
         Fate::NotCalled => "not addressed to Gesit",
         Fate::Nothing => "nothing recognised",
         Fate::Echo => "echo of the computer",
+        Fate::Ignored => "dropped by the router as talk not meant for Gesit",
         Fate::Short => "too short",
         Fate::Failed => "speech to text failed",
     };
@@ -142,7 +146,7 @@ fn stops(text: &str) -> bool {
 }
 
 /// Puts a request behind those that wait. Returns one that had to make room.
-fn keep_waiting(waiting: &mut VecDeque<String>, request: String) -> Option<String> {
+fn keep_waiting<T>(waiting: &mut VecDeque<T>, request: T) -> Option<T> {
     waiting.push_back(request);
     (waiting.len() > MOST_WAITING)
         .then(|| waiting.pop_front())
@@ -232,7 +236,34 @@ enum Settled {
     /// Among people: talk, and no request.
     Talk(String),
     /// A request that has to wait for the running one.
-    Request(String),
+    Request(Wish),
+    /// The router made it out to be this command: done once it is known that
+    /// nothing follows it. The request is what it is if that does not work.
+    Direct(String, Wish),
+}
+
+/// Something asked for by voice.
+#[derive(Debug, Clone, PartialEq)]
+struct Wish {
+    text: String,
+    /// The router took it for a text to be written.
+    writing: bool,
+}
+
+impl Wish {
+    fn new(text: String) -> Self {
+        Self {
+            text,
+            writing: false,
+        }
+    }
+}
+
+/// What the router made of an utterance, and which one that was.
+struct Routed {
+    take: u64,
+    text: String,
+    route: Route,
 }
 
 struct Current {
@@ -349,12 +380,17 @@ pub struct Daemon {
     help_failed: AtomicBool,
     /// What was asked for by voice while a request was running, oldest
     /// first. Each runs when the one before it has ended.
-    waiting: Mutex<VecDeque<String>>,
+    waiting: Mutex<VecDeque<Wish>>,
     /// Held while a request starts, or while it is decided whether a spoken
     /// one runs or waits.
     turn: tokio::sync::Mutex<()>,
     /// A request has ended: the next one may start.
     next: Notify,
+    /// What decides about something said before the model is asked. None
+    /// while it is off, or not ready yet.
+    router: Mutex<Option<Arc<dyn Router>>>,
+    /// It was started, or is being started.
+    router_started: AtomicBool,
 }
 
 /// What a finished spoken request leaves on screen: title, body, and
@@ -500,6 +536,8 @@ pub async fn run() -> Result<()> {
         waiting: Mutex::new(VecDeque::new()),
         turn: tokio::sync::Mutex::new(()),
         next: Notify::new(),
+        router: Mutex::new(None),
+        router_started: AtomicBool::new(false),
     });
     {
         let daemon = daemon.clone();
@@ -537,6 +575,11 @@ pub async fn run() -> Result<()> {
         if !(voice.listen_on_start && Stt::lasts(voice)) && crate::sidecar::reap() {
             log!("stopped a speech server that was left running");
         }
+    }
+    // The router's server is never left for the next Gesit, so one that runs
+    // now is of a Gesit that was killed.
+    if route::reap() {
+        log!("stopped a router's server that was left running");
     }
     daemon
         .wants_listening
@@ -603,6 +646,9 @@ pub async fn run() -> Result<()> {
         desktop.close().await;
     }
     ctx.pad.unplug();
+    daemon.router.lock().unwrap().take();
+    // Also when something still holds it, or it was only starting.
+    route::reap();
     // Gone before a new process is started, which wants the same address.
     drop(listener);
     if !restarting {
@@ -1540,6 +1586,7 @@ impl Daemon {
                 attachments: Vec::new(),
                 use_screen: true,
                 spoken: false,
+                writing: false,
             };
             self.start_task(input, Gate::Go, None).await;
             return Reply::Done("on it".into());
@@ -1748,15 +1795,15 @@ impl Daemon {
     }
 
     /// Runs a spoken request, or lets it wait while another one runs.
-    async fn take_request(self: &Arc<Self>, text: String) -> Fate {
+    async fn take_request(self: &Arc<Self>, wish: Wish) -> Fate {
         let _turn = self.turn.lock().await;
         if !self.occupied() {
-            self.show_heard(&text, "");
-            self.begin_task(spoken(text), Gate::Go, None).await;
+            self.show_heard(&wish.text, "");
+            self.begin_task(spoken(wish), Gate::Go, None).await;
             return Fate::Sent;
         }
-        self.show_heard(&text, "After what I am doing now");
-        let dropped = keep_waiting(&mut self.waiting.lock().unwrap(), text);
+        self.show_heard(&wish.text, "After what I am doing now");
+        let dropped = keep_waiting(&mut self.waiting.lock().unwrap(), wish);
         if dropped.is_some() {
             log!("a waiting request was dropped: {MOST_WAITING} newer ones wait");
         }
@@ -1772,14 +1819,14 @@ impl Daemon {
     /// not end that one.
     async fn guess(
         self: &Arc<Self>,
-        text: String,
-    ) -> std::result::Result<(u64, watch::Sender<Gate>), String> {
+        wish: Wish,
+    ) -> std::result::Result<(u64, watch::Sender<Gate>), Wish> {
         let _turn = self.turn.lock().await;
-        self.show_heard(&text, "");
+        self.show_heard(&wish.text, "");
         if self.occupied() {
-            return Err(text);
+            return Err(wish);
         }
-        Ok(self.begin_task(spoken(text), Gate::Pending, None).await)
+        Ok(self.begin_task(spoken(wish), Gate::Pending, None).await)
     }
 
     /// The running request has ended: the oldest that waits is next.
@@ -1788,12 +1835,12 @@ impl Daemon {
         if self.current.lock().unwrap().is_some() {
             return;
         }
-        let Some(text) = self.waiting.lock().unwrap().pop_front() else {
+        let Some(wish) = self.waiting.lock().unwrap().pop_front() else {
             return;
         };
         log!("starting a request that was waiting");
-        self.show_heard(&text, "");
-        self.begin_task(spoken(text), Gate::Go, None).await;
+        self.show_heard(&wish.text, "");
+        self.begin_task(spoken(wish), Gate::Go, None).await;
     }
 
     /// Shows what was made out, unless a question has the bar.
@@ -2168,6 +2215,7 @@ impl Daemon {
         let voice = self.ctx.config.voice.clone();
 
         let stt = self.engine().await?;
+        self.start_router();
         // What the computer plays is taken out of what the microphone hears.
         // It is listened to for that alone, next to what `hear_computer`
         // does with it: the two start and stop at different times.
@@ -2300,6 +2348,10 @@ impl Daemon {
             });
         };
 
+        // What the router made of an utterance. It is asked beside this loop,
+        // which has live commands to see to meanwhile.
+        let (route_tx, mut route_rx) = unbounded_channel::<Routed>();
+
         // Live commands: the stretches they are looked for in, and what was
         // made of each.
         let mut takes = Takes::default();
@@ -2336,7 +2388,7 @@ impl Daemon {
             });
         };
 
-        loop {
+        'hear: loop {
             tokio::select! {
                 event = vad_rx.recv() => {
                     let Some(heard) = event else { bail!("the microphone reader stopped") };
@@ -2423,8 +2475,12 @@ impl Daemon {
                                         self.on_heard(Who::Mic, &text);
                                         tell(length.ms, Fate::Written);
                                     }
-                                    Some(Settled::Request(text)) => {
-                                        let fate = self.take_request(text).await;
+                                    Some(Settled::Request(wish)) => {
+                                        let fate = self.take_request(wish).await;
+                                        tell(length.ms, fate);
+                                    }
+                                    Some(Settled::Direct(command, wish)) => {
+                                        let fate = self.take_direct(&command, wish, length).await;
                                         tell(length.ms, fate);
                                     }
                                     // The pause's transcript has not arrived
@@ -2574,15 +2630,30 @@ impl Daemon {
                             self.refresh_tray().await;
                             break 'made Some(Settled::Fate(Fate::Stopped));
                         }
-                        if confirmed {
-                            break 'made Some(Settled::Fate(self.take_request(request).await));
+                        let router = self.router.lock().unwrap().clone();
+                        if let Some(router) = router {
+                            // It goes on below, once the router has answered.
+                            // Until then it counts as not made out yet.
+                            if confirmed {
+                                awaiting.push(Utterance { take: of_take, length: of, live: None });
+                            }
+                            let (daemon, route_tx) = (self.clone(), route_tx.clone());
+                            tokio::spawn(async move {
+                                let route = daemon.route(router.as_ref(), &request).await;
+                                let _ = route_tx.send(Routed { take: of_take, text: request, route });
+                            });
+                            continue 'hear;
                         }
-                        match self.guess(request).await {
+                        let wish = Wish::new(request);
+                        if confirmed {
+                            break 'made Some(Settled::Fate(self.take_request(wish).await));
+                        }
+                        match self.guess(wish).await {
                             Ok(started) => {
                                 speculative = Some(started);
                                 None
                             }
-                            Err(request) => Some(Settled::Request(request)),
+                            Err(wish) => Some(Settled::Request(wish)),
                         }
                     };
                     match outcome {
@@ -2593,7 +2664,46 @@ impl Daemon {
                             tell(of.ms, Fate::Written);
                         }
                         // Taken or kept above.
-                        Some(Settled::Told | Settled::Request(_)) | None => {}
+                        Some(Settled::Told | Settled::Request(_) | Settled::Direct(..)) | None => {}
+                    }
+                }
+                Some(Routed { take: of_take, text, route }) = route_rx.recv() => {
+                    let ended = awaiting
+                        .iter()
+                        .position(|said| said.take == of_take)
+                        .map(|at| awaiting.remove(at));
+                    if ended.is_none() && of_take != take {
+                        // The user went on speaking: more than this was said.
+                        continue;
+                    }
+                    let wish = Wish { text, writing: route == Route::Write };
+                    if let Some(Utterance { length: of, .. }) = ended {
+                        let fate = match route {
+                            Route::Ignore => {
+                                self.rest_bar();
+                                Fate::Ignored
+                            }
+                            Route::Direct(command) => self.take_direct(&command, wish, of).await,
+                            Route::Write | Route::Think => self.take_request(wish).await,
+                        };
+                        tell(of.ms, fate);
+                    } else {
+                        // Only a pause so far: nothing is done before it is
+                        // known to be the end.
+                        settled = match route {
+                            Route::Ignore => {
+                                self.rest_bar();
+                                Some(Settled::Fate(Fate::Ignored))
+                            }
+                            Route::Direct(command) => Some(Settled::Direct(command, wish)),
+                            Route::Write | Route::Think => match self.guess(wish).await {
+                                Ok(started) => {
+                                    speculative = Some(started);
+                                    None
+                                }
+                                Err(wish) => Some(Settled::Request(wish)),
+                            },
+                        };
                     }
                 }
             }
@@ -2732,6 +2842,82 @@ impl Daemon {
         }
         self.ctx.set_live(Some(live));
         true
+    }
+
+    // --- The router ---------------------------------------------------------
+
+    /// Gets the router ready, where the settings ask for one. What is said
+    /// meanwhile goes to the model.
+    fn start_router(self: &Arc<Self>) {
+        let off = self.ctx.config.router.kind == crate::config::RouterKind::Off;
+        if off || self.router_started.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            match route::open(&daemon.ctx.config.router, &daemon.http).await {
+                Ok(router) => {
+                    log!("the router is ready");
+                    *daemon.router.lock().unwrap() = router;
+                }
+                Err(e) => {
+                    log!("no router, so the model decides: {e:#}");
+                    // Listening anew tries again.
+                    daemon.router_started.store(false, Ordering::Relaxed);
+                }
+            }
+        });
+    }
+
+    /// Asks the router what is to become of a request.
+    async fn route(&self, router: &dyn Router, text: &str) -> Route {
+        let front = crate::front::front().await;
+        // The same words that [`Daemon::do_direct`] can carry out.
+        let commands = match self.ctx.live() {
+            Some(live) => live.words(),
+            None if self.ctx.in_meeting.load(Ordering::Relaxed)
+                || self.ctx.pending_confirm.lock().unwrap().is_some() =>
+            {
+                Vec::new()
+            }
+            None => front
+                .as_ref()
+                .map(|front| self.ctx.shelf.lock().unwrap().words(front))
+                .unwrap_or_default(),
+        };
+        let state = RouteState {
+            transcript: text.to_string(),
+            app: front.map(|front| front.title),
+            last_action: self.ctx.last_action(),
+            commands,
+        };
+        route::decide(router, &state, &self.ctx.config.router)
+            .await
+            .route
+    }
+
+    /// Carries out a command the router named, like any live command and with
+    /// the same checks. False when it is none, or the user has to be asked.
+    async fn do_direct(&self, command: &str, voiced_ms: u64) -> bool {
+        let started = Instant::now();
+        let Some(live) = self.ctx.live() else {
+            let asking = self.ctx.pending_confirm.lock().unwrap().is_some();
+            return !asking && self.recall(command, voiced_ms, started).await;
+        };
+        match live.read(command, voiced_ms) {
+            Some(Said::Commands(commands)) => self.act_on(&commands, started).await > 0,
+            _ => false,
+        }
+    }
+
+    /// The same, and where it cannot be done at once it is a request: the
+    /// model asks the user where that is needed.
+    async fn take_direct(self: &Arc<Self>, command: &str, wish: Wish, length: Length) -> Fate {
+        if self.do_direct(command, length.voiced_ms).await {
+            Fate::Live
+        } else {
+            self.take_request(wish).await
+        }
     }
 
     // --- The gesit command --------------------------------------------------
@@ -2909,6 +3095,7 @@ impl Daemon {
             attachments,
             use_screen: screen,
             spoken: false,
+            writing: false,
         })
     }
 
@@ -3018,12 +3205,13 @@ impl Daemon {
 }
 
 /// A spoken request, as a task.
-fn spoken(text: String) -> TaskInput {
+fn spoken(wish: Wish) -> TaskInput {
     TaskInput {
-        text,
+        text: wish.text,
         attachments: Vec::new(),
         use_screen: true,
         spoken: true,
+        writing: wish.writing,
     }
 }
 
@@ -3111,6 +3299,7 @@ mod tests {
             "heard 0.8 s: sent to the model"
         );
         assert_eq!(heard_line(40, Fate::Short), "heard 0.0 s: too short");
+        assert!(heard_line(900, Fate::Ignored).contains("dropped by the router"));
         assert_eq!(
             heard_line(1100, Fate::Waiting),
             "heard 1.1 s: waiting behind the running request"

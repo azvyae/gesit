@@ -248,6 +248,23 @@ If a request goes wrong and you want to know why, set `debug = true` at the top 
 
 Without a wake word Gesit treats everything it hears as meant for it. The model is told to ignore talk that is not a request, but every sentence still costs a model call, and a sentence spoken near the microphone becomes a request that waits for its turn. What the computer itself plays is taken out of what the microphone hears (`echo_cancel`, on Linux). In a room with other voices or a television, set a wake word or turn Listen off in the tray.
 
+### Router (experimental, off by default)
+
+Without a wake word, every sentence near the microphone becomes a model call. The router is a small model on your own computer that looks at the words first and picks one of four: one of the commands at hand (the live commands that are on, or those kept for the window in front), which is done at once; a text to write; something to think about; or talk that was not meant for Gesit, which is dropped. Words Gesit knows already never wait for it. It sees words only, never the screen, and it cannot act: a risky command is asked about as always. When it is unsure, slow or broken, the model decides as it does today.
+
+```toml
+[router]
+kind = "off"            # "local" turns it on; "remote" is not available yet
+threshold = 0.8         # how sure it has to be, 0 to 1; below that the model decides
+timeout_ms = 400        # after this long the model decides
+model = "d1-omni-600m"  # or the path of another .gguf model
+gpu = false             # run it on the graphics card (Vulkan)
+```
+
+The model is not part of Gesit. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB), and llama.cpp's server if it is not here yet. The model is under the [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE): free to use, except commercially by organisations with a yearly revenue of 10 million US dollars or more. Its makers do not list Indonesian among its languages. Any other instruction-following model in a `.gguf` file works too; it is then asked for a short JSON answer.
+
+Try it before you turn it on, since nothing is done: `gesit route "go left" --commands left,right` prints what it would do, how sure it is and how long it took. A slow processor may need a higher `timeout_ms`, or the graphics card.
+
 ### Game controller
 
 Gesit adds the controller the first time a game calls for one and keeps it until Gesit closes, because a controller that comes and goes confuses games. Sticks and triggers can be moved part of the way. When a request ends, the sticks go back to the middle and every button is released.
@@ -280,6 +297,7 @@ gesit approve         # or `gesit deny`: answer a risky action that is waiting
 gesit status
 gesit transcribe speech.wav    # try speech to text on a 16 kHz mono WAV, with timing
 gesit transcribe speech.wav --words up,down   # the same for live commands
+gesit route "go left" --commands left,right   # what the local router would do with it; nothing is done
 gesit screens                  # list the screens Gesit can look at
 gesit screens --reshare        # have the desktop ask again which ones to share
 gesit setup --pad              # say what the game controller needs on this computer
@@ -290,6 +308,7 @@ gesit setup --qwen-1.7b        # the same for the larger Qwen3-ASR 1.7B (2.5 GB)
 gesit setup --parakeet         # the same for Parakeet (English only)
 gesit setup --cohere           # the same for Cohere Transcribe Nano (14 languages, not Indonesian)
 gesit setup --cohere-2b        # the same for its larger model (1.5 GB)
+gesit setup --router           # download the experimental local router's model; turns nothing on
 gesit update                   # look whether there is a newer Gesit; installs nothing
 ```
 
@@ -476,6 +495,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Choosing the microphone | Unit tests of reading PipeWire's list and of the recorder's arguments. Not yet run with a second microphone |
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
 | Settings window: Meetings and Memory pages, name, microphone, look | Pictured in the dark theme with a made-up memory file. Not yet clicked through |
+| Local router and prompt-cache order | Unit tests only, with a stand-in for the server. **Not yet run:** the router with its model and a person speaking, how often it is right, and how much of a request real providers take from their cache |
 | macOS and Windows | Unit tests run on both. The release workflow installs the `.exe` on Windows Server 2025 and the `.dmg` on macOS 15, runs `gesit setup` and starts the background process, which answers. **Not yet run:** the settings window, seeing the screen, the microphone, pointer and keyboard, and any request |
 | Linux packages | The release workflow installs the `.deb` on Debian 13, Ubuntu 22.04 and 24.04 and the `.rpm` on Fedora, and starts the program there and from the AppImage. Not yet opened from a desktop's menu |
 | Camera | **Not yet run** |

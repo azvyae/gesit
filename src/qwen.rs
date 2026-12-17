@@ -125,7 +125,8 @@ pub fn ready(size: QwenSize, gpu: bool) -> bool {
     server_path(gpu).is_some() && model_path(size).is_file() && projector_path(size).is_file()
 }
 
-fn server_bytes(gpu: bool) -> u64 {
+/// About how much llama.cpp's server is to download.
+pub fn server_bytes(gpu: bool) -> u64 {
     if gpu && has_gpu_build(std::env::consts::OS) {
         GPU_SERVER_BYTES
     } else {
@@ -188,7 +189,8 @@ pub fn recorded_sha256(about: &serde_json::Value, archive: &str) -> Option<Strin
         .then(|| digest.to_string())
 }
 
-async fn install_server(
+/// Downloads llama.cpp's server, which this engine and the router share.
+pub async fn install_server(
     http: &reqwest::Client,
     gpu: bool,
     progress: &mut impl FnMut(u64, Option<u64>),

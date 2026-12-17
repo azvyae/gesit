@@ -1,4 +1,5 @@
-//! Speech engines that run as their own program beside Gesit: downloaded
+//! Speech engines, and the optional router's model (`route.rs`), that run as
+//! their own program beside Gesit: downloaded
 //! once as the release build their makers publish, started on a port of the
 //! loopback interface, and spoken to like any OpenAI-compatible speech
 //! service. Nothing of them is linked into Gesit, so an engine costs
@@ -32,7 +33,7 @@ pub fn threads() -> usize {
 
 fn free_port() -> Result<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .context("could not find a free port for the speech server")?;
+        .context("could not find a free port for the server")?;
     Ok(listener.local_addr()?.port())
 }
 
@@ -261,7 +262,8 @@ pub fn reap() -> bool {
     reap_at(&Record::path())
 }
 
-fn reap_at(path: &Path) -> bool {
+/// The same for the server whose record is at `path`.
+pub fn reap_at(path: &Path) -> bool {
     let Some(record) = Record::load(path) else {
         return false;
     };
@@ -350,6 +352,25 @@ impl Server {
         http: &reqwest::Client,
         program: &Path,
         args: impl Fn(u16) -> Vec<String>,
+        names: (&str, &'static str),
+        files: &Path,
+        record: Option<PathBuf>,
+    ) -> Result<Self> {
+        let server = Self::launch(http, program, args, names, files, record).await?;
+        // The first request is the slow one. Spend it on silence.
+        let _ = server
+            .transcribe(http, &[0i16; crate::voice::SAMPLE_RATE as usize])
+            .await;
+        Ok(server)
+    }
+
+    /// Any server that says on `/health` when it is ready, and nothing asked
+    /// of it yet. `record` is where it is written down, if anywhere: one file
+    /// for each kind of server, since a file holds one.
+    pub async fn launch(
+        http: &reqwest::Client,
+        program: &Path,
+        args: impl Fn(u16) -> Vec<String>,
         (name, model): (&str, &'static str),
         files: &Path,
         record: Option<PathBuf>,
@@ -369,7 +390,7 @@ impl Server {
                 });
             }
             if reap_at(path) {
-                crate::log!("stopped a speech server that was left running");
+                crate::log!("stopped a server that was left running");
             }
         }
 
@@ -442,10 +463,6 @@ impl Server {
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
-        // The first request is the slow one. Spend it on silence.
-        let _ = server
-            .transcribe(http, &[0i16; crate::voice::SAMPLE_RATE as usize])
-            .await;
         Ok(server)
     }
 

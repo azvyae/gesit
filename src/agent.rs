@@ -31,7 +31,7 @@ use crate::pad::Controller;
 use crate::prepared::Shelf;
 use crate::prompt::{HANDS, SYSTEM};
 use crate::providers::harness::{Harness, Told};
-use crate::providers::{Part, Provider, Turn, prune_frames};
+use crate::providers::{Part, Provider, Turn, Usage, prune_frames};
 use crate::wishes::{Control, Effect};
 
 /// How long the screen is watched closely after Gesit needed it: a live
@@ -43,6 +43,9 @@ const LIVE_CHECK: Duration = Duration::from_secs(60);
 /// A spoken request of this many words at most is a single command, such as
 /// "right" or "next song".
 const COMMAND_WORDS: usize = 3;
+/// How long the end of a reply is read for what it cost, once the request it
+/// answered is done. Nobody waits for it.
+const LAST_USAGE: Duration = Duration::from_secs(1);
 
 /// Whether a task may act yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,6 +80,19 @@ pub struct TaskInput {
     pub use_screen: bool,
     /// The request was heard through the microphone, not typed.
     pub spoken: bool,
+    /// The router took it for a text to be written.
+    pub writing: bool,
+}
+
+/// What a request is told with besides the request, in two parts.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Knowledge {
+    /// What is the same from one request to the next: it comes first, so that
+    /// a provider's prompt cache reaches past the system prompt.
+    pub steady: String,
+    /// What is different every time: the clock, what is remembered, what was
+    /// just heard, which live commands are on.
+    pub changing: String,
 }
 
 /// Names the desktop environment, so the model knows which shortcuts and
@@ -102,11 +118,35 @@ pub fn system_note(os: &str, desktop: Option<&str>) -> String {
 /// How a request is put to the model. A spoken one is marked, because what
 /// a microphone picks up may be misheard or not meant for Gesit at all.
 pub fn request_text(input: &TaskInput) -> String {
-    if input.spoken {
+    let text = if input.spoken {
         format!("Heard through the microphone: \"{}\"", input.text)
     } else {
         input.text.clone()
+    };
+    if input.writing {
+        format!("This is a writing job: what counts is the text the user gets.\n{text}")
+    } else {
+        text
     }
+}
+
+/// The words that open a conversation. The system prompt before them is the
+/// same for every request, so everything that is not stands here, in the
+/// newest turn, and the more it changes the later it comes.
+pub fn opening_words(
+    knowledge: &Knowledge,
+    recent: &str,
+    system: &str,
+    input: &TaskInput,
+) -> Vec<Part> {
+    vec![
+        Part::Text(format!("{system}{}", knowledge.steady)),
+        Part::Text(format!(
+            "{}{recent}{}",
+            knowledge.changing,
+            request_text(input)
+        )),
+    ]
 }
 
 pub struct Ctx {
@@ -295,22 +335,30 @@ impl Ctx {
         }
     }
 
+    /// The last request and what came of it, in one line.
+    pub fn last_action(&self) -> Option<String> {
+        let recent = self.recent.lock().unwrap();
+        let (request, result) = recent.back()?;
+        Some(format!("\"{request}\" -> {result}"))
+    }
+
     /// What the model is told before a request about who it works for and
     /// on what: its name, the user's languages, what it remembers, what
     /// other assistants remember, and what is on the computer.
-    pub async fn knowledge(self: &Arc<Self>) -> String {
+    pub async fn knowledge(self: &Arc<Self>) -> Knowledge {
         let ctx = self.clone();
         tokio::task::spawn_blocking(move || {
             let config = &ctx.config;
-            let mut text = format!("You are called {}.\n", config.app.name.trim());
+            let mut steady = format!("You are called {}.\n", config.app.name.trim());
             let languages = config.voice.languages();
             if languages.len() > 1 {
-                text.push_str(&format!(
+                steady.push_str(&format!(
                     "The user speaks these languages, often several in one sentence: {}. Answer in the language they used.\n",
                     languages.join(", ")
                 ));
             }
-            text.push_str(&ctx.world.note());
+            steady.push_str(&ctx.world.note());
+            let mut text = ctx.world.time_note();
             if config.shares_memory() {
                 text.push_str(&crate::memory::shared_note(&ctx.world.shared_dirs()));
             }
@@ -330,7 +378,10 @@ impl Ctx {
                     live.describe()
                 ));
             }
-            text
+            Knowledge {
+                steady,
+                changing: text,
+            }
         })
         .await
         .unwrap_or_default()
@@ -397,10 +448,83 @@ fn watch_note(changed: bool, after: Duration) -> String {
     }
 }
 
+/// What a whole task took, for its one line in the log: numbers only.
+struct Tally {
+    started: Instant,
+    turns: u32,
+    /// From the start of the task to the first thing the model had done.
+    first_action: Option<Duration>,
+    usage: Usage,
+    /// The last reply, when the task was done before it ended.
+    last: Option<AbortOnDrop<Result<Usage>>>,
+}
+
+impl Tally {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            turns: 0,
+            first_action: None,
+            usage: Usage::default(),
+            last: None,
+        }
+    }
+
+    /// Adds one turn, which began at `began`.
+    fn add(&mut self, outcome: &mut TurnOutcome, began: Instant) {
+        self.turns += 1;
+        self.usage += outcome.usage;
+        self.last = outcome.unread.take();
+        if self.first_action.is_none()
+            && let Some(ms) = outcome.first_action_ms
+        {
+            let before = began.saturating_duration_since(self.started);
+            self.first_action = Some(before + Duration::from_millis(ms as u64));
+        }
+    }
+
+    fn line(&self, task: u64) -> String {
+        let first = self
+            .first_action
+            .map_or("-".to_string(), |after| after.as_millis().to_string());
+        let mut line = format!(
+            "task {task}: {} turn(s) in {} ms, first action after {first} ms",
+            self.turns,
+            self.started.elapsed().as_millis()
+        );
+        if let Some(percent) = self.usage.cached_percent() {
+            line.push_str(&format!(
+                ", {} tokens read ({percent}% from the cache), {} written",
+                self.usage.input, self.usage.output
+            ));
+        }
+        line
+    }
+
+    /// Writes the line, once the last reply has told what it cost. Nothing
+    /// waits for that.
+    fn close(mut self, task: u64) {
+        let Some(mut last) = self.last.take() else {
+            log!("{}", self.line(task));
+            return;
+        };
+        tokio::spawn(async move {
+            if let Ok(Ok(Ok(usage))) = tokio::time::timeout(LAST_USAGE, &mut last.0).await {
+                self.usage += usage;
+            }
+            log!("{}", self.line(task));
+        });
+    }
+}
+
 /// What one model turn led to.
 #[derive(Default)]
 struct TurnOutcome {
     raw: String,
+    usage: Usage,
+    /// The reply, when the request was done before it ended and its end says
+    /// what it cost.
+    unread: Option<AbortOnDrop<Result<Usage>>>,
     /// Lines that were actions, also those that only wait or look.
     steps: u32,
     acted: u32,
@@ -475,23 +599,31 @@ pub async fn run(
     } else {
         None
     };
-    let work = async {
-        match &ctx.provider {
-            Provider::Harness(harness) => {
-                run_harness(&ctx, harness, input, hands.as_ref(), gate, &events).await
+    let mut tally = Tally::new();
+    let result = {
+        let tally = &mut tally;
+        let work = async {
+            match &ctx.provider {
+                Provider::Harness(harness) => {
+                    run_harness(&ctx, harness, input, hands.as_ref(), gate, &events, tally).await
+                }
+                _ => run_inner(&ctx, task, input, hands.as_ref(), gate, &events, tally).await,
             }
-            _ => run_inner(&ctx, task, input, hands.as_ref(), gate, &events).await,
+        };
+        tokio::select! {
+            result = work => result,
+            never = keep_attending(&ctx.hub) => match never {},
         }
-    };
-    let result = tokio::select! {
-        result = work => result,
-        never = keep_attending(&ctx.hub) => match never {},
     };
     if hands.is_some() {
         // However it ended, nothing stays pressed.
         ctx.let_go().await;
     }
     ctx.provider.end_task().await;
+    // A wrong guess leaves no trace.
+    if !matches!(result, Ok(None)) {
+        tally.close(task);
+    }
     match result {
         Ok(Some(summary)) => {
             // An empty result is speech the model judged not to be a request.
@@ -542,16 +674,11 @@ async fn opening(
         Ok(Some((frame, front, part?)))
     };
     let (knowledge, picture) = tokio::join!(ctx.knowledge(), picture);
-    let mut first = vec![Part::Text(format!(
-        "{}{}{}{}",
-        knowledge,
-        ctx.recent_context(),
-        system_note(
-            std::env::consts::OS,
-            std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref()
-        ),
-        request_text(&input)
-    ))];
+    let system = system_note(
+        std::env::consts::OS,
+        std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+    );
+    let mut first = opening_words(&knowledge, &ctx.recent_context(), &system, &input);
     crate::debug!("request: {}", request_text(&input));
     first.extend(input.attachments);
     let mut shown = None;
@@ -714,6 +841,7 @@ async fn run_harness(
     hands: Option<&Hands>,
     mut gate: watch::Receiver<Gate>,
     events: &mpsc::UnboundedSender<Event>,
+    tally: &mut Tally,
 ) -> Result<Option<String>> {
     let off = called_off(gate.clone());
     tokio::pin!(off);
@@ -747,10 +875,11 @@ async fn run_harness(
                     crate::debug!("{} wants: {step}", harness.name());
                     handle_line(ctx, hands, &mut gate, events, &mut turn, &step.to_string()).await;
                 }
-                let outcome = turn.outcome;
+                let mut outcome = turn.outcome;
                 if outcome.aborted {
                     return Ok(None);
                 }
+                tally.add(&mut outcome, turn.started);
                 engaged += outcome.acted + outcome.said + outcome.quiet;
                 let _ = events.send(Event::Status(format!(
                     "turn {made}: {} actions after {} ms",
@@ -818,6 +947,7 @@ async fn run_inner(
     hands: Option<&Hands>,
     mut gate: watch::Receiver<Gate>,
     events: &mpsc::UnboundedSender<Event>,
+    tally: &mut Tally,
 ) -> Result<Option<String>> {
     let agent = &ctx.config.agent;
     let spoken_words = input
@@ -830,11 +960,18 @@ async fn run_inner(
 
     for step in 1..=agent.max_steps {
         let started = Instant::now();
-        let outcome = one_turn(ctx, task, &turns, hands, &mut gate, events).await?;
+        let mut outcome = one_turn(ctx, task, &turns, hands, &mut gate, events).await?;
         if outcome.aborted {
             return Ok(None);
         }
+        tally.add(&mut outcome, started);
         crate::debug!("turn {step}, the model wrote:\n{}", outcome.raw.trim());
+        crate::debug!(
+            "turn {step}: {} tokens read, {} of them from the cache, {} written",
+            outcome.usage.input,
+            outcome.usage.cached,
+            outcome.usage.output
+        );
         engaged += outcome.acted + outcome.said + outcome.quiet;
         let _ = events.send(Event::Status(format!(
             "turn {step}: first action after {} ms, {} actions, model done after {} ms",
@@ -876,7 +1013,11 @@ async fn run_inner(
 
         let parts = aftermath(ctx, &outcome, started, hands, &mut shown, events).await?;
         turns.push(Turn::user(parts));
-        prune_frames(&mut turns, agent.history_frames);
+        if prune_frames(&mut turns, agent.history_frames, agent.most_frames()) {
+            log!(
+                "task {task}: older screenshots dropped after turn {step}, so the model's prompt cache starts over"
+            );
+        }
     }
     anyhow::bail!("stopped after {} turns without finishing", agent.max_steps)
 }
@@ -938,6 +1079,9 @@ async fn one_turn(
         }
     }
     if turn.outcome.aborted || turn.outcome.done.is_some() {
+        if !turn.outcome.aborted && ctx.provider.tells_usage() {
+            turn.outcome.unread = Some(stream);
+        }
         return Ok(turn.outcome);
     }
     let mut last = splitter
@@ -949,7 +1093,7 @@ async fn one_turn(
     }
 
     match (&mut stream.0).await {
-        Ok(result) => result?,
+        Ok(result) => turn.outcome.usage = result?,
         Err(e) if e.is_cancelled() => {}
         Err(e) => anyhow::bail!("the model request crashed: {e}"),
     }
@@ -1435,9 +1579,12 @@ mod tests {
                 attachments: vec![],
                 use_screen: true,
                 spoken: false,
+                writing: false,
             };
             let handle = tokio::spawn(async move {
-                run_inner(&ctx, 1, input, Some(&hands), gate_rx, &events_tx).await
+                let mut tally = Tally::new();
+                let hands = Some(&*hands);
+                run_inner(&ctx, 1, input, hands, gate_rx, &events_tx, &mut tally).await
             });
             (handle, gate_tx, events_rx)
         }
@@ -1473,7 +1620,7 @@ mod tests {
         assert_eq!(result.unwrap().as_deref(), Some("Ready."));
         let live = rig.ctx.live().expect("live commands are on");
         assert!(live.hint().contains("atas"));
-        assert!(rig.ctx.knowledge().await.contains("up: press up"));
+        assert!(rig.ctx.knowledge().await.changing.contains("up: press up"));
         // A question waits for its yes or no, and people are talking.
         let (tx, _rx) = oneshot::channel();
         *rig.ctx.pending_confirm.lock().unwrap() = Some(tx);
@@ -1533,7 +1680,13 @@ mod tests {
         assert_eq!(result.unwrap().as_deref(), Some("Moved right."));
         assert!(rig1.ctx.live().expect("they are on").is_prepared());
         assert!(rig1.ctx.shelf.lock().unwrap().knows("left", 300));
-        assert!(rig1.ctx.knowledge().await.contains("prepared ahead"));
+        assert!(
+            rig1.ctx
+                .knowledge()
+                .await
+                .changing
+                .contains("prepared ahead")
+        );
 
         let agreed: std::collections::BTreeMap<_, _> =
             [("up".to_string(), crate::live::Does::Keys("w".into()))].into();
@@ -1554,8 +1707,12 @@ mod tests {
             attachments: vec![],
             use_screen: true,
             spoken: true,
+            writing: false,
         };
-        let result = run_inner(&rig1.ctx, 1, input, Some(&rig1.hands), gate_rx, &events).await;
+        let (hands, mut tally) = (Some(&*rig1.hands), Tally::new());
+        let result = run_inner(&rig1.ctx, 1, input, hands, gate_rx, &events, &mut tally).await;
+        assert_eq!(tally.turns, 1);
+        assert!(tally.first_action.is_some());
         drop(gate_tx);
         assert_eq!(result.unwrap().as_deref(), Some("Done."));
         assert_eq!(rig1.performed().len(), 1);
@@ -1660,6 +1817,7 @@ mod tests {
             attachments: vec![],
             use_screen: true,
             spoken: true,
+            writing: false,
         };
         assert_eq!(
             request_text(&input),
@@ -1667,6 +1825,156 @@ mod tests {
         );
         input.spoken = false;
         assert_eq!(request_text(&input), "open the browser");
+        input.writing = true;
+        let text = request_text(&input);
+        assert!(text.starts_with("This is a writing job"), "{text}");
+        assert!(text.ends_with("\nopen the browser"), "{text}");
+    }
+
+    #[test]
+    fn what_changes_stands_in_the_newest_turn_and_never_before_it() {
+        let http = crate::providers::http_client().unwrap();
+        let one = r#"{"do":"look"}"#;
+        for kind in [
+            "kind = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"",
+            "kind = \"anthropic\"\nmodel = \"m\"",
+        ] {
+            let provider = Provider::new(&toml::from_str(kind).unwrap(), http.clone()).unwrap();
+            // The same computer, at another time, with another window in
+            // front, other talk and another memory.
+            let made = |clock: &str, title: &str, heard: &str, fact: &str| {
+                let memory = crate::memory::Memory {
+                    facts: vec![fact.to_string()],
+                    ..Default::default()
+                };
+                let mut transcript = crate::hearing::Transcript::default();
+                transcript.push(crate::hearing::Who::Computer, heard);
+                let knowledge = Knowledge {
+                    steady: "You are called Gesit.\n".into(),
+                    changing: format!("Now: {clock}.\n{}{}", memory.note(), transcript.note(1000)),
+                };
+                let input = TaskInput {
+                    text: format!("what is {title}?"),
+                    attachments: vec![],
+                    use_screen: true,
+                    spoken: true,
+                    writing: false,
+                };
+                let frame = Frame {
+                    seq: 1,
+                    width: 1280,
+                    height: 720,
+                    rgb: Vec::new(),
+                    bar: None,
+                };
+                let front = Front {
+                    app: "Editor".into(),
+                    title: title.into(),
+                };
+                let mut parts = opening_words(&knowledge, "", "", &input);
+                parts.push(Part::Text(screen_note(&frame, Some(&front), &[])));
+                vec![Turn::user(parts)]
+            };
+            let values = [
+                ["Monday, 09:00", "Alpha", "good morning", "Likes tea."],
+                ["Friday, 17:30", "Omega", "see you later", "Likes coffee."],
+            ];
+            let bodies = values.map(|[clock, title, heard, fact]| {
+                provider.body(SYSTEM, &made(clock, title, heard, fact))
+            });
+            let system = |body: &serde_json::Value| match &body["system"] {
+                serde_json::Value::Null => body["messages"][0].to_string(),
+                system => system.to_string(),
+            };
+            assert_eq!(system(&bodies[0]), system(&bodies[1]));
+            for (body, values) in bodies.iter().zip(values) {
+                let newest = body["messages"].as_array().unwrap().last().unwrap();
+                let newest = newest.to_string();
+                for value in values {
+                    assert!(newest.contains(value), "{value} is not in {newest}");
+                    assert!(!system(body).contains(value), "{value}");
+                }
+                // What is the same for both comes before what is not.
+                let steady = newest.find("You are called").unwrap();
+                assert!(steady < newest.find("Now:").unwrap());
+            }
+
+            // The next turn leaves the first as it was and says what is in
+            // front by then.
+            let mut turns = made("Monday, 09:00", "Alpha", "hello", "Likes tea.");
+            let first = provider.body(SYSTEM, &turns)["messages"].to_string();
+            turns.push(Turn::assistant(one.into()));
+            turns.push(Turn::user(vec![Part::Text("In front: \"Beta\".".into())]));
+            let second = provider.body(SYSTEM, &turns)["messages"].to_string();
+            assert!(second.starts_with(first.strip_suffix(']').unwrap()));
+        }
+    }
+
+    #[test]
+    fn the_steady_part_of_the_opening_never_moves() {
+        let input = TaskInput {
+            text: "go".into(),
+            attachments: vec![],
+            use_screen: true,
+            spoken: false,
+            writing: false,
+        };
+        let steady = |changing: &str, recent: &str| {
+            let knowledge = Knowledge {
+                steady: "Installed applications: Zed.\n".into(),
+                changing: changing.into(),
+            };
+            match opening_words(&knowledge, recent, "Desktop environment: KDE.\n", &input).remove(0)
+            {
+                Part::Text(text) => text,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            steady("Now: 9.\n", ""),
+            steady("Now: 10.\n", "Earlier: x\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_clock_and_the_memory_are_not_in_the_steady_part() {
+        let rig = rig("knowledge", DONE, Autonomy::Ask);
+        crate::memory::change(&rig.home().join("memory.md"), |memory| {
+            memory.remember("Likes tea.")
+        })
+        .unwrap();
+        let knowledge = rig.ctx.knowledge().await;
+        for changing in ["Now: ", "Likes tea."] {
+            assert!(knowledge.changing.contains(changing), "{changing}");
+            assert!(!knowledge.steady.contains(changing), "{changing}");
+        }
+        assert!(knowledge.steady.contains("Discord"));
+    }
+
+    #[test]
+    fn a_task_leaves_one_line_of_numbers() {
+        let mut tally = Tally::new();
+        assert!(tally.line(3).starts_with("task 3: 0 turn(s) in "));
+        assert!(!tally.line(3).contains("tokens"));
+        let began = tally.started + Duration::from_millis(500);
+        let turn = |first_action_ms| TurnOutcome {
+            first_action_ms,
+            usage: Usage {
+                input: 1000,
+                cached: 600,
+                output: 7,
+            },
+            ..TurnOutcome::default()
+        };
+        tally.add(&mut turn(None), tally.started);
+        tally.add(&mut turn(Some(200)), began);
+        tally.add(&mut turn(Some(1)), began);
+        let line = tally.line(3);
+        assert!(line.contains("first action after 700 ms"), "{line}");
+        assert!(
+            line.ends_with("3000 tokens read (60% from the cache), 21 written"),
+            "{line}"
+        );
     }
 
     #[test]
@@ -1745,12 +2053,14 @@ mod tests {
                 attachments: vec![],
                 use_screen: true,
                 spoken: false,
+                writing: false,
             };
             let handle = tokio::spawn(async move {
                 let Provider::Harness(harness) = &ctx.provider else {
                     unreachable!()
                 };
-                run_harness(&ctx, harness, input, Some(&hands), gate_rx, &events_tx).await
+                let (hands, mut tally) = (Some(&*hands), Tally::new());
+                run_harness(&ctx, harness, input, hands, gate_rx, &events_tx, &mut tally).await
             });
             (handle, gate_tx, events_rx)
         }
@@ -1937,6 +2247,59 @@ mod tests {
         let (_, events) = free.run().await;
         assert!(!events.iter().any(|e| matches!(e, Event::Confirm(_))));
         assert_eq!(free.performed().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_command_the_router_names_is_asked_about_like_any_other() {
+        use crate::route::{Decision, Route, RouteState, Router, decide};
+
+        /// Always as sure as can be.
+        struct Sure;
+        impl Router for Sure {
+            fn decide<'a>(
+                &'a self,
+                state: &'a RouteState,
+            ) -> futures_util::future::BoxFuture<'a, Result<Decision>> {
+                Box::pin(async move {
+                    Ok(Decision {
+                        route: Route::Direct(state.transcript.clone()),
+                        confidence: 1.0,
+                    })
+                })
+            }
+        }
+
+        let enter = r#"echo '{"do":"key","keys":"enter"}'"#;
+        let rig = rig("router-risky", &two_turns(enter, DONE), Autonomy::Ask);
+        let words: std::collections::BTreeMap<_, _> =
+            [("run".to_string(), crate::live::Does::Keys("enter".into()))].into();
+        rig.ctx.set_live(Some(Live::new(&words).unwrap()));
+        // A command that deletes is written, and Enter would run it.
+        rig.ctx.watch.lock().unwrap().did(&Action::Type {
+            text: "rm -rf x".into(),
+        });
+
+        let live = rig.ctx.live().unwrap();
+        let state = RouteState {
+            transcript: "run".into(),
+            commands: live.words(),
+            ..RouteState::default()
+        };
+        let decision = decide(&Sure, &state, &rig.ctx.config.router).await;
+        assert_eq!(decision.route, Route::Direct("run".into()));
+        let Some(crate::live::Said::Commands(commands)) = live.read("run", 400) else {
+            panic!("it is one of the commands");
+        };
+        // Not done: it takes the long way round, as a request.
+        assert!(!act_live(&rig.ctx, &commands[0].1).await.unwrap());
+        let (handle, _gate, mut events) = rig.start(Gate::Go);
+        while !matches!(events.recv().await, Some(Event::Confirm(_))) {}
+        assert!(rig.performed().is_empty());
+        while !rig.ctx.answer_confirm(false) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        handle.await.unwrap().unwrap();
+        assert!(rig.performed().is_empty());
     }
 
     #[tokio::test]

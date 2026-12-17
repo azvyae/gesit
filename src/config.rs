@@ -36,6 +36,8 @@ pub struct Config {
     pub hearing: Hearing,
     #[serde(default)]
     pub memory: Remembering,
+    #[serde(default)]
+    pub router: Routing,
     /// Write what was heard, what the model wrote and every action to the
     /// log. For finding out why a request went wrong; off otherwise, because
     /// the log is then a record of what the user said.
@@ -146,8 +148,12 @@ pub struct Agent {
     pub max_steps: u32,
     /// `ask` pauses on actions the model marks risky; `auto` runs them.
     pub autonomy: Autonomy,
-    /// Screenshots kept in the conversation. Older ones are dropped.
+    /// Screenshots kept in the conversation when older ones are dropped.
     pub history_frames: usize,
+    /// How many pile up before that happens, all the older ones at once: each
+    /// time it does, the model's prompt cache starts over. Left out: three
+    /// times `history_frames`. Never fewer than four more than it.
+    pub history_most_frames: Option<usize>,
     /// The screen counts as settled after this long without a change.
     pub settle_quiet_ms: u64,
     /// Stop waiting for a settled screen after this long.
@@ -167,12 +173,22 @@ impl Default for Agent {
             max_steps: 30,
             autonomy: Autonomy::Ask,
             history_frames: 4,
+            history_most_frames: None,
             settle_quiet_ms: 150,
             settle_max_ms: 1500,
             settle_moving_ms: 120,
             type_delay_ms: 2,
             confirm_timeout_s: 60,
         }
+    }
+}
+
+impl Agent {
+    /// The number of screenshots at which the older ones are dropped.
+    pub fn most_frames(&self) -> usize {
+        self.history_most_frames
+            .unwrap_or(self.history_frames.saturating_mul(3))
+            .max(self.history_frames.saturating_add(4))
     }
 }
 
@@ -557,6 +573,48 @@ impl Default for Remembering {
     }
 }
 
+/// What decides, before the model is asked, what is to become of something
+/// that was said (`route.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RouterKind {
+    /// Nothing: everything said is a request to the model.
+    #[default]
+    Off,
+    /// A small model on this machine.
+    Local,
+    /// A remote router. Not available in this version.
+    Remote,
+}
+
+/// The step between hearing something and starting on it. Experimental.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Routing {
+    pub kind: RouterKind,
+    /// How sure the router has to be, 0 to 1. Below it the model decides, as
+    /// it does without a router.
+    pub threshold: f32,
+    /// How long it may take. After that the model decides.
+    pub timeout_ms: u64,
+    /// The local router's model: `d1-omni-600m`, or the path of a `.gguf`.
+    pub model: String,
+    /// Run it on the graphics card.
+    pub gpu: bool,
+}
+
+impl Default for Routing {
+    fn default() -> Self {
+        Self {
+            kind: RouterKind::Off,
+            threshold: 0.8,
+            timeout_ms: 400,
+            model: crate::route::MODEL_NAME.into(),
+            gpu: false,
+        }
+    }
+}
+
 /// How Gesit shows itself on the desktop.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -773,6 +831,18 @@ impl Config {
         if self.agent.history_frames == 0 {
             bail!("agent.history_frames must be at least 1");
         }
+        if self.router.kind == RouterKind::Remote {
+            bail!(
+                "router.kind \"remote\" is not available in this version: write \"off\" or \"local\""
+            );
+        }
+        if !(0.0..=1.0).contains(&self.router.threshold) {
+            bail!("router.threshold must be between 0 and 1");
+        }
+        if self.router.timeout_ms == 0 {
+            bail!("router.timeout_ms must be at least 1");
+        }
+        crate::route::model_path(&self.router.model)?;
         if self.voice.speculate_ms >= self.voice.silence_ms {
             bail!("voice.speculate_ms must be shorter than voice.silence_ms");
         }
@@ -910,10 +980,56 @@ mod tests {
         assert_eq!(config.app.overlay_position, Edge::Bottom);
     }
 
+    #[test]
+    fn screenshots_pile_up_to_a_mark_well_above_what_is_kept() {
+        let most = |history_frames, history_most_frames| {
+            Agent {
+                history_frames,
+                history_most_frames,
+                ..Agent::default()
+            }
+            .most_frames()
+        };
+        assert_eq!(Agent::default().most_frames(), 12);
+        assert_eq!(most(1, None), 5);
+        assert_eq!(most(6, None), 18);
+        assert_eq!(most(4, Some(20)), 20);
+        assert_eq!(most(4, Some(5)), 8);
+    }
+
     fn with_voice(voice: &str) -> Result<Config> {
         Config::parse(&format!(
             "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n[voice]\n{voice}\n"
         ))
+    }
+
+    #[test]
+    fn the_router_is_off_until_asked_for_and_never_remote() {
+        let with = |router: &str| {
+            Config::parse(&format!(
+                "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n[router]\n{router}\n"
+            ))
+        };
+        let router = with("").unwrap().router;
+        assert_eq!(router.kind, RouterKind::Off);
+        assert_eq!((router.threshold, router.timeout_ms), (0.8, 400));
+        assert!(!router.gpu);
+        assert_eq!(
+            with("kind = \"local\"").unwrap().router.kind,
+            RouterKind::Local
+        );
+        let error = with("kind = \"remote\"").unwrap_err().to_string();
+        assert!(error.contains("not available in this version"), "{error}");
+        for wrong in [
+            "threshold = 1.5",
+            "threshold = nan",
+            "timeout_ms = 0",
+            "model = \"gpt\"",
+            "kind = \"cloud\"",
+        ] {
+            assert!(with(wrong).is_err(), "{wrong}");
+        }
+        assert!(with("model = \"/models/router.gguf\"").is_ok());
     }
 
     #[test]
