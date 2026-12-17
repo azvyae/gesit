@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::ipc::{Reply, Request};
+use crate::ipc::Request;
 
 /// What a call comes back with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -71,14 +71,14 @@ impl Drop for Open<'_> {
 }
 
 /// The tool as an agent is told about it.
-fn tool() -> Value {
+pub fn tool() -> Value {
     let text = |about: &str| json!({"type": "string", "description": about});
     let number = |about: &str| json!({"type": "number", "description": about});
     // By itself: one `json!` can only be nested so deep.
     let mut of_a_step = json!({
         "do": {
             "type": "string",
-            "enum": ["click", "move", "drag", "scroll", "type", "key", "hold", "release", "turn", "pad", "watch", "wait", "look", "screen", "say", "done", "open", "find", "read", "remember", "forget", "set"],
+            "enum": ["click", "move", "drag", "scroll", "type", "key", "hold", "release", "turn", "pad", "watch", "wait", "look", "screen", "say", "done", "open", "find", "read", "remember", "forget", "set", "browser"],
         },
         "x": number("Pixels from the left of the newest screenshot."),
         "y": number("Pixels from the top of the newest screenshot."),
@@ -104,6 +104,10 @@ fn tool() -> Value {
         "risky": {"type": "boolean", "description": "True for anything that sends, pays, deletes, installs or runs a command: the user is asked first."},
         "why": text("What a risky action does, in a few words."),
     });
+    of_a_step["tool"] = text(
+        "browser: which of the browser's tools. Only when you are told a browser is connected.",
+    );
+    of_a_step["args"] = json!({"type": "object", "description": "browser: what that tool takes."});
     let stick = json!({
         "type": "array",
         "items": {"type": "number"},
@@ -140,7 +144,7 @@ fn tool() -> Value {
 }
 
 /// The steps of a call. Some models send the list as text.
-fn steps(arguments: &Value) -> Result<Vec<Value>> {
+pub fn steps(arguments: &Value) -> Result<Vec<Value>> {
     let steps = match &arguments["steps"] {
         Value::String(text) => serde_json::from_str(text).context("steps is not a list")?,
         other => other.clone(),
@@ -152,62 +156,32 @@ fn steps(arguments: &Value) -> Result<Vec<Value>> {
     }
 }
 
+/// The one tool, with what carries its steps out.
+struct Act<F>(F);
+
+impl<F: Fn(Vec<Value>) -> Result<Seen>> crate::mcp::Offer for Act<F> {
+    fn tools(&self) -> Vec<Value> {
+        vec![tool()]
+    }
+
+    fn call(&self, name: &str, arguments: &Value) -> Option<Result<Seen>> {
+        (name == "act").then(|| steps(arguments).and_then(&self.0))
+    }
+}
+
 /// Answers one message, or nothing when it wants no answer.
-fn answer(message: &Value, act: impl FnOnce(Vec<Value>) -> Result<Seen>) -> Option<Value> {
-    let id = message.get("id").filter(|id| !id.is_null())?;
-    let method = message["method"].as_str()?;
-    let result = match method {
-        "initialize" => json!({
-            // The version the agent speaks: nothing used here differs.
-            "protocolVersion": message["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": "gesit", "title": "Gesit", "version": env!("CARGO_PKG_VERSION")},
-        }),
-        "ping" => json!({}),
-        "tools/list" => json!({"tools": [tool()]}),
-        "tools/call" if message["params"]["name"] == "act" => {
-            match steps(&message["params"]["arguments"]).and_then(act) {
-                Ok(seen) => {
-                    let mut content = vec![json!({"type": "text", "text": seen.text})];
-                    if let Some(image) = seen.image {
-                        content.push(
-                            json!({"type": "image", "data": image, "mimeType": "image/jpeg"}),
-                        );
-                    }
-                    json!({"content": content})
-                }
-                Err(e) => json!({
-                    "content": [{"type": "text", "text": format!("{e:#}")}],
-                    "isError": true,
-                }),
-            }
-        }
-        _ => {
-            return Some(json!({
-                "jsonrpc": "2.0", "id": id,
-                "error": {"code": -32601, "message": format!("no {method} here")},
-            }));
-        }
-    };
-    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+fn answer(message: &Value, act: impl Fn(Vec<Value>) -> Result<Seen>) -> Option<Value> {
+    crate::mcp::answer(message, &Act(act))
 }
 
 /// Passes a call on to the running Gesit. It is never started for this.
 fn pass_on(token: &str, steps: Vec<Value>) -> Result<Seen> {
-    let mut stream = crate::pipe::connect().context("Gesit is not running")?;
-    let mut line = serde_json::to_vec(&Request::Hands {
+    use crate::mcp::Line as _;
+    let request = Request::Hands {
         token: token.to_string(),
         steps,
-    })?;
-    line.push(b'\n');
-    stream.write_all(&line)?;
-    let mut reply = String::new();
-    std::io::BufReader::new(stream).read_line(&mut reply)?;
-    match serde_json::from_str(&reply).context("Gesit stopped")? {
-        Reply::Done(seen) => Ok(serde_json::from_str(&seen)?),
-        Reply::Error(text) => bail!(text),
-        _ => bail!("Gesit answered something else"),
-    }
+    };
+    crate::mcp::seen(crate::mcp::Socket.ask(&request, &Default::default())?)
 }
 
 /// Serves one agent until it closes the connection.
@@ -256,8 +230,10 @@ mod tests {
                 .clone();
         for name in names.as_array().unwrap() {
             let name = name.as_str().unwrap();
+            let example = format!("{{\"do\":\"{name}\"");
             assert!(
-                crate::prompt::HANDS.contains(&format!("{{\"do\":\"{name}\"")),
+                crate::prompt::HANDS.contains(&example)
+                    || crate::companion::NOTE.contains(&example),
                 "{name} is not explained"
             );
         }

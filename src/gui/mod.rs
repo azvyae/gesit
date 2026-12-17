@@ -2614,6 +2614,7 @@ impl Window {
 
         self.quick_model(ui, config);
         self.quick_decisions(ui, config, shared);
+        self.other_apps(ui);
 
         ui.add_space(16.0);
         widgets::group(ui, &theme, |g| {
@@ -2629,6 +2630,37 @@ impl Window {
                 },
             );
         });
+    }
+
+    /// How an AI app of the user's own gets to work through Gesit.
+    fn other_apps(&mut self, ui: &mut Ui) {
+        let theme = self.theme.clone();
+        widgets::section(ui, &theme, "Use Gesit from your AI app");
+        let mut copy = None;
+        widgets::group(ui, &theme, |g| {
+            g.fact(
+                "Your AI app thinks, Gesit works the computer",
+                "Register Gesit in the app you already use. It can then see the screen, use your applications and ask you things. Gesit still asks you before anything risky, and has to be open.",
+                |_| {},
+            );
+            for app in crate::connect::known_apps() {
+                let note = format!("{}\n{}", app.about, app.copy);
+                g.fact(app.name, &note, |ui| {
+                    let label = if self.copied == Some(app.key) {
+                        "Copied"
+                    } else {
+                        "Copy"
+                    };
+                    if widgets::button(ui, &theme, Kind::Plain, label).clicked() {
+                        copy = Some((app.key, app.copy.clone()));
+                    }
+                });
+            }
+        });
+        if let Some((key, text)) = copy {
+            ui.ctx().copy_text(text);
+            self.copied = Some(key);
+        }
     }
 
     /// The quick decisions of Gesit Cloud: a switch, and what goes with it.

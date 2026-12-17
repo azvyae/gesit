@@ -20,6 +20,7 @@ use tokio::sync::{Notify, RwLock, mpsc, oneshot, watch};
 use crate::actions::{
     Action, Line, LineSplitter, ScreenInfo, Step, Unwrap, parse_line, screens_note, shorten,
 };
+use crate::calls::Work;
 use crate::config::Config;
 use crate::context::World;
 use crate::desktop::Desktop;
@@ -27,6 +28,7 @@ use crate::frames::{Frame, FrameHub, encode_jpeg, is_moving};
 use crate::front::{Front, front, front_note};
 use crate::hands::{Desk, Seen};
 use crate::live::Live;
+use crate::memory::{Kept, Store};
 use crate::pad::Controller;
 use crate::prepared::Shelf;
 use crate::prompt::{HANDS, SYSTEM};
@@ -70,6 +72,11 @@ pub enum Event {
     /// Something was remembered or forgotten, shown so that the user sees
     /// what is kept about them.
     Noted(String),
+    /// An AI app has a question that waits for the user's answer.
+    Ask {
+        question: String,
+        yes_no: bool,
+    },
 }
 
 pub struct TaskInput {
@@ -158,6 +165,17 @@ pub struct Ctx {
     pub auto_approve: AtomicBool,
     /// The approval a paused task is waiting for.
     pub pending_confirm: std::sync::Mutex<Option<oneshot::Sender<bool>>>,
+    /// The question of an AI app that waits for an answer in words. None
+    /// instead of words: the user does not want to answer.
+    pub pending_answer: std::sync::Mutex<Option<oneshot::Sender<Option<String>>>>,
+    /// Which AI app the running call is for, so that the user is told who
+    /// wants something. Empty for Gesit's own requests.
+    pub caller: std::sync::Mutex<String>,
+    /// The browsers whose companion is connected.
+    pub companions: crate::companion::Companions,
+    /// Stands in for the desktop.
+    #[cfg(test)]
+    pub pretend: std::sync::Mutex<Option<Arc<Hands>>>,
     pub task_seq: AtomicU64,
     /// The last few requests and results, as context for the next one.
     pub recent: std::sync::Mutex<VecDeque<(String, String)>>,
@@ -254,11 +272,67 @@ impl Ctx {
     async fn confirm(&self, events: &mpsc::UnboundedSender<Event>, text: String) -> bool {
         let (tx, rx) = oneshot::channel();
         *self.pending_confirm.lock().unwrap() = Some(tx);
+        let caller = self.caller.lock().unwrap().clone();
+        let text = match caller.as_str() {
+            "" => text,
+            caller => format!("{caller}: {text}"),
+        };
         let _ = events.send(Event::Confirm(text));
         let wait = Duration::from_secs(self.config.agent.confirm_timeout_s);
         let answer = matches!(tokio::time::timeout(wait, rx).await, Ok(Ok(true)));
         self.pending_confirm.lock().unwrap().take();
         answer
+    }
+
+    /// Puts a question of an AI app to the user. None when they did not want
+    /// to answer, an error when they did not in time.
+    async fn ask(
+        &self,
+        events: &mpsc::UnboundedSender<Event>,
+        question: String,
+        yes_no: bool,
+    ) -> Result<Option<String>> {
+        let (tx, rx) = oneshot::channel();
+        *self.pending_answer.lock().unwrap() = Some(tx);
+        let _ = events.send(Event::Ask { question, yes_no });
+        let wait = Duration::from_secs(self.config.agent.confirm_timeout_s);
+        let answer = tokio::time::timeout(wait, rx).await;
+        self.pending_answer.lock().unwrap().take();
+        match answer {
+            // Between yes and no there is nothing to dismiss.
+            Ok(answer) => Ok(answer
+                .unwrap_or_default()
+                .or_else(|| yes_no.then(|| "no".into()))),
+            Err(_) => anyhow::bail!("the user did not answer within {} s", wait.as_secs()),
+        }
+    }
+
+    /// Answers the question that waits. False when none did.
+    pub fn answer_question(&self, words: Option<String>) -> bool {
+        match self.pending_answer.lock().unwrap().take() {
+            Some(tx) => tx.send(words).is_ok(),
+            None => false,
+        }
+    }
+
+    /// A question in words waits for an answer.
+    pub fn is_asked(&self) -> bool {
+        self.pending_answer.lock().unwrap().is_some()
+    }
+
+    /// Something waits for the user: an approval or an answer.
+    pub fn is_waiting(&self) -> bool {
+        self.pending_confirm.lock().unwrap().is_some() || self.is_asked()
+    }
+
+    /// What acts on the desktop. None while the screen is not shared.
+    pub async fn hands(&self) -> Option<Arc<Hands>> {
+        #[cfg(test)]
+        if let Some(hands) = self.pretend.lock().unwrap().clone() {
+            return Some(hands);
+        }
+        let desktop = self.desktop.read().await.clone()?;
+        Some(Arc::new(Hands::Desktop(desktop)))
     }
 
     /// The live commands to listen for right now. None while a question
@@ -270,8 +344,7 @@ impl Ctx {
         }
         self.forget_live();
         let live = self.live.lock().unwrap().as_ref()?.0.clone();
-        let asking = self.pending_confirm.lock().unwrap().is_some();
-        (!asking).then_some(live)
+        (!self.is_waiting()).then_some(live)
     }
 
     /// Drops live commands nobody has used for a while.
@@ -359,6 +432,9 @@ impl Ctx {
             }
             steady.push_str(&ctx.world.note());
             let mut text = ctx.world.time_note();
+            if ctx.companions.browser().is_some() {
+                text.push_str(crate::companion::NOTE);
+            }
             if config.shares_memory() {
                 text.push_str(&crate::memory::shared_note(&ctx.world.shared_dirs()));
             }
@@ -533,6 +609,8 @@ struct TurnOutcome {
     quiet: u32,
     /// What the model asked to know: files found, a file's text.
     notes: Vec<String>,
+    /// A picture of a page, as a JPEG in base64.
+    picture: Option<String>,
     problems: Vec<String>,
     done: Option<String>,
     denied: bool,
@@ -733,6 +811,24 @@ async fn aftermath(
     shown: &mut Option<Arc<Frame>>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Part>> {
+    use base64::Engine as _;
+    let mut parts = after_screen(ctx, outcome, started, hands, shown, events).await?;
+    if let Some(picture) = &outcome.picture {
+        let jpeg = base64::engine::general_purpose::STANDARD.decode(picture)?;
+        parts.push(Part::Text("\nThe page in the browser:".into()));
+        parts.push(Part::Frame(Arc::new(jpeg)));
+    }
+    Ok(parts)
+}
+
+async fn after_screen(
+    ctx: &Arc<Ctx>,
+    outcome: &TurnOutcome,
+    started: Instant,
+    hands: Option<&Hands>,
+    shown: &mut Option<Arc<Frame>>,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Vec<Part>> {
     let mut note = String::new();
     if outcome.denied {
         note.push_str("The user did not approve the risky action, so it and everything after it was skipped. Do not retry it; finish or ask what to do instead.\n");
@@ -831,6 +927,125 @@ async fn called_off(mut gate: watch::Receiver<Gate>) {
     }
 }
 
+/// What a turn led to, as a tool answers it.
+fn as_seen(parts: Vec<Part>) -> Seen {
+    use base64::Engine as _;
+    let mut seen = Seen {
+        text: String::new(),
+        image: None,
+    };
+    for part in parts {
+        match part {
+            Part::Text(text) => seen.text.push_str(&text),
+            other => {
+                seen.image = other.image().map(|(_, data)| {
+                    base64::engine::general_purpose::STANDARD.encode(data.as_slice())
+                })
+            }
+        }
+    }
+    seen
+}
+
+/// Carries out one call of an AI app (`crate::calls`) with the checks every
+/// request gets. `shown` is the frame its last call ended with. Nothing it
+/// held stays held, for nobody can tell whether it will call again.
+pub async fn run_call(
+    ctx: &Arc<Ctx>,
+    work: Work,
+    shown: &mut Option<Arc<Frame>>,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Seen> {
+    let words = |text: String| Seen { text, image: None };
+    let (steps, screen) = match work {
+        Work::Known(seen) => return Ok(seen),
+        Work::Ask { question, yes_no } => {
+            return Ok(words(match ctx.ask(events, question, yes_no).await? {
+                Some(answer) => format!("The user answered: {answer}"),
+                None => "The user dismissed the question without an answer.".into(),
+            }));
+        }
+        Work::Steps { steps, screen } => (steps, screen),
+    };
+    let hands = ctx.hands().await;
+    let hands = hands.as_deref();
+    if screen && hands.is_none() && steps.iter().all(|step| step["do"] == "look") {
+        anyhow::bail!(
+            "the screen is not shared with Gesit: the user has to allow it, which Gesit asks when it is opened"
+        );
+    }
+    let result = {
+        let work = async {
+            // Never changes: there is nothing to guess about a call.
+            let (_go, mut gate) = watch::channel(Gate::Go);
+            let mut turn = TurnState {
+                outcome: TurnOutcome::default(),
+                skipping: false,
+                started: Instant::now(),
+            };
+            for step in &steps {
+                handle_line(ctx, hands, &mut gate, events, &mut turn, &step.to_string()).await;
+            }
+            let outcome = turn.outcome;
+            if let Some(text) = outcome.done.clone().filter(|text| !text.is_empty()) {
+                let _ = events.send(Event::Say(text));
+            }
+            if screen {
+                let parts = aftermath(ctx, &outcome, turn.started, hands, shown, events).await?;
+                let mut seen = as_seen(parts);
+                if let Some(hands) = hands {
+                    seen.text
+                        .push_str(&format!("\n{}", screen_list(&hands.screens())));
+                }
+                return Ok(seen);
+            }
+            if outcome.denied {
+                anyhow::bail!(
+                    "the user did not approve this, so it was not done. Do not try another way"
+                );
+            }
+            if !outcome.problems.is_empty() {
+                anyhow::bail!("{}", outcome.problems.join("\n"));
+            }
+            Ok(Seen {
+                text: if outcome.notes.is_empty() {
+                    "Done.".into()
+                } else {
+                    outcome.notes.join("\n")
+                },
+                image: outcome.picture,
+            })
+        };
+        tokio::select! {
+            result = work => result,
+            never = keep_attending(&ctx.hub) => match never {},
+        }
+    };
+    if hands.is_some() {
+        ctx.let_go().await;
+    }
+    result
+}
+
+/// The screens, one on a line.
+pub fn screen_list(screens: &[ScreenInfo]) -> String {
+    screens
+        .iter()
+        .map(|screen| {
+            let active = if screen.active {
+                ", the one Gesit looks at"
+            } else {
+                ""
+            };
+            format!(
+                "screen {}: {}x{}{active}",
+                screen.n, screen.width, screen.height
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Runs a request with an agent that does its own thinking. Gesit passes the
 /// request on, carries out what the agent asks for through the tool, with
 /// the same checks as ever, and shows what it says.
@@ -892,17 +1107,7 @@ async fn run_harness(
                 }
                 let after =
                     aftermath(ctx, &outcome, turn.started, hands, &mut shown, events).await?;
-                let mut seen = Seen { text: String::new(), image: None };
-                for part in after {
-                    match part {
-                        Part::Text(text) => seen.text.push_str(&text),
-                        other => seen.image = other.image().map(|(_, data)| {
-                            use base64::Engine;
-                            base64::engine::general_purpose::STANDARD.encode(data.as_slice())
-                        }),
-                    }
-                }
-                let _ = call.reply.send(Ok(seen));
+                let _ = call.reply.send(Ok(as_seen(after)));
                 continue;
             }
             told = run.told.recv() => told,
@@ -1226,7 +1431,24 @@ async fn execute(
         && !ctx.auto_approve.load(Ordering::Relaxed);
     // What the model calls risky, and what Gesit finds risky whatever the
     // model called it.
-    let found = if asks { own_reason(ctx, &action) } else { None };
+    let mut mark = None;
+    let found = match &action {
+        _ if !asks => None,
+        Action::Browser { tool, args } => match ctx.companions.target(tool, args).await {
+            Ok(target) => {
+                mark = target.as_ref().map(|target| target.mark.clone());
+                crate::risk::browser_reason(tool, args, target.as_ref())
+            }
+            Err(e) => {
+                outcome
+                    .problems
+                    .push(format!("{} failed: {e:#}", action.describe()));
+                *skipping = true;
+                return;
+            }
+        },
+        action => own_reason(ctx, action),
+    };
     if asks && (risky || found.is_some()) {
         // Gesit's own words come first: they say what will happen, where
         // the model's say what it means to do.
@@ -1239,6 +1461,12 @@ async fn execute(
             *skipping = true;
             return;
         }
+    }
+
+    if let Action::Browser { tool, args } = &action {
+        use_browser(ctx, tool, args, mark, outcome).await;
+        *skipping = true;
+        return;
     }
 
     let Some(hands) = hands.filter(|_| action.acts_on_desktop()) else {
@@ -1283,6 +1511,39 @@ async fn execute(
                 .push(format!("{} failed: {e:#}", action.describe()));
             *skipping = true;
         }
+    }
+    outcome.last_action_at = Some(Instant::now());
+}
+
+/// Has the connected browser use one of its tools. Its answer ends the turn.
+/// `mark` is what was looked at before the user was asked: when the page has
+/// something else in that place now, nothing is pressed.
+async fn use_browser(
+    ctx: &Ctx,
+    tool: &str,
+    args: &serde_json::Value,
+    mark: Option<String>,
+    outcome: &mut TurnOutcome,
+) {
+    let mut args = args.clone();
+    if let (Some(mark), Some(args)) = (mark, args.as_object_mut()) {
+        args.insert("mark".into(), mark.into());
+    }
+    let result = if crate::companion::is_tool(tool) {
+        ctx.companions.call(tool, &args).await
+    } else {
+        Err(anyhow::anyhow!("the browser has no such tool"))
+    };
+    match result {
+        Ok(seen) => {
+            outcome.acted += 1;
+            outcome.notes.push(seen.text);
+            outcome.picture = seen.image;
+        }
+        Err(e) => outcome.problems.push(format!(
+            "{} in the browser failed: {e:#}",
+            tool.replace('_', " ")
+        )),
     }
     outcome.last_action_at = Some(Instant::now());
 }
@@ -1391,26 +1652,21 @@ async fn beyond_the_screen(
             if !ctx.config.memory.learn {
                 anyhow::bail!("remembering is turned off in the settings");
             }
-            let (new_fact, new_words) = crate::memory::change(&world.memory_file(), |memory| {
-                (memory.remember(text), memory.learn(words))
-            })?;
-            if new_fact {
-                let _ = events.send(Event::Noted(format!("Noted: {}", text.trim())));
-            } else if new_words > 0 {
-                let _ = events.send(Event::Noted(format!(
-                    "Noted how to spell: {}",
-                    words.trim()
-                )));
-            }
+            let noted = match Store::at(world.memory_file()).remember(text, words)? {
+                Kept::Fact => format!("Noted: {}", text.trim()),
+                Kept::Words => format!("Noted how to spell: {}", words.trim()),
+                Kept::Nothing => return Ok(None),
+            };
+            let _ = events.send(Event::Noted(noted));
             Ok(None)
         }
         Action::Forget { text } => {
-            let dropped =
-                crate::memory::change(&world.memory_file(), |memory| memory.forget(text))?;
+            let dropped = Store::at(world.memory_file()).forget(text)?;
             if dropped.is_empty() {
                 return Ok(Some(format!("Nothing remembered has \"{text}\" in it.")));
             }
-            let _ = events.send(Event::Noted(format!("Forgot: {}", dropped.join("; "))));
+            let forgot = format!("Forgot: {}", dropped.join("; "));
+            let _ = events.send(Event::Noted(forgot));
             Ok(None)
         }
         Action::Live {
@@ -1479,7 +1735,7 @@ pub fn normalize(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
 
     use super::*;
@@ -1487,10 +1743,10 @@ mod tests {
 
     /// A scratch directory and a model that is really a shell script: it
     /// receives the prompt on standard input and prints the reply.
-    struct Rig {
-        ctx: Arc<Ctx>,
-        dir: PathBuf,
-        hands: Arc<Hands>,
+    pub struct Rig {
+        pub ctx: Arc<Ctx>,
+        pub dir: PathBuf,
+        pub hands: Arc<Hands>,
     }
 
     impl Drop for Rig {
@@ -1499,7 +1755,7 @@ mod tests {
         }
     }
 
-    fn rig(name: &str, script: &str, autonomy: Autonomy) -> Rig {
+    pub fn rig(name: &str, script: &str, autonomy: Autonomy) -> Rig {
         let dir = std::env::temp_dir().join(format!("gesit-test-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut config = Config::parse(
@@ -1521,6 +1777,10 @@ mod tests {
             desktop: RwLock::new(None),
             auto_approve: AtomicBool::new(false),
             pending_confirm: std::sync::Mutex::new(None),
+            pending_answer: Default::default(),
+            caller: Default::default(),
+            companions: Default::default(),
+            pretend: Default::default(),
             task_seq: AtomicU64::new(0),
             recent: std::sync::Mutex::new(VecDeque::new()),
             world: World::Made {
@@ -1556,7 +1816,7 @@ mod tests {
     }
 
     impl Rig {
-        fn performed(&self) -> Vec<(Instant, Action)> {
+        pub fn performed(&self) -> Vec<(Instant, Action)> {
             match &*self.hands {
                 Hands::Recorder(log) => log.lock().unwrap().clone(),
                 Hands::Desktop(_) => unreachable!(),

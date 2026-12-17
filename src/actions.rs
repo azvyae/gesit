@@ -174,6 +174,12 @@ pub enum Action {
         #[serde(default)]
         prepared: bool,
     },
+    /// Use one of the tools of the browser that is connected.
+    Browser {
+        tool: String,
+        #[serde(default)]
+        args: serde_json::Value,
+    },
 }
 
 impl Action {
@@ -283,6 +289,17 @@ impl Action {
                 Ok(live) => format!("act on these words at once: {}", live.describe()),
                 Err(_) => "act on words at once".into(),
             },
+            Action::Browser { tool, args } => {
+                let what = ["url", "text", "key", "code", "query"]
+                    .iter()
+                    .find_map(|name| args[*name].as_str())
+                    .map(|what| format!(" \"{}\"", shorten(what, 80)));
+                format!(
+                    "{}{} in the browser",
+                    tool.replace('_', " "),
+                    what.unwrap_or_default()
+                )
+            }
         }
     }
 }
@@ -570,7 +587,7 @@ impl Call {
                 .filter(|v| {
                     v.is_number()
                         || v.is_boolean()
-                        || (v.is_object() && name == "words")
+                        || (v.is_object() && matches!(name.as_str(), "words" | "args"))
                         || (v.is_array() && matches!(name.as_str(), "left" | "right"))
                 })
         };

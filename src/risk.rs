@@ -658,6 +658,154 @@ fn executable(_file: &Path) -> bool {
     false
 }
 
+// --- The browser -----------------------------------------------------------
+
+/// What a click or a press in a page is about to act on, as the companion
+/// describes it (`describe` in `companion/browser/page.js`). The page wrote
+/// these words, so they can be shown and can make Gesit ask, and never the
+/// other way round.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Target {
+    /// What it says on it.
+    pub label: String,
+    /// `button`, `link`, `field`, `editor`, `frame` or anything else.
+    pub kind: String,
+    /// Pressing it sends a form, which is not just a search.
+    pub submits: bool,
+    /// The site it is on.
+    pub site: String,
+    /// What the companion checks again just before it clicks.
+    pub mark: String,
+}
+
+/// Words on a button that a person would want to be asked about first.
+const PRESSES: &[&str] = &[
+    "accept",
+    "agree",
+    "apply",
+    "approve",
+    "authorize",
+    "authorise",
+    "bid",
+    "book",
+    "buy",
+    "checkout",
+    "confirm",
+    "deactivate",
+    "delete",
+    "deploy",
+    "deposit",
+    "discard",
+    "donate",
+    "erase",
+    "file",
+    "install",
+    "invite",
+    "merge",
+    "order",
+    "pay",
+    "post",
+    "publish",
+    "purchase",
+    "remove",
+    "reserve",
+    "reset",
+    "revoke",
+    "send",
+    "share",
+    "submit",
+    "subscribe",
+    "transfer",
+    "tweet",
+    "uninstall",
+    "unsubscribe",
+    "withdraw",
+    // The same in Indonesian.
+    "ajukan",
+    "bayar",
+    "beli",
+    "berlangganan",
+    "bagikan",
+    "checkout",
+    "hapus",
+    "kirim",
+    "konfirmasi",
+    "lapor",
+    "pesan",
+    "posting",
+    "publikasikan",
+    "setuju",
+    "setujui",
+    "tarik",
+    "terbitkan",
+];
+/// A link of more words than this is a headline, not a command.
+const COMMAND_WORDS: usize = 4;
+
+/// Whether what this call acts on has to be known before it is made.
+pub fn needs_target(tool: &str, args: &serde_json::Value) -> bool {
+    match tool {
+        "click" => true,
+        "type" => args["submit"] == true,
+        "press_key" => matches!(args["key"].as_str(), Some("Enter" | "Space")),
+        _ => false,
+    }
+}
+
+/// Why using the browser like this has to wait for the user, or nothing.
+pub fn browser_reason(
+    tool: &str,
+    args: &serde_json::Value,
+    target: Option<&Target>,
+) -> Option<String> {
+    if tool == "javascript" {
+        return Some("Runs a script in a page".into());
+    }
+    if !needs_target(tool, args) {
+        return None;
+    }
+    // It is asked about where it is not known.
+    let Some(target) = target else {
+        return Some("Presses something that could not be looked at".into());
+    };
+    let label = shorten(
+        &target
+            .label
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        80,
+    );
+    let site = shorten(target.site.trim(), 60);
+    let on = if site.is_empty() {
+        String::new()
+    } else {
+        format!(" on {site}")
+    };
+    let enter = tool == "type" || args["key"] == "Enter";
+    match target.kind.as_str() {
+        // A page inside the page: what is at that place cannot be told.
+        "frame" => Some(format!("Presses something inside a frame{on}")),
+        "field" | "editor" if enter && target.submits => Some(format!("Sends a form{on}")),
+        // Chats send on Enter, and nothing in the page says so.
+        "editor" if enter => Some(format!("May send what is written{on}")),
+        "field" | "editor" => None,
+        kind => {
+            let said = crate::agent::normalize(&label);
+            let words: Vec<&str> = said.split(' ').filter(|word| !word.is_empty()).collect();
+            let command = kind != "link" || words.len() <= COMMAND_WORDS;
+            if command && words.iter().any(|word| PRESSES.contains(word)) {
+                Some(format!("Presses \"{label}\"{on}"))
+            } else if target.submits {
+                Some(format!("Sends a form{on} (\"{label}\")"))
+            } else {
+                None
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,6 +829,75 @@ mod tests {
             count: None,
             ms: None,
         }
+    }
+
+    fn target(kind: &str, label: &str, submits: bool) -> Target {
+        Target {
+            label: label.into(),
+            kind: kind.into(),
+            submits,
+            site: "shop.example".into(),
+            mark: String::new(),
+        }
+    }
+
+    #[test]
+    fn what_sends_buys_or_deletes_in_a_page_waits() {
+        use serde_json::json;
+        let click = |kind: &str, label: &str, submits: bool| {
+            browser_reason(
+                "click",
+                &json!({"ref": "r1"}),
+                Some(&target(kind, label, submits)),
+            )
+        };
+        for label in [
+            "Pay now",
+            "PLACE\n ORDER",
+            "Delete",
+            "Send",
+            "Hapus",
+            "Bayar dan Lapor",
+        ] {
+            assert!(click("button", label, false).is_some(), "{label}");
+        }
+        assert_eq!(
+            click("button", "Pay now", true).unwrap(),
+            "Presses \"Pay now\" on shop.example"
+        );
+        assert!(click("button", "Continue", true).is_some(), "sends a form");
+        assert!(click("link", "Delete account", false).is_some());
+        for (kind, label) in [
+            ("button", "Next"),
+            ("button", "Search"),
+            ("button", "Close"),
+            ("link", "How to send money to a friend abroad"),
+            ("field", "Delete what"),
+            ("checkbox", "Gift wrap"),
+        ] {
+            assert_eq!(click(kind, label, false), None, "{label}");
+        }
+        let press = |key: &str, of: Option<Target>| {
+            browser_reason("press_key", &json!({"key": key}), of.as_ref())
+        };
+        assert!(press("Enter", Some(target("field", "Name", true))).is_some());
+        assert!(press("Enter", Some(target("editor", "Message", false))).is_some());
+        assert!(press("Space", Some(target("button", "Buy", false))).is_some());
+        assert_eq!(
+            press("Space", Some(target("editor", "Message", false))),
+            None
+        );
+        assert_eq!(press("Enter", Some(target("field", "Find", false))), None);
+        assert_eq!(press("ArrowDown", None), None);
+        assert!(press("Enter", None).is_some(), "not known");
+        let type_ = |submit: bool| {
+            let args = json!({"text": "hi", "submit": submit});
+            browser_reason("type", &args, Some(&target("editor", "Message", false)))
+        };
+        assert!(type_(true).is_some());
+        assert_eq!(type_(false), None);
+        assert!(browser_reason("javascript", &json!({"code": "1"}), None).is_some());
+        assert_eq!(browser_reason("read_page", &json!({}), None), None);
     }
 
     #[test]

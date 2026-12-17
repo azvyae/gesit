@@ -61,6 +61,23 @@ pub enum Request {
         token: String,
         steps: Vec<serde_json::Value>,
     },
+    /// An AI app on this computer wants one of Gesit's tools used (see
+    /// `crate::mcp`).
+    Tool {
+        /// What the app calls itself.
+        #[serde(default)]
+        from: String,
+        name: String,
+        #[serde(default)]
+        arguments: serde_json::Value,
+    },
+    /// The name of the browser that is connected, empty for none.
+    Companions,
+    /// A browser's companion is here: from now on this connection carries
+    /// tool calls to it and what came of them (see `crate::companion`).
+    Companion {
+        browser: String,
+    },
     Quit,
 }
 
