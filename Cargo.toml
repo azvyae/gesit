@@ -10,21 +10,6 @@ readme = "README.md"
 keywords = ["agent", "computer-use", "linux", "desktop", "voice"]
 categories = ["command-line-utilities", "accessibility"]
 
-[features]
-default = ["local-stt"]
-# Speech to text on this machine through whisper.cpp. Building it needs cmake
-# and a C++ compiler; `--no-default-features` leaves it out, and voice then
-# needs `voice.stt_base_url`.
-local-stt = ["dep:whisper-rs"]
-# Whisper on the graphics card; pick at most one. The other engines need
-# none of these: their own servers bring it.
-#   vulkan  any graphics card. Building needs the Vulkan headers and glslc.
-#   cuda    NVIDIA. Building needs the CUDA toolkit.
-#   metal   Apple Silicon. Building needs nothing more than Whisper does.
-vulkan = ["local-stt", "dep:whisper-rs-sys", "whisper-rs-sys/vulkan"]
-cuda = ["local-stt", "whisper-rs/cuda"]
-metal = ["local-stt", "whisper-rs/metal"]
-
 [dependencies]
 # Takes what the computer plays out of what the microphone hears: WebRTC's
 # echo canceller in Rust. Nothing is needed to build.
@@ -57,11 +42,6 @@ toml_edit = "0.25"
 # the C compiler that ring needs as well. Kept at one exact version: the one
 # another project found to give the right answers on the voice detector's model.
 tract-onnx = "=0.23.7"
-whisper-rs = { version = "0.16", optional = true }
-# Named only to switch on Vulkan in the whisper.cpp it builds. whisper-rs's
-# own vulkan feature also wants bindings its ready-made ones lack, which
-# would mean generating them, and libclang with that.
-whisper-rs-sys = { version = "0.15", optional = true }
 
 # Linux reaches the screen, the keyboard and the pointer through the desktop
 # portal, and shows itself through D-Bus and X11: all pure Rust.
@@ -94,6 +74,36 @@ xcap = { version = "0.10", default-features = false }
 # installed. Pure Rust; the driver is looked for at run time.
 [target.'cfg(windows)'.dependencies]
 vigem-client = "0.1"
+# The speech recognition that comes with Windows (SAPI). Bindings only, at
+# the version xcap and cpal bring already.
+windows = { version = "0.62", features = [
+    "Win32_Globalization",
+    "Win32_Media_Audio",
+    "Win32_Media_Speech",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
+
+# The speech recognition that comes with macOS. Bindings only.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSError", "NSLocale", "NSOperation", "NSString"] }
+objc2-speech = { version = "0.3", default-features = false, features = [
+    "std",
+    "SFSpeechRecognitionRequest",
+    "SFSpeechRecognitionResult",
+    "SFSpeechRecognitionTask",
+    "SFSpeechRecognizer",
+    "SFTranscription",
+    "block2",
+    "objc2-avf-audio",
+] }
+
+# Only `system_stt.rs` may: see there.
+[lints.rust]
+unsafe_code = "deny"
 
 [profile.release]
 opt-level = 3

@@ -33,7 +33,7 @@ use crate::prompt::SYSTEM;
 use crate::providers::{Provider, cloud, http_client};
 use crate::route::{self, Route, RouteState, Router};
 use crate::sense::Senses;
-use crate::stt::{self, How, Side, Stt};
+use crate::stt::{self, Stt};
 use crate::tray::{self, Activity, TrayCommand};
 use crate::voice::{Input, Manner, Vad, VadEvent, rms};
 use crate::wishes::{Control, Mode};
@@ -351,6 +351,8 @@ pub struct Daemon {
     /// The speech engine, shared by the microphone and the computer's
     /// sound. It is let go when neither is listened to.
     engine: tokio::sync::Mutex<Weak<Stt>>,
+    /// The speech engine is being downloaded: the bytes so far and all.
+    fetching: Mutex<Option<(u64, u64)>>,
     /// The model at work on captions and notes; made when first needed.
     scribe: Mutex<Option<Arc<Scribe>>>,
     /// Lines waiting to be translated.
@@ -521,6 +523,7 @@ pub async fn run() -> Result<()> {
         computer_sounding: AtomicBool::new(false),
         computer_busy: AtomicU64::new(0),
         engine: tokio::sync::Mutex::new(Weak::new()),
+        fetching: Mutex::new(None),
         scribe: Mutex::new(None),
         to_translate: translate_tx,
         answer_until: Mutex::new(None),
@@ -569,6 +572,7 @@ pub async fn run() -> Result<()> {
         let ctx = ctx.clone();
         tokio::spawn(async move { ctx.provider.prewarm(SYSTEM).await });
     }
+    tell_of_retired_engine(&daemon.ctx.config.voice);
     // A speech server left by the Gesit before this one is used again when
     // this one listens with the same engine, and stopped now when not.
     {
@@ -935,17 +939,22 @@ impl Daemon {
         if let Some(stt) = held.upgrade() {
             return Ok(stt);
         }
-        // The first time, the speech model has to be fetched.
-        let stt = Stt::open(&self.ctx.config.voice, &self.http, true, |size| {
-            let size = size.map_or(String::new(), |bytes| {
-                format!(" ({} MB)", bytes / 1_000_000)
-            });
-            notify(
-                "Gesit is getting its speech model",
-                &format!("A one-time download{size}. It starts listening when that is done."),
-            );
+        // The first time, the engine Gesit starts with has to be fetched.
+        let opened = Stt::open(&self.ctx.config.voice, &self.http, true, |done, total| {
+            if done == 0 {
+                notify(
+                    "Gesit is getting its speech model",
+                    &format!(
+                        "A one-time download ({} MB). It starts listening when that is done.",
+                        total / 1_000_000
+                    ),
+                );
+            }
+            *self.fetching.lock().unwrap() = Some((done, total));
         })
-        .await?;
+        .await;
+        *self.fetching.lock().unwrap() = None;
+        let stt = opened?;
         let stt = Arc::new(stt);
         *held = Arc::downgrade(&stt);
         Ok(stt)
@@ -1037,8 +1046,7 @@ impl Daemon {
                 }
             }
             let started = Instant::now();
-            let how = How::plain(Side::Computer);
-            let result = stt.transcribe(&voice, audio, how).await;
+            let result = stt.transcribe(&voice, audio, None).await;
             self.computer_busy.fetch_sub(1, Ordering::Relaxed);
             match result {
                 Ok(text) => {
@@ -2339,13 +2347,9 @@ impl Daemon {
 
         let send_to_stt = |take: u64, audio: Vec<i16>| {
             let (stt, voice, stt_tx) = (stt.clone(), voice.clone(), stt_tx.clone());
-            let how = How {
-                fast: self.fast.load(Ordering::Relaxed),
-                ..How::plain(Side::Microphone)
-            };
             tokio::spawn(async move {
                 let started = Instant::now();
-                let _ = stt_tx.send((take, started, stt.transcribe(&voice, audio, how).await));
+                let _ = stt_tx.send((take, started, stt.transcribe(&voice, audio, None).await));
             });
         };
 
@@ -2368,11 +2372,7 @@ impl Daemon {
                 let (length, done) = (Length::of(&clip), clip.done);
                 let (stt, voice, audio) = (&stt, &voice, &clip.audio);
                 let ask = |words: Option<String>| async move {
-                    let how = How {
-                        words: words.as_deref(),
-                        ..How::plain(Side::Microphone)
-                    };
-                    stt.transcribe(voice, audio.clone(), how).await
+                    stt.transcribe(voice, audio.clone(), words.as_deref()).await
                 };
                 // The words to expect go along with every look.
                 let result = match live {
@@ -3201,11 +3201,40 @@ impl Daemon {
             provider: self.ctx.provider.label(),
             speech: stt::engine_label(&self.ctx.config.voice),
             trouble: self.trouble.lock().unwrap().clone(),
+            fetching: *self.fetching.lock().unwrap(),
             version: env!("CARGO_PKG_VERSION").into(),
             cloud_used: cloud::SPENT.used(),
             cloud_out: cloud::SPENT.is_out(),
         }
     }
+}
+
+/// Says once that the engine in the settings is gone and another listens in
+/// its place. A file in the state directory remembers that it was said.
+fn tell_of_retired_engine(voice: &crate::config::Voice) {
+    let Some(was) = voice.retired() else { return };
+    log!("the settings name {was}, which Gesit no longer has: using Parakeet");
+    if first_time(&crate::config::state_dir().join("told-engine-retired"), was) {
+        notify(
+            "Gesit hears you with another engine now",
+            &stt::retired_note(voice, was),
+        );
+    }
+}
+
+/// Whether `file` does not say `what` yet. It does from now on.
+fn first_time(file: &Path, what: &str) -> bool {
+    if std::fs::read_to_string(file).is_ok_and(|told| told.trim() == what) {
+        return false;
+    }
+    if let Some(dir) = file.parent() {
+        let _ = crate::private::folder(dir);
+    }
+    if let Err(e) = crate::private::write(file, what) {
+        // Said again next time, then: better than never.
+        log!("{e:#}");
+    }
+    true
 }
 
 /// A spoken request, as a task.

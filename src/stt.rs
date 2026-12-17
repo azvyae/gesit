@@ -1,123 +1,177 @@
-//! Speech to text. By default it runs on this machine through whisper.cpp
-//! (the `local-stt` feature) with a model that is downloaded once, so voice
-//! works with nothing configured. `voice.engine` picks another engine:
-//! Qwen3-ASR (`qwen.rs`), Parakeet (`parakeet.rs`) or Cohere Transcribe
-//! (`cohere.rs`), also on this machine, or any OpenAI-compatible
-//! speech-to-text endpoint.
+//! Speech to text. The engines that run on this machine are programs beside
+//! Gesit, downloaded once: Parakeet (`parakeet.rs`), which Gesit starts with,
+//! Qwen3-ASR (`qwen.rs`) and Fun-ASR (`funasr.rs`). `voice.engine` picks one
+//! of them, the recognizer of the system (`system_stt.rs`, Windows and macOS)
+//! or any OpenAI-compatible speech-to-text endpoint.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{self, Engine, Voice};
+use crate::config::{self, Engine, QwenSize, Voice};
+use crate::edit::Change;
+use crate::{crisp, funasr, parakeet, qwen, sidecar, system_stt};
 
-/// Where model names are downloaded from: one fixed state of the model
-/// host, so that a name is the same file for everybody and for good.
-pub const MODEL_HOST: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
-/// How every whisper.cpp model file begins.
-pub const MODEL_MAGIC: &[u8] = b"lmgg";
-
-/// A whisper.cpp model the settings window offers.
-pub struct Offer {
-    pub name: &'static str,
-    pub label: &'static str,
-    /// What choosing it means for the user.
-    pub note: &'static str,
-    pub bytes: u64,
-    pub sha256: &'static str,
+/// An engine that Gesit downloads and runs beside itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Download {
+    Parakeet,
+    Qwen(QwenSize),
+    FunAsr,
 }
 
-/// The models offered, smallest first. Any other name the model host has
-/// works too when written into the config by hand.
-pub const OFFERS: &[Offer] = &[
-    Offer {
-        name: "tiny-q5_1",
-        label: "Tiny",
-        note: "Fastest, misses more words",
-        bytes: 32_152_673,
-        sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
-    },
-    Offer {
-        name: "base-q5_1",
-        label: "Base",
-        note: "Quick and good for clear English",
-        bytes: 59_707_625,
-        sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
-    },
-    Offer {
-        name: "small-q5_1",
-        label: "Small",
-        note: "Better with accents and other languages",
-        bytes: 190_085_487,
-        sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
-    },
-    Offer {
-        name: "medium-q5_0",
-        label: "Medium",
-        note: "More accurate, noticeably slower",
-        bytes: 539_212_467,
-        sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
-    },
-    Offer {
-        name: "large-v3-turbo-q5_0",
-        label: "Large v3 Turbo",
-        note: "Most accurate, a second or two per request",
-        bytes: 574_041_195,
-        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
-    },
-];
-/// Whether this build can transcribe without an endpoint.
-pub const BUILT_IN: bool = cfg!(feature = "local-stt");
-/// How this build's Whisper reaches the graphics card, when it was built
-/// to: the other engines bring that with their own server.
-pub const WHISPER_GPU: Option<&str> = if cfg!(feature = "cuda") {
-    Some("CUDA")
-} else if cfg!(feature = "vulkan") {
-    Some("Vulkan")
-} else if cfg!(feature = "metal") {
-    Some("Metal")
-} else {
-    None
-};
+impl Download {
+    /// What the engine in the settings runs on, when it is such a one.
+    pub fn of(voice: &Voice) -> Option<Self> {
+        match voice.engine() {
+            Engine::Parakeet => Some(Download::Parakeet),
+            Engine::Qwen => Some(Download::Qwen(voice.qwen_model)),
+            Engine::FunAsr => Some(Download::FunAsr),
+            Engine::System | Engine::Endpoint => None,
+        }
+    }
 
-/// Where a configured model lives, and where to get it when it is missing.
-#[derive(Debug, PartialEq)]
-pub struct Model {
-    pub path: PathBuf,
-    pub url: Option<String>,
+    pub fn engine(self) -> Engine {
+        match self {
+            Download::Parakeet => Engine::Parakeet,
+            Download::Qwen(_) => Engine::Qwen,
+            Download::FunAsr => Engine::FunAsr,
+        }
+    }
+
+    /// The model CrispASR's server runs. None: llama.cpp's server it is.
+    fn model(self) -> Option<&'static crisp::Model> {
+        match self {
+            Download::Parakeet => Some(&parakeet::MODEL),
+            Download::FunAsr => Some(&funasr::MODEL),
+            Download::Qwen(_) => None,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Download::Parakeet => parakeet::MODEL.name,
+            Download::FunAsr => funasr::MODEL.name,
+            Download::Qwen(size) => qwen::title(size),
+        }
+    }
+
+    /// The `gesit setup` flag that downloads it.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Download::Parakeet => "--parakeet",
+            Download::Qwen(QwenSize::Small) => "--qwen",
+            Download::Qwen(QwenSize::Large) => "--qwen-1.7b",
+            Download::FunAsr => "--fun-asr",
+        }
+    }
+
+    /// Everything it needs is on this machine: with `gpu`, a server that can
+    /// use the graphics card.
+    pub fn ready(self, gpu: bool) -> bool {
+        match self {
+            Download::Qwen(size) => qwen::ready(size, gpu),
+            _ => self.model().is_some_and(|model| model.ready(gpu)),
+        }
+    }
+
+    /// It can run here, or be made to with a download.
+    pub fn available(self, gpu: bool) -> bool {
+        self.model().is_none_or(|model| model.available(gpu))
+    }
+
+    /// The bytes still to download before it can run.
+    pub fn missing_bytes(self, gpu: bool) -> u64 {
+        match self {
+            Download::Qwen(size) => qwen::missing_bytes(size, gpu),
+            _ => self.model().map_or(0, |model| model.missing_bytes(gpu)),
+        }
+    }
+
+    /// Downloads whatever it still lacks. `progress` gets the bytes so far
+    /// and the total.
+    pub async fn install(
+        self,
+        http: &reqwest::Client,
+        gpu: bool,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<()> {
+        match self {
+            Download::Qwen(size) => qwen::install(http, size, gpu, progress).await,
+            Download::Parakeet => parakeet::MODEL.install(http, gpu, progress).await,
+            Download::FunAsr => funasr::MODEL.install(http, gpu, progress).await,
+        }
+    }
+
+    /// What the settings have to say for Gesit to listen with it.
+    pub fn choice(self) -> Vec<(&'static [&'static str], Change)> {
+        let engine = Change::Text(self.engine().key().into());
+        let mut changes: Vec<(&'static [&'static str], Change)> =
+            vec![(&["voice", "engine"], engine)];
+        if let Download::Qwen(size) = self {
+            changes.push((&["voice", "qwen_model"], Change::Text(size.key().into())));
+        }
+        changes
+    }
 }
 
-/// Resolves `voice.model`: a path stays a path, a name becomes a file in
-/// Gesit's data directory that can be downloaded.
-pub fn model(name: &str) -> Result<Model> {
-    let name = name.trim();
-    if name.contains(['/', '\\']) || name.ends_with(".bin") {
-        let path = match name.strip_prefix("~/") {
-            Some(rest) => config::home().join(rest),
-            None => PathBuf::from(name),
-        };
-        return Ok(Model { path, url: None });
-    }
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
-    if name.is_empty() || !name.chars().all(plain) {
-        bail!(
-            "voice.model \"{name}\" is neither a model name such as base-q5_1 nor the path of a .bin file"
-        );
-    }
-    let file = format!("ggml-{name}.bin");
-    Ok(Model {
-        url: Some(format!("{MODEL_HOST}/{file}")),
-        path: config::data_dir().join("models").join(file),
-    })
+/// What the user has to know before relying on an engine: which of their
+/// languages it does not understand. None when it knows them all, or is not
+/// known to lack one.
+pub fn gap(engine: Engine, spoken: &[String]) -> Option<String> {
+    let known: &[&str] = match engine {
+        Engine::Parakeet => &parakeet::LANGUAGES,
+        Engine::FunAsr => &funasr::LANGUAGES,
+        Engine::Qwen | Engine::System | Engine::Endpoint => return None,
+    };
+    let missing: Vec<&str> = spoken
+        .iter()
+        .filter(|code| !known.contains(&code.as_str()))
+        .map(|code| qwen::language_name(code).unwrap_or(code))
+        .collect();
+    let (last, rest) = missing.split_last()?;
+    let names = if rest.is_empty() {
+        (*last).to_string()
+    } else {
+        format!("{} or {last}", rest.join(", "))
+    };
+    let it = if rest.is_empty() { "it" } else { "them" };
+    Some(format!(
+        "Does not know {names}: what you say in {it} comes out wrong."
+    ))
 }
 
-/// What a named model has to be: for the ones offered, exactly that file.
-pub fn model_expect(name: &str) -> Expect<'static> {
-    match OFFERS.iter().find(|offer| offer.name == name.trim()) {
-        Some(offer) => Expect::exactly(MODEL_MAGIC, offer.sha256),
-        None => Expect::starting(MODEL_MAGIC),
+/// What the user is told when the engine in their settings is one Gesit no
+/// longer has (`was`).
+pub fn retired_note(voice: &Voice, was: &str) -> String {
+    let mut note = format!(
+        "{was} is no longer part of Gesit. Parakeet, which is made for English, turns your voice into text now."
+    );
+    if let Some(gap) = gap(Engine::Parakeet, &voice.languages()) {
+        note.push_str(&format!(" {gap}"));
     }
+    note.push_str(" You can choose another engine in the settings, under Voice.");
+    note
+}
+
+/// The Whisper models an earlier Gesit downloaded: their folder and what
+/// they take up. Nothing reads them any more, and Gesit leaves them alone.
+pub fn old_models() -> Option<(PathBuf, u64)> {
+    old_models_in(&config::data_dir().join("models"))
+}
+
+fn old_models_in(dir: &Path) -> Option<(PathBuf, u64)> {
+    let bytes: u64 = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with("ggml-") && name.ends_with(".bin")
+        })
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|meta| meta.len())
+        .sum();
+    (bytes > 0).then(|| (dir.to_path_buf(), bytes))
 }
 
 /// What a downloaded file has to be before it is kept.
@@ -130,13 +184,6 @@ pub struct Expect<'a> {
 }
 
 impl<'a> Expect<'a> {
-    pub const fn starting(magic: &'a [u8]) -> Self {
-        Self {
-            magic,
-            sha256: None,
-        }
-    }
-
     pub const fn exactly(magic: &'a [u8], sha256: &'a str) -> Self {
         Self {
             magic,
@@ -168,6 +215,19 @@ pub async fn download(
             .await
             .with_context(|| format!("could not create {}", dir.display()))?;
     }
+    // Written beside the final name, so a file that exists is always whole.
+    // Held by whoever downloads it: Gesit and its settings window may both
+    // want the same file, and two that write into one would spoil it.
+    let partial = path.with_extension("part");
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&partial)
+        .with_context(|| format!("could not write {}", partial.display()))?;
+    if let Err(std::fs::TryLockError::WouldBlock) = held.try_lock() {
+        bail!("this is being downloaded already: wait for that to finish");
+    }
     let response = http
         .get(url)
         .send()
@@ -177,11 +237,9 @@ pub async fn download(
         bail!("{url} answered {}", response.status());
     }
     let total = response.content_length();
-    // Written beside the final name, so a file that exists is always whole.
-    let partial = path.with_extension("part");
-    let mut file = tokio::fs::File::create(&partial)
-        .await
+    held.set_len(0)
         .with_context(|| format!("could not write {}", partial.display()))?;
+    let mut file = tokio::fs::File::from_std(held);
     let mut stream = response.bytes_stream();
     let (mut done, mut head) = (0u64, Vec::<u8>::new());
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
@@ -223,10 +281,11 @@ pub async fn download(
 }
 
 /// Removes what speech recognisers write for sound that is not speech,
-/// such as "[BLANK_AUDIO]" or "(music)", and the phrases Whisper invents
-/// for silence. What is left is what was said, or nothing.
+/// such as "[BLANK_AUDIO]" or "(music)", and the phrases they
+/// invent for silence. What is left is what was said, or nothing.
 pub fn clean_transcript(text: &str) -> String {
-    /// Whisper's answers to silence and noise, already normalized.
+    /// Answers to silence and noise, already normalized. Whisper's, which
+    /// a speech server may run.
     const INVENTED: &[&str] = &[
         "you",
         "thank you",
@@ -471,55 +530,20 @@ pub fn vocabulary(own: &str, apps: &[String]) -> String {
     hint
 }
 
-/// Whose words these are. A newer request from the same side makes one that
-/// still waits for its turn pointless; one from another side does not.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Side {
-    Microphone,
-    Computer,
-}
-
-/// How a stretch of speech is to be turned into text.
-#[derive(Debug, Clone, Copy)]
-// Only Whisper, in this process, has use for the first two.
-#[cfg_attr(not(feature = "local-stt"), allow(dead_code))]
-pub struct How<'a> {
-    pub from: Side,
-    /// Quick listening: the language of a short request is not worked out
-    /// anew but taken to be the one last heard.
-    pub fast: bool,
-    /// Live commands are on and these are the words to expect.
-    pub words: Option<&'a str>,
-}
-
-impl How<'_> {
-    pub const fn plain(from: Side) -> Self {
-        Self {
-            from,
-            fast: false,
-            words: None,
-        }
-    }
-}
-
 /// The speech-to-text engine in use.
 pub enum Stt {
     /// A speech service, and the hint it is given with every request.
     Remote(reqwest::Client, String),
-    #[cfg(feature = "local-stt")]
-    Local(std::sync::Arc<local::Whisper>),
     /// An engine that runs as its own program beside Gesit, how it reads
-    /// to the user, and the language it is told. Empty: it works that out.
-    Beside(Box<crate::sidecar::Server>, reqwest::Client, String, String),
+    /// to the user, and the languages whose letters its text has to be in.
+    /// None: any.
+    Beside(Box<sidecar::Server>, reqwest::Client, String, Vec<String>),
     /// Qwen3-ASR in its server, how it reads to the user, and what it is
     /// told before it listens: the languages to keep to, the names to
     /// expect.
-    Qwen(
-        Box<crate::sidecar::Server>,
-        reqwest::Client,
-        String,
-        crate::qwen::Speech,
-    ),
+    Qwen(Box<sidecar::Server>, reqwest::Client, String, qwen::Speech),
+    /// The recognizer of Windows or macOS.
+    System(std::sync::Arc<system_stt::Recognizer>),
 }
 
 /// How an engine that was started reads: where it runs, and why not on the
@@ -542,9 +566,9 @@ async fn start_beside<F>(
     want_gpu: bool,
     have_gpu: bool,
     start: impl Fn(bool) -> F,
-) -> Result<(Box<crate::sidecar::Server>, String)>
+) -> Result<(Box<sidecar::Server>, String)>
 where
-    F: Future<Output = Result<crate::sidecar::Server>>,
+    F: Future<Output = Result<sidecar::Server>>,
 {
     let missed = if !want_gpu {
         None
@@ -566,25 +590,30 @@ where
 impl Stt {
     /// Fails fast, before anything slow, when voice cannot work here.
     pub fn check(voice: &Voice) -> Result<()> {
-        match voice.engine() {
-            Engine::Whisper if !BUILT_IN => bail!(
-                "this build has no whisper.cpp: choose another speech engine in the settings, or rebuild with the local-stt feature"
-            ),
+        if let Some(download) = Download::of(voice) {
             // Any build will do to be heard: one for the graphics card that
             // is missing is made up for in `open`.
-            Engine::Qwen if !crate::qwen::ready(voice.qwen_model, false) => bail!(
-                "{} is not downloaded yet: open the settings, Voice, and press Download (or run `gesit setup {}`)",
-                crate::qwen::title(voice.qwen_model),
-                crate::setup::qwen_flag(voice.qwen_model)
-            ),
-            Engine::Qwen => crate::qwen::Speech::new(&voice.languages(), "").map(|_| ()),
-            Engine::Parakeet if !crate::parakeet::ready(false) => bail!(
-                "Parakeet is not downloaded yet: open the settings, Voice, and press Download (or run `gesit setup --parakeet`)"
-            ),
-            Engine::Cohere if !crate::cohere::ready(voice.cohere_model, false) => bail!(
-                "{} is not downloaded yet: open the settings, Voice, and press Download (or run `gesit setup {}`)",
-                crate::cohere::title(voice.cohere_model),
-                crate::setup::cohere_flag(voice.cohere_model)
+            if !download.ready(false) {
+                let title = download.title();
+                if !download.available(false) {
+                    bail!(
+                        "{title} has no ready-made program for this computer: choose another speech engine in the settings, Voice"
+                    );
+                }
+                // The engine Gesit starts with is fetched by `open`. Others
+                // are larger, and wait for the user to ask for them.
+                if download != Download::Parakeet {
+                    bail!(
+                        "{title} is not downloaded yet: open the settings, Voice, and press Download (or run `gesit setup {}`)",
+                        download.flag()
+                    );
+                }
+            }
+        }
+        match voice.engine() {
+            Engine::Qwen => qwen::Speech::new(&voice.languages(), "").map(|_| ()),
+            Engine::System if !system_stt::OFFERED => bail!(
+                "this system has no speech recognition that Gesit can use: choose another speech engine in the settings, Voice"
             ),
             Engine::Endpoint if voice.stt_base_url.is_none() => {
                 bail!("the speech endpoint has no address: set it in the settings, Voice")
@@ -593,100 +622,66 @@ impl Stt {
         }
     }
 
-    /// Gets the engine ready. For whisper.cpp that means loading the model,
-    /// after downloading it the first time; `on_download` is told the size
-    /// in bytes before a download starts. For the engines that run beside
-    /// Gesit it means starting their server and waiting until the model is
-    /// loaded; with `lasting`, a server that is running already is used instead,
-    /// and it can be left for the Gesit that starts in this one's place.
+    /// Gets the engine ready. For the engines that run beside Gesit it means
+    /// starting their server and waiting until the model is loaded; with
+    /// `lasting`, a server that is running already is used instead, and it
+    /// can be left for the Gesit that starts in this one's place.
+    ///
+    /// Parakeet is downloaded first when it is not here: `on_download` is
+    /// told the bytes so far and the total, the first time with 0 and before
+    /// anything is fetched.
     pub async fn open(
         voice: &Voice,
         http: &reqwest::Client,
         lasting: bool,
-        on_download: impl FnOnce(Option<u64>),
+        mut on_download: impl FnMut(u64, u64),
     ) -> Result<Self> {
         Self::check(voice)?;
-        match voice.engine() {
-            Engine::Endpoint => {
-                let voice = voice.clone();
-                let hint = tokio::task::spawn_blocking(move || hint(&voice))
-                    .await
-                    .unwrap_or_default();
-                Ok(Stt::Remote(http.clone(), hint))
+        // Reads a few folders.
+        let hint = {
+            let voice = voice.clone();
+            tokio::task::spawn_blocking(move || hint(&voice))
+                .await
+                .unwrap_or_default()
+        };
+        let engine = match voice.engine() {
+            Engine::Endpoint => return Ok(Stt::Remote(http.clone(), hint)),
+            Engine::System => {
+                let languages = voice.languages();
+                let recognizer = tokio::task::spawn_blocking(move || {
+                    system_stt::Recognizer::open(&languages, &hint)
+                })
+                .await
+                .context("starting the system's speech recognition was interrupted")??;
+                return Ok(Stt::System(std::sync::Arc::new(recognizer)));
             }
             Engine::Qwen => {
                 let size = voice.qwen_model;
-                let spoken = voice.clone();
-                let hint = tokio::task::spawn_blocking(move || hint(&spoken))
-                    .await
-                    .unwrap_or_default();
-                let speech = crate::qwen::Speech::new(&voice.languages(), &hint)?;
-                let have = crate::qwen::ready(size, true);
-                let (server, label) =
-                    start_beside(crate::qwen::title(size), voice.gpu, have, |gpu| {
-                        crate::qwen::start(http, size, gpu, lasting)
-                    })
-                    .await?;
-                Ok(Stt::Qwen(server, http.clone(), label, speech))
-            }
-            Engine::Parakeet => {
-                let have = crate::parakeet::ready(true);
-                let card = voice.gpu_device;
-                let (server, label) = start_beside("Parakeet", voice.gpu, have, |gpu| {
-                    crate::parakeet::start(http, gpu.then_some(card), lasting)
+                let speech = qwen::Speech::new(&voice.languages(), &hint)?;
+                let have = qwen::ready(size, true);
+                let (server, label) = start_beside(qwen::title(size), voice.gpu, have, |gpu| {
+                    qwen::start(http, size, gpu, lasting)
                 })
                 .await?;
-                Ok(Stt::Beside(server, http.clone(), label, String::new()))
+                return Ok(Stt::Qwen(server, http.clone(), label, speech));
             }
-            Engine::Cohere => {
-                let size = voice.cohere_model;
-                let spoken = voice.clone();
-                let hint = tokio::task::spawn_blocking(move || hint(&spoken))
-                    .await
-                    .unwrap_or_default();
-                let have = crate::cohere::ready(size, true);
-                let card = voice.gpu_device;
-                let hint = hint.as_str();
-                let (server, label) =
-                    start_beside(crate::cohere::title(size), voice.gpu, have, |gpu| {
-                        crate::cohere::start(http, size, hint, gpu.then_some(card), lasting)
-                    })
-                    .await?;
-                let language = crate::cohere::language(&voice.languages());
-                Ok(Stt::Beside(server, http.clone(), label, language))
-            }
-            Engine::Whisper => Self::open_local(voice, http, on_download).await,
+            engine => engine,
+        };
+        // The two that run in CrispASR's server.
+        let (model, args, letters) = if engine == Engine::FunAsr {
+            (&funasr::MODEL, funasr::own_args(), voice.languages())
+        } else {
+            (&parakeet::MODEL, Vec::new(), Vec::new())
+        };
+        if !model.ready(false) {
+            fetch(model, http, voice.gpu, &mut on_download).await?;
         }
-    }
-
-    #[cfg(feature = "local-stt")]
-    async fn open_local(
-        voice: &Voice,
-        http: &reqwest::Client,
-        on_download: impl FnOnce(Option<u64>),
-    ) -> Result<Self> {
-        let model = ensure_model(voice, http, on_download).await?;
-        let languages = voice.languages();
-        let spoken = voice.clone();
-        let gpu = voice.gpu.then_some(voice.gpu_device);
-        let whisper = tokio::task::spawn_blocking(move || {
-            let hint = hint(&spoken);
-            local::Whisper::load(&model, &languages, &hint, gpu)
+        let (card, have) = (voice.gpu_device, model.ready(true));
+        let (server, label) = start_beside(model.name, voice.gpu, have, |gpu| {
+            model.start(http, gpu.then_some(card), &args, lasting)
         })
-        .await
-        .context("loading the speech model was interrupted")??;
-        Ok(Stt::Local(std::sync::Arc::new(whisper)))
-    }
-
-    #[cfg(not(feature = "local-stt"))]
-    async fn open_local(
-        voice: &Voice,
-        _http: &reqwest::Client,
-        _on_download: impl FnOnce(Option<u64>),
-    ) -> Result<Self> {
-        // `check` has already refused this case.
-        Self::check(voice)?;
-        bail!("no speech-to-text engine")
+        .await?;
+        Ok(Stt::Beside(server, http.clone(), label, letters))
     }
 
     /// Keeps an engine's server running after this is dropped: for a Gesit
@@ -700,62 +695,80 @@ impl Stt {
     /// The engine in these settings runs as a server that a Gesit starting
     /// over could take from the one before it.
     pub fn lasts(voice: &Voice) -> bool {
-        matches!(
-            voice.engine(),
-            Engine::Qwen | Engine::Parakeet | Engine::Cohere
-        )
+        Download::of(voice).is_some()
     }
 
     pub fn label(&self) -> String {
         match self {
             Stt::Remote(..) => "speech-to-text endpoint".into(),
-            #[cfg(feature = "local-stt")]
-            Stt::Local(whisper) => whisper.label(),
             Stt::Beside(_, _, label, _) | Stt::Qwen(_, _, label, _) => label.clone(),
+            Stt::System(recognizer) => recognizer.label(),
         }
     }
 
-    /// Turns 16 kHz mono audio into text. Empty when nothing was said.
+    /// Turns 16 kHz mono audio into text. Empty when nothing was said. With
+    /// live commands on, `words` are the ones to expect.
     pub async fn transcribe(
         &self,
         voice: &Voice,
         samples: Vec<i16>,
-        how: How<'_>,
+        words: Option<&str>,
     ) -> Result<String> {
         let text = match self {
             Stt::Remote(http, hint) => {
-                let hint = how.words.unwrap_or(hint);
-                crate::voice::transcribe(http, voice, hint, &samples).await?
+                crate::voice::transcribe(http, voice, words.unwrap_or(hint), &samples).await?
             }
-            #[cfg(feature = "local-stt")]
-            Stt::Local(whisper) => {
-                let whisper = whisper.clone();
-                let (from, fast) = (how.from, how.fast);
-                let words = how.words.map(str::to_string);
-                tokio::task::spawn_blocking(move || {
-                    whisper.transcribe(&samples, from, fast, words.as_deref())
-                })
-                .await
-                .context("transcription was interrupted")??
-            }
-            Stt::Beside(server, http, _, language) => {
-                server.transcribe_in(http, language, &samples).await?
-            }
-            Stt::Qwen(server, http, _, speech) => match how.words {
-                Some(words) => {
-                    let speech = speech.expecting(words);
-                    crate::qwen::transcribe(server, http, &samples, &speech).await?
+            Stt::Beside(server, http, _, letters) => {
+                let text = server.transcribe(http, &samples).await?;
+                if funasr::in_their_letters(&text, letters) {
+                    text
+                } else {
+                    String::new()
                 }
-                None => crate::qwen::transcribe(server, http, &samples, speech).await?,
+            }
+            Stt::Qwen(server, http, _, speech) => match words {
+                Some(words) => {
+                    qwen::transcribe(server, http, &samples, &speech.expecting(words)).await?
+                }
+                None => qwen::transcribe(server, http, &samples, speech).await?,
             },
+            Stt::System(recognizer) => {
+                let recognizer = recognizer.clone();
+                tokio::task::spawn_blocking(move || recognizer.transcribe(&samples))
+                    .await
+                    .context("transcription was interrupted")??
+            }
         };
         // "Up up up" is three live commands. Where the model got stuck on one,
         // `Live::read` sees to it, with the length of the voice to go by.
-        Ok(match how.words {
+        Ok(match words {
             Some(_) => text,
             None => clean_transcript(&text),
         })
     }
+}
+
+/// Downloads the engine Gesit starts with, telling how far it is.
+async fn fetch(
+    model: &crisp::Model,
+    http: &reqwest::Client,
+    gpu: bool,
+    on_download: &mut impl FnMut(u64, u64),
+) -> Result<()> {
+    let total = model.missing_bytes(gpu);
+    on_download(0, total);
+    crate::log!("downloading {} ({} MB)", model.name, total / 1_000_000);
+    let mut last_tenth = 0;
+    model
+        .install(http, gpu, |done, total| {
+            let tenth = (done * 10).checked_div(total).unwrap_or(0);
+            if tenth > last_tenth {
+                last_tenth = tenth;
+                crate::log!("{}: {}%", model.name, tenth * 10);
+            }
+            on_download(done, total);
+        })
+        .await
 }
 
 /// How the engine in the config reads to the user.
@@ -765,424 +778,17 @@ pub fn engine_label(voice: &Voice) -> String {
     } else {
         ""
     };
-    match voice.engine() {
-        Engine::Whisper if BUILT_IN => {
-            format!("Whisper on this computer ({}){card}", voice.model)
-        }
-        Engine::Whisper => "not available in this build".to_string(),
-        Engine::Qwen => format!(
-            "{} on this computer{card}",
-            crate::qwen::title(voice.qwen_model)
-        ),
-        Engine::Parakeet => format!("Parakeet on this computer{card}"),
-        Engine::Cohere => format!(
-            "{} on this computer{card}",
-            crate::cohere::title(voice.cohere_model)
-        ),
-        Engine::Endpoint => "the speech server in the settings".to_string(),
+    match (Download::of(voice), voice.engine()) {
+        (Some(download), _) => format!("{} on this computer{card}", download.title()),
+        (None, Engine::System) => system_stt::TITLE.to_string(),
+        (None, _) => "the speech server in the settings".to_string(),
     }
 }
 
 /// The graphics card is asked for, and the engine in use has what it takes
 /// to try it.
 pub fn gpu_in_reach(voice: &Voice) -> bool {
-    voice.gpu
-        && match voice.engine() {
-            Engine::Whisper => BUILT_IN && WHISPER_GPU.is_some(),
-            Engine::Qwen => crate::qwen::ready(voice.qwen_model, true),
-            Engine::Parakeet => crate::parakeet::ready(true),
-            Engine::Cohere => crate::cohere::ready(voice.cohere_model, true),
-            Engine::Endpoint => false,
-        }
-}
-
-/// Returns the model file, downloading it first when it is a named model
-/// that is not here yet.
-pub async fn ensure_model(
-    voice: &Voice,
-    http: &reqwest::Client,
-    on_download: impl FnOnce(Option<u64>),
-) -> Result<PathBuf> {
-    let model = model(&voice.model)?;
-    if model.path.is_file() {
-        return Ok(model.path);
-    }
-    let Some(url) = &model.url else {
-        bail!("voice.model: no file at {}", model.path.display());
-    };
-    // Ask for the size first so the user can be told what is coming.
-    let size = match http.head(url).send().await {
-        Ok(response) => response
-            .headers()
-            .get("x-linked-size")
-            .or_else(|| response.headers().get(reqwest::header::CONTENT_LENGTH))
-            .and_then(|v| v.to_str().ok()?.parse().ok()),
-        Err(_) => None,
-    };
-    on_download(size);
-    crate::log!("downloading the speech model from {url}");
-    let mut last_tenth = 0;
-    download(
-        http,
-        url,
-        &model.path,
-        model_expect(&voice.model),
-        |done, total| {
-            let Some(total) = total.filter(|&t| t > 0) else {
-                return;
-            };
-            let tenth = done * 10 / total;
-            if tenth > last_tenth {
-                last_tenth = tenth;
-                crate::log!("speech model: {}%", tenth * 10);
-            }
-        },
-    )
-    .await
-    .context("could not download the speech model")?;
-    Ok(model.path)
-}
-
-#[cfg(feature = "local-stt")]
-pub mod local {
-    //! whisper.cpp, in this process.
-
-    use std::path::Path;
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
-
-    use anyhow::{Context, Result};
-    use whisper_rs::{
-        FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
-    };
-
-    use super::Side;
-    use crate::voice::SAMPLE_RATE;
-
-    /// whisper.cpp refuses less than a second of audio.
-    const MIN_SAMPLES: usize = SAMPLE_RATE as usize * 11 / 10;
-    /// Audio samples per position of the model's audio context: 20 ms.
-    const SAMPLES_PER_POSITION: usize = 320;
-    /// The whole audio context: 30 seconds.
-    const FULL_CONTEXT: usize = 1500;
-    /// Room to turn the vocabulary hint into tokens. The model itself reads
-    /// at most half its text window, 224 tokens, and keeps the end of a
-    /// longer hint, which is where the application names are.
-    const HINT_TOKENS: usize = 512;
-    /// Room for one live command, on top of what the length gives.
-    const WORD_TOKENS: usize = 6;
-    /// Less than this, the silences around it included, is too little to
-    /// go by for the language of the next request.
-    const ENOUGH_TO_TELL: usize = SAMPLE_RATE as usize * 5 / 2;
-    /// Above this the model itself believes nobody spoke.
-    const NO_SPEECH: f32 = 0.6;
-
-    /// How much of the 30 second window the model has to listen to. A request
-    /// is a few seconds long, and encoding the silence after it is where
-    /// most of the time would go. Measured on 21 spoken sentences: 384
-    /// positions gave the same words as the full window in a quarter of the
-    /// time, while 256 got 10 words in 398 wrong.
-    pub fn audio_context(samples: usize) -> usize {
-        (samples.div_ceil(SAMPLES_PER_POSITION) + 64).clamp(384, FULL_CONTEXT)
-    }
-
-    /// The same for live commands. On 120 recordings of one word, 192
-    /// positions made out 108 and 384 made out 109, in three quarters of
-    /// the time.
-    pub fn word_context(samples: usize) -> usize {
-        (samples.div_ceil(SAMPLES_PER_POSITION) + 64).clamp(192, FULL_CONTEXT)
-    }
-
-    /// A ceiling on the length of the text, far above any speaking rate, so
-    /// a model that gets stuck stops instead of filling its whole window.
-    pub fn max_tokens(samples: usize) -> usize {
-        32 + samples * 12 / SAMPLE_RATE as usize
-    }
-
-    pub fn threads() -> usize {
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        (cores / 2).clamp(1, 8)
-    }
-
-    /// What the user may be speaking.
-    #[derive(Debug, PartialEq)]
-    enum Spoken {
-        /// Anything: the model detects it among all it knows.
-        Any,
-        One(String),
-        /// One of these, by the model's own numbering: it detects which.
-        Among(Vec<i32>),
-    }
-
-    /// The likeliest of the allowed languages. `likelihood` is what the
-    /// model gives for every language it knows, by its own numbering.
-    pub fn likeliest(likelihood: &[f32], allowed: &[i32]) -> Option<i32> {
-        allowed
-            .iter()
-            .filter_map(|&id| Some((id, *likelihood.get(usize::try_from(id).ok()?)?)))
-            .filter(|(_, likely)| !likely.is_nan())
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
-    }
-
-    pub struct Whisper {
-        state: Mutex<WhisperState>,
-        /// Where it runs, as the user reads it.
-        label: String,
-        spoken: Spoken,
-        /// The vocabulary hint, as the model's tokens.
-        hint: Vec<i32>,
-        /// Counts requests of each side, so one that waited while a newer
-        /// arrived can step aside instead of delaying it.
-        submitted: [AtomicU64; 2],
-        /// The language last made out of enough speech to be sure, by the
-        /// model's own numbering.
-        last: AtomicI32,
-        /// Turns live commands into a hint.
-        context: WhisperContext,
-    }
-
-    impl Whisper {
-        /// `languages` are the codes the user speaks: none to detect any
-        /// language, one to use it, several to detect only among them.
-        /// `gpu` is the graphics card to run on, counted from 0: taken up
-        /// when this build can, and given up when the card does not load
-        /// the model.
-        pub fn load(
-            model: &Path,
-            languages: &[String],
-            hint: &str,
-            gpu: Option<u32>,
-        ) -> Result<Self> {
-            // Without this whisper.cpp writes pages of diagnostics to stderr.
-            whisper_rs::install_logging_hooks();
-            let open = |card: Option<u32>| {
-                let mut how = WhisperContextParameters::default();
-                how.use_gpu(card.is_some());
-                how.gpu_device(card.and_then(|card| card.try_into().ok()).unwrap_or(0));
-                WhisperContext::new_with_params(model, how)
-            };
-            let name = "whisper.cpp";
-            let (context, label) = match (gpu, crate::stt::WHISPER_GPU) {
-                (None, _) => (open(None), crate::stt::running_label(name, false, None)),
-                (Some(_), None) => (
-                    open(None),
-                    crate::stt::running_label(
-                        name,
-                        false,
-                        Some("this build of Gesit has Whisper for the processor only"),
-                    ),
-                ),
-                (Some(card), Some(through)) => match open(Some(card)) {
-                    Ok(context) => (
-                        Ok(context),
-                        format!(
-                            "{} ({through})",
-                            crate::stt::running_label(name, true, None)
-                        ),
-                    ),
-                    Err(e) => (
-                        open(None),
-                        crate::stt::running_label(name, false, Some(&e.to_string())),
-                    ),
-                },
-            };
-            let context = context
-                .with_context(|| format!("could not load the speech model {}", model.display()))?;
-            let state = context
-                .create_state()
-                .context("could not start the speech model")?;
-            // A hint the model cannot read is no reason to go without voice.
-            let hint = context.tokenize(hint, HINT_TOKENS).unwrap_or_default();
-            let spoken = match languages {
-                [] => Spoken::Any,
-                [one] => Spoken::One(one.clone()),
-                // A model that knows only English has nothing to choose.
-                _ if !context.is_multilingual() => Spoken::Any,
-                several => {
-                    let mut ids = Vec::new();
-                    for code in several {
-                        let id = whisper_rs::get_lang_id(code).with_context(|| {
-                            format!("voice.language: the speech model does not know \"{code}\"")
-                        })?;
-                        ids.push(id);
-                    }
-                    Spoken::Among(ids)
-                }
-            };
-            let whisper = Self {
-                state: Mutex::new(state),
-                label,
-                hint,
-                last: AtomicI32::new(match &spoken {
-                    Spoken::Among(allowed) => allowed[0],
-                    _ => -1,
-                }),
-                spoken,
-                submitted: Default::default(),
-                context,
-            };
-            // The first run is several times slower than the rest. Spend it
-            // on silence now, not on the user's first request.
-            whisper.transcribe(&[0; MIN_SAMPLES], Side::Microphone, false, None)?;
-            Ok(whisper)
-        }
-
-        pub fn label(&self) -> String {
-            self.label.clone()
-        }
-
-        /// Blocks while the model runs. Returns nothing for a request that
-        /// was overtaken by a newer one before its turn came.
-        pub fn transcribe(
-            &self,
-            samples: &[i16],
-            from: Side,
-            fast: bool,
-            words: Option<&str>,
-        ) -> Result<String> {
-            let submitted = &self.submitted[from as usize];
-            let ticket = submitted.fetch_add(1, Ordering::SeqCst) + 1;
-            let mut state = self.state.lock().unwrap();
-            if submitted.load(Ordering::SeqCst) != ticket {
-                return Ok(String::new());
-            }
-
-            let mut audio: Vec<f32> = samples.iter().map(|&s| s as f32 / 32768.0).collect();
-            if audio.len() < MIN_SAMPLES {
-                audio.resize(MIN_SAMPLES, 0.0);
-            }
-
-            let language = match &self.spoken {
-                Spoken::Any => None,
-                Spoken::One(code) => Some(code.as_str()),
-                // The model rates every language it knows; only the ones
-                // the user speaks are compared. This costs what detecting
-                // among all of them costs, one more pass over the audio:
-                // 100 ms of 240 where it was measured. A live command says
-                // nothing about the language and is found either way.
-                Spoken::Among(_) if words.is_some() || (fast && samples.len() < ENOUGH_TO_TELL) => {
-                    whisper_rs::get_lang_str(self.last.load(Ordering::Relaxed))
-                }
-                Spoken::Among(allowed) => {
-                    state
-                        .pcm_to_mel(&audio, threads())
-                        .context("the speech model could not read the audio")?;
-                    let (_, likelihood) = state
-                        .lang_detect(0, threads())
-                        .context("the speech model could not tell the language")?;
-                    let found = likeliest(&likelihood, allowed);
-                    if let Some(id) = found
-                        && samples.len() >= ENOUGH_TO_TELL
-                        && from == Side::Microphone
-                    {
-                        self.last.store(id, Ordering::Relaxed);
-                    }
-                    found.and_then(whisper_rs::get_lang_str)
-                }
-            };
-
-            // Greedy and without retries: a request is short and clear, and
-            // every extra pass is time the user waits.
-            let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-            params.set_n_threads(threads() as i32);
-            params.set_language(language);
-            let expected = words.map(|words| {
-                self.context
-                    .tokenize(words, HINT_TOKENS)
-                    .unwrap_or_default()
-            });
-            params.set_tokens(expected.as_ref().unwrap_or(&self.hint));
-            params.set_translate(false);
-            params.set_no_context(true);
-            params.set_single_segment(true);
-            // Timestamps stay on although they are not used: they are how
-            // the model knows where the audio ends. Without them a short
-            // audio context made it repeat a sentence until it ran out of
-            // room, and cost four words in 398 on the test recording.
-            params.set_no_timestamps(false);
-            params.set_suppress_blank(true);
-            params.set_suppress_nst(true);
-            params.set_temperature(0.0);
-            params.set_temperature_inc(0.0);
-            params.set_audio_ctx(match words {
-                Some(_) => word_context(audio.len()),
-                None => audio_context(audio.len()),
-            } as i32);
-            // A word on its own is what the model gets stuck on most, and
-            // writing it thirty times over takes as long as hearing it.
-            let ceiling = match words {
-                Some(_) => WORD_TOKENS + audio.len() * 5 / SAMPLE_RATE as usize,
-                None => max_tokens(audio.len()),
-            };
-            params.set_max_tokens(ceiling as i32);
-            params.set_print_special(false);
-            params.set_print_progress(false);
-            params.set_print_realtime(false);
-            params.set_print_timestamps(false);
-            state
-                .full(params, &audio)
-                .context("the speech model failed")?;
-
-            let mut text = String::new();
-            for segment in state.as_iter() {
-                // A word on its own is doubted more than a sentence is, and
-                // a word that was agreed on is proof enough.
-                if words.is_none() && segment.no_speech_probability() > NO_SPEECH {
-                    continue;
-                }
-                if let Ok(piece) = segment.to_str_lossy() {
-                    text.push_str(&piece);
-                }
-            }
-            Ok(text.trim().to_string())
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn a_short_request_needs_a_fraction_of_the_window() {
-            // Three seconds of speech: 150 positions, padded, floored.
-            assert_eq!(audio_context(3 * 16_000), 384);
-            // Ten seconds: 500 positions plus the margin.
-            assert_eq!(audio_context(10 * 16_000), 564);
-            // Never more than the model has.
-            assert_eq!(audio_context(40 * 16_000), FULL_CONTEXT);
-            assert_eq!(audio_context(0), 384);
-            // A word needs less, a long stretch as much as any.
-            assert_eq!(word_context(17_600), 192);
-            assert_eq!(word_context(10 * 16_000), 564);
-        }
-
-        #[test]
-        fn the_text_ceiling_grows_with_the_audio() {
-            assert_eq!(max_tokens(0), 32);
-            // Ten seconds: fast speech is about 60 tokens, the ceiling 152.
-            assert_eq!(max_tokens(10 * 16_000), 152);
-        }
-
-        #[test]
-        fn only_the_languages_the_user_speaks_are_compared() {
-            // By the model's numbering: 0 English, 1 Chinese, 2 German.
-            let likelihood = [0.2, 0.5, 0.3];
-            assert_eq!(likeliest(&likelihood, &[0, 2]), Some(2));
-            assert_eq!(likeliest(&likelihood, &[1, 0]), Some(1));
-            assert_eq!(likeliest(&likelihood, &[0]), Some(0));
-            // A language the model has no number for is passed over.
-            assert_eq!(likeliest(&likelihood, &[7, 0]), Some(0));
-            assert_eq!(likeliest(&likelihood, &[7, -1]), None);
-            assert_eq!(likeliest(&likelihood, &[]), None);
-            assert_eq!(likeliest(&[f32::NAN, 0.1], &[0, 1]), Some(1));
-        }
-
-        #[test]
-        fn the_model_gets_some_but_not_all_cores() {
-            assert!((1..=8).contains(&threads()));
-        }
-    }
+    voice.gpu && Download::of(voice).is_some_and(|download| download.ready(true))
 }
 
 #[cfg(test)]
@@ -1212,38 +818,87 @@ mod tests {
     }
 
     #[test]
-    fn a_model_name_becomes_a_file_and_a_download() {
-        let found = model("base-q5_1").unwrap();
-        assert!(found.path.ends_with("gesit/models/ggml-base-q5_1.bin"));
+    fn a_language_the_engine_lacks_is_named_plainly() {
+        let codes = config::languages;
+        assert_eq!(gap(Engine::Parakeet, &codes("")), None);
+        assert_eq!(gap(Engine::Parakeet, &codes("en")), None);
         assert_eq!(
-            found.url.as_deref(),
-            Some(format!("{MODEL_HOST}/ggml-base-q5_1.bin").as_str())
+            gap(Engine::Parakeet, &codes("en,id")).unwrap(),
+            "Does not know Indonesian: what you say in it comes out wrong."
         );
-        // The offered ones are fixed files, any other name is only known
-        // to be a model.
-        for offer in OFFERS {
-            let expect = model_expect(offer.name);
-            assert_eq!(expect.sha256, Some(offer.sha256));
-            assert_eq!(offer.sha256.len(), 64);
-            assert!(offer.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
-        }
-        assert_eq!(model_expect("large-v1").sha256, None);
+        assert_eq!(
+            gap(Engine::Parakeet, &codes("id,ms,en,jv")).unwrap(),
+            "Does not know Indonesian, Malay or jv: what you say in them comes out wrong."
+        );
+        assert_eq!(gap(Engine::FunAsr, &codes("en,id")), None);
         assert!(
-            model("large-v3-turbo-q5_0")
+            gap(Engine::FunAsr, &codes("en,de"))
                 .unwrap()
-                .url
-                .unwrap()
-                .ends_with("/ggml-large-v3-turbo-q5_0.bin")
+                .contains("German")
         );
+        assert_eq!(gap(Engine::Qwen, &codes("en,id")), None);
     }
 
     #[test]
-    fn a_path_is_used_as_it_is_and_never_downloaded() {
-        let found = model("/opt/models/ggml-small.bin").unwrap();
-        assert_eq!(found.path, PathBuf::from("/opt/models/ggml-small.bin"));
-        assert_eq!(found.url, None);
-        assert_eq!(model("mine.bin").unwrap().url, None);
-        assert!(model("~/m/x.bin").unwrap().path.ends_with("m/x.bin"));
+    fn a_retired_engine_is_named_with_what_comes_after_it() {
+        let mut voice = Voice::default();
+        let note = retired_note(&voice, "Whisper");
+        assert!(note.starts_with("Whisper is no longer part of Gesit. Parakeet"));
+        assert!(!note.contains("Does not know"), "{note}");
+        voice.language = "id,en".into();
+        let note = retired_note(&voice, "Whisper");
+        assert!(note.contains("Does not know Indonesian"), "{note}");
+        assert!(note.ends_with("under Voice."));
+    }
+
+    #[test]
+    fn old_whisper_models_are_found_and_stay() {
+        let dir = std::env::temp_dir().join(format!("gesit-old-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(old_models_in(&dir), None);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "mine").unwrap();
+        assert_eq!(old_models_in(&dir), None);
+        let model = dir.join("ggml-base-q5_1.bin");
+        std::fs::write(&model, "lmgg").unwrap();
+        assert_eq!(old_models_in(&dir), Some((dir.clone(), 4)));
+        assert!(model.is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn every_download_has_a_flag_and_a_choice_of_its_own() {
+        let all = [
+            Download::Parakeet,
+            Download::Qwen(QwenSize::Small),
+            Download::Qwen(QwenSize::Large),
+            Download::FunAsr,
+        ];
+        for (at, one) in all.iter().enumerate() {
+            let mut text = config::EXAMPLE.to_string();
+            for (path, change) in one.choice() {
+                text = crate::edit::apply(&text, path, &change).unwrap();
+            }
+            let voice = config::Config::parse(&text).unwrap().voice;
+            assert_eq!(Download::of(&voice), Some(*one));
+            assert!(all[..at].iter().all(|other| other.flag() != one.flag()));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_is_downloaded_by_one_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("gesit-download-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = std::fs::File::create(dir.join("model.part")).unwrap();
+        held.lock().unwrap();
+        let expect = Expect::exactly(b"GGUF", "");
+        let path = dir.join("model.gguf");
+        let url = "http://127.0.0.1:9/model.gguf";
+        let error = download(&reqwest::Client::new(), url, &path, expect, |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("already"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1271,16 +926,9 @@ mod tests {
         assert!(!gpu_in_reach(&voice));
         assert!(!engine_label(&voice).contains("graphics"));
         voice.stt_base_url = None;
-        assert_eq!(gpu_in_reach(&voice), BUILT_IN && WHISPER_GPU.is_some());
+        assert_eq!(gpu_in_reach(&voice), Download::Parakeet.ready(true));
         voice.gpu = false;
         assert!(!gpu_in_reach(&voice));
-    }
-
-    #[test]
-    fn odd_model_names_are_refused() {
-        for name in ["", "  ", "base q5", "base?x=1", "a\nb"] {
-            assert!(model(name).is_err(), "{name:?}");
-        }
     }
 
     #[test]
@@ -1417,21 +1065,6 @@ mod tests {
         assert!(hint.len() <= 601, "{}", hint.len());
         assert!(hint.ends_with('.'));
         assert_eq!(vocabulary("", &[]), "");
-    }
-
-    #[test]
-    fn every_offered_model_has_a_download() {
-        for offer in OFFERS {
-            let found = model(offer.name).unwrap();
-            assert!(
-                found
-                    .url
-                    .unwrap()
-                    .ends_with(&format!("ggml-{}.bin", offer.name))
-            );
-            assert!(offer.bytes > 30_000_000, "{}", offer.name);
-        }
-        assert!(OFFERS.iter().any(|o| o.name == Voice::default().model));
     }
 
     #[test]

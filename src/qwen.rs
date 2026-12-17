@@ -1,8 +1,8 @@
-//! Qwen3-ASR on this machine: a second speech-to-text engine, slower than
-//! whisper.cpp's small models and a good deal more accurate, Indonesian
-//! included. It runs in llama.cpp's server, which Gesit starts for itself and
-//! talks to over the loopback interface, so nothing is linked into Gesit and
-//! the engine costs nothing until it is chosen.
+//! Qwen3-ASR on this machine: a speech-to-text engine for 30 languages,
+//! Indonesian included, in two sizes. It runs in llama.cpp's server, which
+//! Gesit starts for itself and talks to over the loopback interface, so
+//! nothing is linked into Gesit and the engine costs nothing until it is
+//! chosen.
 //!
 //! Choosing it means a one-time download of llama.cpp (the official release
 //! build) and two model files: about a gigabyte together for the 0.6B model

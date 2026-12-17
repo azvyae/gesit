@@ -41,7 +41,6 @@ pub(crate) use debug;
 
 mod actions;
 mod agent;
-mod cohere;
 mod config;
 mod context;
 mod crisp;
@@ -55,6 +54,7 @@ mod echo;
 mod edit;
 mod frames;
 mod front;
+mod funasr;
 mod gui;
 mod hands;
 mod hearing;
@@ -88,6 +88,7 @@ mod session;
 mod setup;
 mod sidecar;
 mod stt;
+mod system_stt;
 mod tray;
 mod update;
 mod voice;
@@ -146,15 +147,14 @@ Usage:
   gesit daemon              run in the foreground (normally started for you)
   gesit quit                stop the daemon
   gesit setup [--autostart | --no-autostart]
-              [--qwen | --qwen-1.7b | --parakeet | --cohere | --cohere-2b]
+              [--parakeet | --qwen | --qwen-1.7b | --fun-asr]
                             write a config, add Gesit to the application menu and
                             fetch the speech model; the flags turn starting at
-                            login on or off; --qwen downloads Qwen3-ASR 0.6B
-                            (1 GB), --qwen-1.7b the larger model (2.5 GB),
-                            --parakeet downloads Parakeet (English, 450 MB),
-                            --cohere Cohere Transcribe Nano (14 languages, not
-                            Indonesian, 550 MB), --cohere-2b its larger model
-                            (1.5 GB), and makes it the speech engine
+                            login on or off, or download a speech engine and put
+                            it to use: --parakeet (English, 450 MB, the one
+                            Gesit starts with), --qwen (Qwen3-ASR 0.6B, 1 GB),
+                            --qwen-1.7b (its larger model, 2.5 GB), --fun-asr
+                            (Fun-ASR, 31 languages, 1.3 GB)
   gesit setup --pad         say what the game controller needs on this computer
   gesit setup --router      download the model of the local router (experimental,
                             off until router.kind = \"local\"): d1-omni-600M by
@@ -201,7 +201,7 @@ enum Command {
     Setup {
         autostart: Option<bool>,
         /// A speech engine to download and switch to.
-        engine: Option<setup::Download>,
+        engine: Option<stt::Download>,
     },
     /// Says how to make the game controller possible.
     SetupPad,
@@ -343,15 +343,12 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 match flag.as_str() {
                     "--autostart" => autostart = Some(true),
                     "--no-autostart" => autostart = Some(false),
-                    "--qwen" => engine = Some(setup::Download::Qwen(config::QwenSize::Small)),
-                    "--qwen-1.7b" => engine = Some(setup::Download::Qwen(config::QwenSize::Large)),
-                    "--parakeet" => engine = Some(setup::Download::Parakeet),
-                    "--cohere" => engine = Some(setup::Download::Cohere(config::CohereSize::Nano)),
-                    "--cohere-2b" => {
-                        engine = Some(setup::Download::Cohere(config::CohereSize::Large));
-                    }
+                    "--parakeet" => engine = Some(stt::Download::Parakeet),
+                    "--qwen" => engine = Some(stt::Download::Qwen(config::QwenSize::Small)),
+                    "--qwen-1.7b" => engine = Some(stt::Download::Qwen(config::QwenSize::Large)),
+                    "--fun-asr" => engine = Some(stt::Download::FunAsr),
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --qwen, --qwen-1.7b, --parakeet, --cohere or --cohere-2b, or --pad or --router by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b or --fun-asr, or --pad or --router by itself, not \"{other}\""
                     ),
                 }
             }
@@ -570,8 +567,19 @@ fn transcribe(
 
     runtime.block_on(async {
         let loading = Instant::now();
-        let engine = stt::Stt::open(&voice, &http, false, |_| {
-            eprintln!("Downloading the speech model, once...");
+        let mut last = 0;
+        let engine = stt::Stt::open(&voice, &http, false, |done, total| {
+            if done == 0 {
+                eprintln!(
+                    "Downloading the speech model ({} MB), once...",
+                    total / 1_000_000
+                );
+            }
+            let tenth = (done * 10).checked_div(total).unwrap_or(0);
+            if tenth > last {
+                last = tenth;
+                eprintln!("  {}%", tenth * 10);
+            }
         })
         .await?;
         eprintln!(
@@ -579,14 +587,10 @@ fn transcribe(
             engine.label(),
             loading.elapsed().as_millis()
         );
-        let how = stt::How {
-            fast,
-            ..stt::How::plain(stt::Side::Microphone)
-        };
         for (number, said) in utterances.into_iter().enumerate() {
             let (from, to) = (sense::seconds(said.from), sense::seconds(said.to));
             let started = Instant::now();
-            let text = engine.transcribe(&voice, said.audio, how).await?;
+            let text = engine.transcribe(&voice, said.audio, None).await?;
             eprintln!(
                 "utterance {}: {:.1} s of audio, {from:.2} to {to:.2} s, text after {} ms",
                 number + 1,
@@ -616,7 +620,7 @@ fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()>
         .build()?
         .block_on(async {
             let http = providers::http_client()?;
-            let engine = stt::Stt::open(voice, &http, false, |_| {}).await?;
+            let engine = stt::Stt::open(voice, &http, false, |_, _| {}).await?;
             eprintln!("speech to text: {}", engine.label());
             let mut vad = Vad::new(voice);
             vad.set_manner(Manner::Words);
@@ -631,13 +635,7 @@ fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()>
                 let started = Instant::now();
                 let (text, again) = live::transcript(&live, voiced, |words| {
                     let (engine, audio) = (&engine, clip.audio.clone());
-                    async move {
-                        let how = stt::How {
-                            words: words.as_deref(),
-                            ..stt::How::plain(stt::Side::Microphone)
-                        };
-                        engine.transcribe(voice, audio, how).await
-                    }
+                    async move { engine.transcribe(voice, audio, words.as_deref()).await }
                 })
                 .await?;
                 if let Some(heard) = again {
@@ -971,25 +969,22 @@ mod tests {
             parse_args(&args("setup --no-autostart --qwen")).unwrap(),
             Command::Setup {
                 autostart: Some(false),
-                engine: Some(setup::Download::Qwen(config::QwenSize::Small))
+                engine: Some(stt::Download::Qwen(config::QwenSize::Small))
             }
         );
         assert_eq!(
             parse_args(&args("setup --qwen-1.7b")).unwrap(),
             Command::Setup {
                 autostart: None,
-                engine: Some(setup::Download::Qwen(config::QwenSize::Large))
+                engine: Some(stt::Download::Qwen(config::QwenSize::Large))
             }
         );
-        for (flag, size) in [
-            ("--cohere", config::CohereSize::Nano),
-            ("--cohere-2b", config::CohereSize::Large),
-        ] {
+        for wanted in [stt::Download::Parakeet, stt::Download::FunAsr] {
             assert_eq!(
-                parse_args(&args(&format!("setup {flag}"))).unwrap(),
+                parse_args(&args(&format!("setup {}", wanted.flag()))).unwrap(),
                 Command::Setup {
                     autostart: None,
-                    engine: Some(setup::Download::Cohere(size))
+                    engine: Some(wanted)
                 }
             );
         }

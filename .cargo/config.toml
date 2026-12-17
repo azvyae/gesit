@@ -1,4 +1,0 @@
-[env]
-# whisper-rs ships ready-made bindings for whisper.cpp. Using them means the
-# build needs cmake and a C++ compiler, but not libclang.
-WHISPER_DONT_GENERATE_BINDINGS = "1"

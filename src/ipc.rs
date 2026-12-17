@@ -78,6 +78,8 @@ pub struct State {
     pub speech: String,
     /// Why Gesit is not listening although it should be.
     pub trouble: String,
+    /// The speech engine is being downloaded: the bytes so far and all.
+    pub fetching: Option<(u64, u64)>,
     pub version: String,
     /// What the computer plays is being listened to.
     pub hears_computer: bool,

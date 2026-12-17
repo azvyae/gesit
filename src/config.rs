@@ -212,38 +212,20 @@ pub enum Autonomy {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EngineChoice {
-    /// The endpoint when `stt_base_url` is set, whisper.cpp otherwise. This
-    /// is what configs written before there was a choice mean.
+    /// The endpoint when `stt_base_url` is set, Parakeet otherwise. This is
+    /// what configs written before there was a choice mean.
     #[default]
     Auto,
-    Whisper,
-    Qwen,
     Parakeet,
-    Cohere,
+    Qwen,
+    #[serde(rename = "fun-asr", alias = "funasr")]
+    FunAsr,
+    System,
     Endpoint,
-}
-
-/// Which Cohere Transcribe 2.0 model runs when that engine is chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
-pub enum CohereSize {
-    /// 0.45B: half a gigabyte to download.
-    #[default]
-    #[serde(rename = "nano", alias = "Nano")]
-    Nano,
-    /// 2B: three times that, and more work for the computer.
-    #[serde(rename = "2b", alias = "2B")]
-    Large,
-}
-
-impl CohereSize {
-    pub const ALL: [CohereSize; 2] = [CohereSize::Nano, CohereSize::Large];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            CohereSize::Nano => "nano",
-            CohereSize::Large => "2b",
-        }
-    }
+    /// Engines Gesit had until 0.3. A config that still names one loads, and
+    /// Parakeet takes its place: see [`Voice::retired`].
+    Whisper,
+    Cohere,
 }
 
 /// Which Qwen3-ASR model runs when that engine is chosen.
@@ -272,15 +254,15 @@ impl QwenSize {
 /// The speech-to-text engine in use, once `auto` is resolved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Engine {
-    /// whisper.cpp, in this process.
-    Whisper,
-    /// Qwen3-ASR, through a llama.cpp server Gesit runs on this machine.
-    Qwen,
     /// Parakeet Unified English, through a CrispASR server Gesit runs on
     /// this machine.
     Parakeet,
-    /// Cohere Transcribe 2.0, through the same kind of server.
-    Cohere,
+    /// Qwen3-ASR, through a llama.cpp server Gesit runs on this machine.
+    Qwen,
+    /// Fun-ASR, through the same kind of server as Parakeet.
+    FunAsr,
+    /// The speech recognition of Windows or macOS.
+    System,
     /// An OpenAI-compatible speech-to-text endpoint.
     Endpoint,
 }
@@ -288,10 +270,10 @@ pub enum Engine {
 impl Engine {
     pub fn key(self) -> &'static str {
         match self {
-            Engine::Whisper => "whisper",
-            Engine::Qwen => "qwen",
             Engine::Parakeet => "parakeet",
-            Engine::Cohere => "cohere",
+            Engine::Qwen => "qwen",
+            Engine::FunAsr => "fun-asr",
+            Engine::System => "system",
             Engine::Endpoint => "endpoint",
         }
     }
@@ -302,18 +284,18 @@ impl Engine {
 pub struct Voice {
     /// Listen from the moment Gesit starts.
     pub listen_on_start: bool,
-    /// `whisper`, `qwen`, `parakeet`, `cohere` or `endpoint`. Left out: see
+    /// `parakeet`, `qwen`, `fun-asr`, `system` or `endpoint`. Left out: see
     /// [`EngineChoice::Auto`].
     pub engine: EngineChoice,
-    /// The whisper.cpp model that turns speech into text on this machine: a
-    /// model name such as `base-q5_1` (downloaded once) or the path of a
-    /// `.bin` file. Not used when `stt_base_url` is set.
-    pub model: String,
     /// Which Qwen3-ASR model the `qwen` engine runs: `0.6b` or `1.7b`.
     pub qwen_model: QwenSize,
-    /// Which Cohere Transcribe 2.0 model the `cohere` engine runs: `nano`
-    /// or `2b`.
-    pub cohere_model: CohereSize,
+    /// The Whisper model of Gesit until 0.3. Read so that such a config still
+    /// loads; that it is there says the config is from then.
+    #[serde(rename = "model")]
+    pub old_model: Option<serde::de::IgnoredAny>,
+    /// The Cohere Transcribe model of then.
+    #[serde(rename = "cohere_model")]
+    pub _old_cohere_model: serde::de::IgnoredAny,
     /// A word every request must open with, e.g. `computer`. Empty: act on
     /// everything that is said.
     pub wake_word: String,
@@ -328,8 +310,7 @@ pub struct Voice {
     /// The languages the user speaks, as ISO 639-1 codes separated by
     /// commas: `"en"`, or `"en,id"`. One is used as it is, several limit
     /// what the model may detect, none lets it detect any language.
-    /// Whisper and Qwen3-ASR keep to them; Cohere Transcribe is told one
-    /// when it knows no other of them.
+    /// Qwen3-ASR keeps to them. Parakeet knows English only.
     pub language: String,
     /// Silence that ends an utterance.
     pub silence_ms: u64,
@@ -345,17 +326,16 @@ pub struct Voice {
     /// Empty: whatever the system's default input is, also when that
     /// changes.
     pub microphone: String,
-    /// Run the speech model on the graphics card where the engine can:
-    /// Whisper when Gesit was built for it, the others through their
-    /// servers' Vulkan build (Metal on a Mac).
+    /// Run the speech model on the graphics card, through the Vulkan build
+    /// of the engine's server (Metal on a Mac).
     pub gpu: bool,
-    /// Which graphics card, counted from 0, when there are several. Whisper
-    /// and CrispASR's two engines take it; Qwen3-ASR's server chooses for
-    /// itself.
+    /// Which graphics card, counted from 0, when there are several. Parakeet
+    /// and Fun-ASR take it; Qwen3-ASR's server chooses for itself.
     pub gpu_device: u32,
     /// Take what the computer plays out of what the microphone hears, so
-    /// that a video or music does not pass for speech. Where the computer
-    /// cannot be heard this does nothing.
+    /// that a video or music does not pass for speech. Off: the system's own
+    /// sound processing does that work. Where the computer cannot be heard
+    /// this does nothing.
     pub echo_cancel: bool,
     /// What tells speech from other sound: `level`, or `neural` for a small
     /// model that knows a voice from a noise (`sense.rs`).
@@ -370,9 +350,9 @@ impl Default for Voice {
         Self {
             listen_on_start: true,
             engine: EngineChoice::Auto,
-            model: "base-q5_1".into(),
             qwen_model: QwenSize::Small,
-            cohere_model: CohereSize::Nano,
+            old_model: None,
+            _old_cohere_model: serde::de::IgnoredAny,
             wake_word: String::new(),
             vocabulary: String::new(),
             stt_base_url: None,
@@ -387,7 +367,7 @@ impl Default for Voice {
             microphone: String::new(),
             gpu: false,
             gpu_device: 0,
-            echo_cancel: true,
+            echo_cancel: false,
             detector: Detector::Level,
             smart_turn: false,
         }
@@ -397,13 +377,29 @@ impl Default for Voice {
 impl Voice {
     pub fn engine(&self) -> Engine {
         match self.engine {
-            EngineChoice::Whisper => Engine::Whisper,
             EngineChoice::Qwen => Engine::Qwen,
-            EngineChoice::Parakeet => Engine::Parakeet,
-            EngineChoice::Cohere => Engine::Cohere,
+            EngineChoice::FunAsr => Engine::FunAsr,
+            EngineChoice::System => Engine::System,
             EngineChoice::Endpoint => Engine::Endpoint,
             EngineChoice::Auto if self.stt_base_url.is_some() => Engine::Endpoint,
-            EngineChoice::Auto => Engine::Whisper,
+            EngineChoice::Parakeet
+            | EngineChoice::Whisper
+            | EngineChoice::Cohere
+            | EngineChoice::Auto => Engine::Parakeet,
+        }
+    }
+
+    /// The engine this config was written for, when Gesit no longer has it
+    /// and Parakeet listens in its place.
+    pub fn retired(&self) -> Option<&'static str> {
+        match self.engine {
+            EngineChoice::Whisper => Some("Whisper"),
+            EngineChoice::Cohere => Some("Cohere Transcribe"),
+            // Without an engine named, Whisper was the one.
+            EngineChoice::Auto if self.stt_base_url.is_none() && self.old_model.is_some() => {
+                Some("Whisper")
+            }
+            _ => None,
         }
     }
 
@@ -875,7 +871,6 @@ impl Config {
         if self.voice.speculate_ms >= self.voice.silence_ms {
             bail!("voice.speculate_ms must be shorter than voice.silence_ms");
         }
-        crate::stt::model(&self.voice.model)?;
         for code in self.voice.languages() {
             if !(2..=3).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_lowercase()) {
                 bail!(
@@ -946,6 +941,10 @@ mod tests {
         assert!(config.providers.contains_key(&config.provider));
         // What it shows as the defaults are the defaults.
         assert_eq!(config.screen.max_fps, Screen::default().max_fps);
+        assert_eq!(config.voice.echo_cancel, Voice::default().echo_cancel);
+        assert_eq!(config.voice.engine(), Voice::default().engine());
+        // It is what new users start with: nothing of it is of the past.
+        assert_eq!(config.voice.retired(), None);
         assert_eq!(
             config.agent.settle_moving_ms,
             Agent::default().settle_moving_ms
@@ -1004,10 +1003,11 @@ mod tests {
         assert!(config.voice.speculate);
         // Voice works with nothing configured: on from the start, on this machine.
         assert!(config.voice.listen_on_start);
-        assert_eq!(config.voice.model, "base-q5_1");
         assert!(config.voice.wake_word.is_empty());
         assert!(config.voice.stt_base_url.is_none());
-        assert_eq!(config.voice.engine(), Engine::Whisper);
+        assert_eq!(config.voice.engine(), Engine::Parakeet);
+        assert_eq!(config.voice.retired(), None);
+        assert!(!config.voice.echo_cancel);
         // The settings window closes to the tray and the bar is on.
         assert!(config.app.close_to_tray);
         assert!(config.app.overlay);
@@ -1136,8 +1136,21 @@ mod tests {
             with_voice(endpoint).unwrap().voice.engine(),
             Engine::Endpoint
         );
-        let named = format!("engine = \"whisper\"\n{endpoint}");
-        assert_eq!(with_voice(&named).unwrap().voice.engine(), Engine::Whisper);
+        let named = format!("engine = \"parakeet\"\n{endpoint}");
+        assert_eq!(with_voice(&named).unwrap().voice.engine(), Engine::Parakeet);
+        for engine in [
+            Engine::Parakeet,
+            Engine::Qwen,
+            Engine::FunAsr,
+            Engine::System,
+        ] {
+            let voice = with_voice(&format!("engine = \"{}\"", engine.key()))
+                .unwrap()
+                .voice;
+            assert_eq!(voice.engine(), engine);
+            assert_eq!(voice.retired(), None);
+        }
+        assert!(with_voice("engine = \"sphinx\"").is_err());
         assert_eq!(
             with_voice("engine = \"qwen\"").unwrap().voice.engine(),
             Engine::Qwen
@@ -1153,16 +1166,49 @@ mod tests {
             assert_eq!(voice.qwen_model, size);
         }
         assert!(with_voice("qwen_model = \"7b\"").is_err());
-        let cohere = with_voice("engine = \"cohere\"").unwrap().voice;
-        assert_eq!(cohere.engine(), Engine::Cohere);
-        assert_eq!(cohere.cohere_model, CohereSize::Nano);
-        for size in CohereSize::ALL {
-            let voice = with_voice(&format!("cohere_model = \"{}\"", size.key()))
-                .unwrap()
-                .voice;
-            assert_eq!(voice.cohere_model, size);
+    }
+
+    #[test]
+    fn a_config_of_a_retired_engine_loads_and_parakeet_takes_over() {
+        for (voice, engine, retired) in [
+            // As Gesit 0.3 wrote it: no engine named, its Whisper model is.
+            ("model = \"base-q5_1\"", Engine::Parakeet, Some("Whisper")),
+            (
+                "engine = \"auto\"\nmodel = \"small-q5_1\"",
+                Engine::Parakeet,
+                Some("Whisper"),
+            ),
+            (
+                "engine = \"whisper\"\nmodel = \"~/models/mine.bin\"",
+                Engine::Parakeet,
+                Some("Whisper"),
+            ),
+            (
+                "engine = \"cohere\"\ncohere_model = \"2b\"\nmodel = \"base-q5_1\"",
+                Engine::Parakeet,
+                Some("Cohere Transcribe"),
+            ),
+            // Engines that stayed are left alone, whatever else is there.
+            (
+                "engine = \"qwen\"\nmodel = \"base-q5_1\"\nqwen_model = \"0.6b\"",
+                Engine::Qwen,
+                None,
+            ),
+            (
+                "engine = \"parakeet\"\nmodel = \"base-q5_1\"\ncohere_model = \"nano\"",
+                Engine::Parakeet,
+                None,
+            ),
+            (
+                "stt_base_url = \"http://127.0.0.1:9000/v1\"\nmodel = \"base-q5_1\"",
+                Engine::Endpoint,
+                None,
+            ),
+        ] {
+            let read = with_voice(voice).unwrap().voice;
+            assert_eq!(read.engine(), engine, "{voice}");
+            assert_eq!(read.retired(), retired, "{voice}");
         }
-        assert!(with_voice("cohere_model = \"7b\"").is_err());
     }
 
     #[test]
@@ -1186,22 +1232,6 @@ mod tests {
         )
         .unwrap();
         assert!(config.voice.listen_on_start);
-    }
-
-    #[test]
-    fn a_model_that_is_neither_a_name_nor_a_file_is_rejected() {
-        let error = Config::parse(
-            r#"
-            provider = "c"
-            [providers.c]
-            kind = "claude-code"
-            [voice]
-            model = "base q5"
-            "#,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("voice.model"), "{error}");
     }
 
     #[test]

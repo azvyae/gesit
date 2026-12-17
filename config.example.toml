@@ -120,52 +120,38 @@ confirm_timeout_s = 60
 [voice]
 listen_on_start = true # listen from the moment Gesit starts
 # What turns speech into text:
-#   "whisper"   whisper.cpp, on this machine (the default)
-#   "qwen"      Qwen3-ASR, on this machine: strong on Indonesian and 29
-#               other languages, and kept to the languages named below.
-#               About 1 GB to download (the settings window or
-#               `gesit setup --qwen` does it) and 1.5 GB of memory; see
-#               qwen_model for the larger one.
-#   "parakeet"  NVIDIA Parakeet Unified English 0.6B, on this machine:
-#               English only, quick, with punctuation and capitals. About
-#               450 MB to download (the settings window or
-#               `gesit setup --parakeet` does it) and 600 MB of memory.
-#   "cohere"    Cohere Transcribe 2.0 on this machine, beside Gesit: 14
-#               languages (ar de el en es fr it ja ko nl pl pt vi zh). It does
-#               not know Indonesian: what you say in it comes out wrong. About
-#               550 MB to download (the settings window or
-#               `gesit setup --cohere` does it); cohere_model picks a size.
+#   "parakeet"  NVIDIA Parakeet Unified English 0.6B, on this machine: English
+#               only, with punctuation and capitals. About 450 MB, downloaded
+#               once by itself, and 600 MB of memory (the default).
+#   "qwen"      Qwen3-ASR, on this machine: English and 29 other languages,
+#               kept to the languages named below. About 1 GB to download (the
+#               settings window or `gesit setup --qwen` does it) and 1.5 GB of
+#               memory; see qwen_model for the larger size.
+#   "fun-asr"   Fun-ASR-MLT-Nano, on this machine: English and 30 other
+#               languages. About 1.3 GB to download (the settings window or
+#               `gesit setup --fun-asr` does it) and 1.6 GB of memory.
+#   "system"    the speech recognition of Windows or macOS, in the first
+#               language named below. Not on Linux, and not yet tried on a
+#               real machine.
 #   "endpoint"  the OpenAI-compatible service at stt_base_url
-# Left out: "endpoint" when stt_base_url is set, "whisper" otherwise.
-# engine = "whisper"
-# Run the speech model on the graphics card. How much quicker that is
-# depends on the card and the engine: try it and compare.
-# Qwen3-ASR, Parakeet and Cohere Transcribe take another copy of their server
-# for it (Vulkan; the settings window downloads it); Whisper needs a Gesit built for it, see
-# Build in the README. Where it cannot be used the processor does the work.
-gpu = false
-# gpu_device = 0       # which card, counted from 0, when there are several
-#                      # (Whisper, Parakeet and Cohere Transcribe;
-#                      # Qwen3-ASR's server chooses)
-# The whisper.cpp model: a name from
-# https://huggingface.co/ggerganov/whisper.cpp (downloaded once) or the path
-# of a .bin file. Bigger hears better and answers later: tiny-q5_1 (32 MB),
-# base-q5_1 (60 MB), small-q5_1 (190 MB), medium-q5_0 (539 MB),
-# large-v3-turbo-q5_0 (574 MB).
-model = "base-q5_1"
-# The Qwen3-ASR model: "0.6b", or "1.7b" for the larger one, which is
+# Gesit is made for English; other languages may work.
+# Left out: "endpoint" when stt_base_url is set, "parakeet" otherwise.
+# engine = "parakeet"
+# The size of Qwen3-ASR: "0.6b", or "1.7b" for the larger one, which is
 # 2.5 GB to download (`gesit setup --qwen-1.7b`), takes about twice as long
 # and about 3 GB of memory.
 # qwen_model = "0.6b"
-# The Cohere Transcribe model: "nano", or "2b" for the larger one, which is
-# 1.5 GB to download (`gesit setup --cohere-2b`) and takes about 1.9 GB of
-# memory. Without a graphics card it can take as long to write a sentence as
-# you took to say it.
-# cohere_model = "nano"
+# Run the speech model on the graphics card. How much quicker that is
+# depends on the card and the engine: try it and compare. It takes another
+# copy of the engine's server (Vulkan; the settings window downloads it).
+# Where it cannot be used the processor does the work.
+gpu = false
+# gpu_device = 0       # which card, counted from 0, when there are several
+#                      # (Parakeet and Fun-ASR; Qwen3-ASR's server chooses)
 language = ""          # the languages you speak: "en", or several as "en,id".
-                       # One is quickest; several limit what may be detected;
-                       # empty detects any language. Whisper and Qwen3-ASR
-                       # keep to them
+                       # Empty: any. Qwen3-ASR keeps to them, Fun-ASR leaves
+                       # out what is in other letters, Parakeet knows English
+                       # only
 # A word every request must open with, e.g. "computer": then only
 # "computer, open the browser" is acted on. Empty acts on everything said.
 wake_word = ""
@@ -183,13 +169,13 @@ stt_model = "whisper-1"  # the model that service is asked for
 silence_ms = 700       # silence that ends what you said
 speculate = true       # start working during the pause, before you are done
 speculate_ms = 250     # silence after which that head start begins
-# "fast" answers sooner: a shorter silence ends what you said, and the
-# language of a short request is taken to be the last one heard. A long pause
+# "fast" answers sooner: a shorter silence ends what you said. A long pause
 # in the middle of a sentence then splits it. "Listen faster" sets it too.
 pace = "normal"
-echo_cancel = true     # take what the computer plays out of what the
+echo_cancel = false    # true: take what the computer plays out of what the
                        # microphone hears, so that a video or music does not
-                       # pass for speech. Linux only so far
+                       # pass for speech. Off, the system's own sound
+                       # processing does that work. Linux only so far
 threshold = 0.015      # the quietest microphone level that can count as
                        # speech, 0 to 1. A steady noise in the room, also a
                        # louder one, is learned and left out by itself

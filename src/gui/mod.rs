@@ -23,7 +23,7 @@ use eframe::egui::{
 };
 
 use crate::config::{
-    self, Autonomy, CohereSize, Config, Edge, Engine, Pace, ProviderConfig, QwenSize, Replies,
+    self, Autonomy, Config, Edge, Engine, Pace, ProviderConfig, QwenSize, Replies,
     Theme as BarTheme,
 };
 use crate::edit::{self, Change};
@@ -32,8 +32,9 @@ use crate::memory::Memory;
 use crate::overlay::{Badge, Mood};
 use crate::providers::cloud::{Cloud, Me};
 use crate::providers::{catalog, harness};
+use crate::stt::{self, Download};
 use crate::wishes::{Control, Mode};
-use crate::{cohere, link, parakeet, pipe, qwen, setup, stt, update};
+use crate::{link, pipe, setup, system_stt, update};
 use theme::Theme;
 use widgets::{Entry, Group, Kind, Tone};
 
@@ -49,26 +50,32 @@ const POLL: Duration = Duration::from_millis(500);
 /// changes in a row cost one restart.
 const SETTLE: Duration = Duration::from_millis(450);
 
+/// The speech engines, the one Gesit starts with first. The system's own is
+/// shown only where there is one ([`engines`]).
 const ENGINES: [(Engine, &str, &str); 5] = [
     (
-        Engine::Whisper,
-        "Whisper",
-        "Runs on this computer. Several sizes, from quick to most accurate.",
+        Engine::Parakeet,
+        "Parakeet",
+        "The one Gesit starts with. Runs on this computer. English only, with punctuation and capitals. About 450 MB to download.",
     ),
     (
         Engine::Qwen,
         "Qwen3-ASR",
-        "Runs on this computer. Strong on Indonesian and 29 other languages. Two sizes, 1 GB and 2.5 GB to download.",
+        "Runs on this computer. English, and 29 other languages that may work, Indonesian among them. Two sizes, 1 GB and 2.5 GB to download.",
     ),
     (
-        Engine::Parakeet,
-        "Parakeet",
-        "Runs on this computer. English only, quick, and writes punctuation and capitals. About 450 MB to download.",
+        Engine::FunAsr,
+        "Fun-ASR",
+        "Runs on this computer. English, and 30 other languages that may work, Indonesian among them. About 1.3 GB to download.",
     ),
     (
-        Engine::Cohere,
-        "Cohere Transcribe",
-        "Runs on this computer. 14 languages, Indonesian not among them. Two sizes, about 550 MB and 1.5 GB to download.",
+        Engine::System,
+        "Built into the system",
+        if cfg!(target_os = "macos") {
+            "The speech recognition of macOS, in the first language you name below. Nothing to download. For a language it cannot do on this computer, your voice goes to Apple. Not yet tried on a real Mac."
+        } else {
+            "The speech recognition of Windows, in the first language you name below, where Windows has it installed. Nothing to download. Not yet tried on a real computer."
+        },
     ),
     (
         Engine::Endpoint,
@@ -76,6 +83,13 @@ const ENGINES: [(Engine, &str, &str); 5] = [
         "Any OpenAI-compatible transcription service, on your network or online. Your voice leaves this computer.",
     ),
 ];
+
+/// The engines this system can be offered.
+fn engines() -> impl Iterator<Item = &'static (Engine, &'static str, &'static str)> {
+    ENGINES
+        .iter()
+        .filter(|(engine, ..)| system_stt::OFFERED || *engine != Engine::System)
+}
 
 /// Notes that say where Gesit is when its window is closed: in the tray on
 /// Linux, out of sight on the systems that have no tray icon yet.
@@ -103,20 +117,6 @@ const WORDS: Words = if cfg!(target_os = "linux") {
         asks: "Gesit stops and asks before it deletes, sends, buys or changes something that is hard to undo. Answer here, in the dialog it shows, or by saying yes or no.",
         quit: "It stops listening and ends. Open it again like any other application.",
     }
-};
-
-/// The system's own speech recognition, which Gesit does not use anywhere
-/// yet: why, and the tag that says so.
-const BUILT_IN_SPEECH: (&str, &str) = if cfg!(target_os = "linux") {
-    (
-        "Linux has no speech recognition that apps can use. On macOS and Windows Gesit does not use theirs yet.",
-        "Not on Linux",
-    )
-} else {
-    (
-        "Gesit does not use this system's own speech recognition yet.",
-        "Not yet",
-    )
 };
 
 /// Languages offered by name; any other code can be written into the file.
@@ -196,34 +196,12 @@ impl Page {
     }
 }
 
-/// Something being downloaded.
-#[derive(Debug, Clone, PartialEq)]
-enum Fetch {
-    /// A whisper.cpp model, by name.
-    Whisper(String),
-    /// Qwen3-ASR and Cohere Transcribe, one of their sizes, and Parakeet:
-    /// with their server's build for the graphics card, or the ordinary one.
-    Qwen(QwenSize, bool),
-    Cohere(CohereSize, bool),
-    Parakeet(bool),
-}
-
-/// A speech engine that runs as its own program, as its panel shows it.
-struct Beside {
-    engine: Engine,
-    fetch: Fetch,
-    section: &'static str,
-    title: &'static str,
-    note: &'static str,
-    /// Everything is here, the build for the graphics card included when
-    /// that is asked for.
-    ready: bool,
-    /// Enough is here to hear the user, if only on the processor.
-    usable: bool,
-    /// It can run on this computer.
-    available: bool,
-    /// The bytes still to download.
-    missing: u64,
+/// A speech engine being downloaded: with its server's build for the
+/// graphics card, or the ordinary one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fetch {
+    what: Download,
+    gpu: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -376,7 +354,7 @@ fn make_link(
 }
 
 /// Downloads one thing, reporting how far it is.
-fn fetch(what: &Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<()> {
+fn fetch(wanted: Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<()> {
     let mut last = u64::MAX;
     let mut report = |done: u64, total: u64| {
         // A repaint per chunk would redraw the window hundreds of times a
@@ -395,25 +373,7 @@ fn fetch(what: &Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<()
         ctx.request_repaint();
     };
     let http = crate::providers::http_client()?;
-    runtime()?.block_on(async {
-        match what {
-            Fetch::Whisper(name) => {
-                let model = stt::model(name)?;
-                if model.path.is_file() {
-                    return Ok(());
-                }
-                let url = model.url.context("that model is a file, not a download")?;
-                let expect = stt::model_expect(name);
-                stt::download(&http, &url, &model.path, expect, |done, total| {
-                    report(done, total.unwrap_or(0))
-                })
-                .await
-            }
-            Fetch::Qwen(size, gpu) => qwen::install(&http, *size, *gpu, &mut report).await,
-            Fetch::Parakeet(gpu) => parakeet::install(&http, *gpu, &mut report).await,
-            Fetch::Cohere(size, gpu) => cohere::install(&http, *size, *gpu, &mut report).await,
-        }
-    })
+    runtime()?.block_on(wanted.what.install(&http, wanted.gpu, &mut report))
 }
 
 /// The background thread: carries requests to Gesit and keeps asking what
@@ -436,7 +396,7 @@ fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
             Ok(Job::Fetch(what)) => {
                 let (shared, ctx) = (shared.clone(), ctx.clone());
                 std::thread::spawn(move || {
-                    let outcome = fetch(&what, &shared, &ctx).map_err(|e| format!("{e:#}"));
+                    let outcome = fetch(what, &shared, &ctx).map_err(|e| format!("{e:#}"));
                     if let Some(fetching) = &mut shared.lock().unwrap().fetch {
                         fetching.outcome = Some(outcome);
                     }
@@ -556,7 +516,17 @@ fn headline(shared: &Shared) -> Headline {
             say(Mood::Fail, "Gesit could not start", &shared.start_error)
         };
     };
+    let fetching = state.fetching.filter(|(_, total)| *total > 0);
     match state.activity.as_str() {
+        "listening" | "idle" if fetching.is_some() => {
+            let (done, total) = fetching.unwrap_or_default();
+            let text = format!(
+                "{} of {}, once. Gesit listens when it is done.",
+                size_label(done),
+                size_label(total)
+            );
+            say(Mood::Off, "Getting its speech model", &text)
+        }
         "locked" => say(Mood::Off, "Paused", "The screen is locked."),
         "asking" => say(Mood::Warm, "Waiting for your answer", &state.question),
         "working" => say(Mood::Calm, "Working", "On what you asked for."),
@@ -608,15 +578,17 @@ fn toggle_language(chosen: &[String], code: &str) -> String {
 /// What choosing languages does for the speech engine in use.
 fn language_note(engine: Engine) -> &'static str {
     match engine {
-        Engine::Whisper => {
-            "The languages you speak. One is quickest; with several, Gesit only chooses among them."
+        Engine::Parakeet => {
+            "Parakeet understands English only, so this is not used. English is the language Gesit is made for."
         }
         Engine::Qwen => {
-            "The languages you speak. Qwen3-ASR then chooses only among them, which keeps it from hearing another language or translating."
+            "The languages you speak. Qwen3-ASR then chooses only among them, which keeps it from hearing another language or translating. English is the language Gesit is made for; others may work."
         }
-        Engine::Parakeet => "Parakeet understands English only, so this is not used.",
-        Engine::Cohere => {
-            "The languages you speak. Cohere Transcribe is told the one it knows; when it knows several of them, it finds out by itself which of its 14 you speak."
+        Engine::FunAsr => {
+            "The languages you speak. Fun-ASR finds out by itself which one it hears; what it writes in letters none of them uses is left out. English is the language Gesit is made for; others may work."
+        }
+        Engine::System => {
+            "The language you speak: the first one you choose is used, and with none the system's own. English is the language Gesit is made for; others may work."
         }
         Engine::Endpoint => {
             "The language you speak. It is sent to the speech server when exactly one is chosen."
@@ -624,54 +596,41 @@ fn language_note(engine: Engine) -> &'static str {
     }
 }
 
-/// What a size of Qwen3-ASR costs and gives.
-fn qwen_note(size: QwenSize) -> &'static str {
-    match size {
-        QwenSize::Small => {
+/// What an engine, or a size of one, costs and gives.
+fn download_note(what: Download) -> &'static str {
+    match what {
+        Download::Parakeet => {
+            "Runs beside Gesit and uses about 600 MB of memory. It hears English only; other languages come out wrong."
+        }
+        Download::Qwen(QwenSize::Small) => {
             "Runs beside Gesit and uses about 1.5 GB of memory. The quick one: made to be talked to."
         }
-        QwenSize::Large => {
+        Download::Qwen(QwenSize::Large) => {
             "The larger model: spells names better, takes about twice as long and about 3 GB of memory. For a computer with memory to spare."
         }
+        Download::FunAsr => "Runs beside Gesit and uses about 1.6 GB of memory.",
     }
 }
 
-/// What a size of Cohere Transcribe costs.
-fn cohere_note(size: CohereSize) -> &'static str {
-    match size {
-        CohereSize::Nano => {
-            "Runs beside Gesit and uses about 0.7 GB of memory, as measured by those who made the file."
-        }
-        CohereSize::Large => {
-            "The larger model, about 1.9 GB of memory. Without a graphics card it can take as long to write a sentence as you took to say it."
-        }
-    }
-}
-
-/// What reaches the graphics card on this system for the engines that
-/// bring their own server.
+/// What reaches the graphics card on this system.
 const GPU_WAY: &str = if cfg!(target_os = "macos") {
     "Metal"
 } else {
     "Vulkan"
 };
 
-/// Whether `engine` can use the graphics card in this copy of Gesit, and
+/// Whether `engine` can use the graphics card when told to, and
 /// what the switch for it says.
 fn gpu_note(engine: Engine) -> (bool, String) {
     let gain = "How much quicker that is depends on the card: try it and compare.";
     match engine {
-        Engine::Whisper => match stt::WHISPER_GPU {
-            Some(way) => (true, format!("Runs Whisper on it, through {way}. {gain}")),
-            None => (
-                false,
-                "This copy of Gesit runs Whisper on the processor only. Qwen3-ASR, Parakeet and Cohere Transcribe can use the graphics card as they are."
-                    .into(),
-            ),
-        },
-        Engine::Qwen | Engine::Parakeet | Engine::Cohere => (
+        Engine::Parakeet | Engine::Qwen | Engine::FunAsr => (
             true,
             format!("Runs the speech model on it, through {GPU_WAY}. {gain}"),
+        ),
+        Engine::System => (
+            false,
+            "The system decides for itself where its speech recognition runs.".into(),
         ),
         Engine::Endpoint => (
             false,
@@ -1077,19 +1036,6 @@ fn own_provider(config: &Config) -> Option<&str> {
         })
 }
 
-/// A size of a speech model, as a row of its engine's panel.
-struct Size {
-    fetch: Fetch,
-    title: &'static str,
-    note: &'static str,
-    in_use: bool,
-    /// As in [`Beside`].
-    ready: bool,
-    usable: bool,
-    available: bool,
-    missing: u64,
-}
-
 /// The text fields and sliders: what is being typed, before it is saved.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Form {
@@ -1310,7 +1256,7 @@ impl Window {
         let form = config.as_ref().map(Form::of).unwrap_or_default();
         let engine = config
             .as_ref()
-            .map_or(Engine::Whisper, |config| config.voice.engine());
+            .map_or(Engine::Parakeet, |config| config.voice.engine());
         let scale = MARK_SCALE * cc.egui_ctx.pixels_per_point();
         Self {
             theme,
@@ -1480,48 +1426,15 @@ impl Window {
         self.save(&[(path, change)], true);
     }
 
-    fn use_whisper(&mut self, model: &str) {
-        self.save(
-            &[
-                (&["voice", "engine"], Change::Text("whisper".into())),
-                (&["voice", "model"], Change::Text(model.into())),
-            ],
-            true,
-        );
-    }
-
-    /// Puts something that is on this computer to use.
-    fn put_to_use(&mut self, what: &Fetch) {
-        let (engine, model) = match what {
-            Fetch::Whisper(name) => {
-                self.use_whisper(name);
-                return;
-            }
-            Fetch::Parakeet(_) => ("parakeet", None),
-            Fetch::Qwen(size, _) => ("qwen", Some(("qwen_model", size.key()))),
-            Fetch::Cohere(size, _) => ("cohere", Some(("cohere_model", size.key()))),
-        };
-        let mut changes: Vec<(&[&str], Change)> =
-            vec![(&["voice", "engine"], Change::Text(engine.into()))];
-        let path = ["voice", model.map_or("", |(key, _)| key)];
-        if let Some((_, size)) = model {
-            changes.push((&path, Change::Text(size.into())));
-        }
-        self.save(&changes, true);
+    /// Puts an engine that is on this computer to use.
+    fn put_to_use(&mut self, what: Download) {
+        self.save(&what.choice(), true);
     }
 
     fn start_fetch(&mut self, what: Fetch) {
-        let total = match &what {
-            Fetch::Whisper(name) => stt::OFFERS
-                .iter()
-                .find(|offer| offer.name == name)
-                .map_or(0, |offer| offer.bytes),
-            Fetch::Qwen(size, gpu) => qwen::missing_bytes(*size, *gpu),
-            Fetch::Parakeet(gpu) => parakeet::missing_bytes(*gpu),
-            Fetch::Cohere(size, gpu) => cohere::missing_bytes(*size, *gpu),
-        };
+        let total = what.what.missing_bytes(what.gpu);
         self.shared.lock().unwrap().fetch = Some(Fetching {
-            what: what.clone(),
+            what,
             done: 0,
             total,
             outcome: None,
@@ -1548,7 +1461,7 @@ impl Window {
             match outcome {
                 // Saved again even when it is in use already: Gesit starts
                 // over and picks up the build that was just downloaded.
-                Ok(()) => self.put_to_use(&what),
+                Ok(()) => self.put_to_use(what.what),
                 Err(e) => {
                     self.notice = Some(format!("The download did not finish. {}", sentence(&e)));
                 }
@@ -2009,12 +1922,9 @@ impl Window {
         widgets::section(ui, &theme, "Speech recognition");
         let mut picked = None;
         widgets::group(ui, &theme, |g| {
-            for (engine, title, note) in ENGINES {
+            for &(engine, title, note) in engines() {
                 let tag = (in_use == engine).then_some(("In use", theme.accent));
-                let gap = match engine {
-                    Engine::Cohere => cohere::gap(&config.voice.languages()),
-                    _ => None,
-                };
+                let gap = stt::gap(engine, &config.voice.languages());
                 let note = match gap {
                     Some(gap) => format!("{note} {gap}"),
                     None => note.to_string(),
@@ -2025,23 +1935,24 @@ impl Window {
                     picked = Some(engine);
                 }
             }
-            g.choice(
-                false,
-                false,
-                "Built into the system",
-                BUILT_IN_SPEECH.0,
-                Some((BUILT_IN_SPEECH.1, theme.quiet)),
-            );
         });
         if let Some(engine) = picked {
             self.pick_engine(engine, config);
         }
 
         match self.engine {
-            Engine::Whisper => self.whisper(ui, config, shared),
-            Engine::Qwen => self.qwen(ui, config, shared),
-            Engine::Parakeet => self.parakeet(ui, config, shared),
-            Engine::Cohere => self.cohere(ui, config, shared),
+            Engine::Parakeet => {
+                self.downloads(ui, config, shared, "Parakeet", &[Download::Parakeet]);
+            }
+            Engine::Qwen => {
+                let sizes = QwenSize::ALL.map(Download::Qwen);
+                self.downloads(ui, config, shared, "Qwen3-ASR model", &sizes);
+            }
+            Engine::FunAsr => {
+                self.downloads(ui, config, shared, "Fun-ASR", &[Download::FunAsr]);
+            }
+            // Nothing to download and nothing to set.
+            Engine::System => {}
             Engine::Endpoint => self.endpoint(ui, config),
         }
 
@@ -2451,10 +2362,10 @@ impl Window {
             return;
         }
         let ready = match engine {
-            Engine::Whisper => stt::BUILT_IN,
-            Engine::Qwen => qwen::ready(config.voice.qwen_model, false),
-            Engine::Parakeet => parakeet::ready(false),
-            Engine::Cohere => cohere::ready(config.voice.cohere_model, false),
+            Engine::Parakeet => Download::Parakeet.ready(false),
+            Engine::Qwen => Download::Qwen(config.voice.qwen_model).ready(false),
+            Engine::FunAsr => Download::FunAsr.ready(false),
+            Engine::System => system_stt::OFFERED,
             Engine::Endpoint => config.voice.stt_base_url.is_some(),
         };
         if ready {
@@ -2462,127 +2373,54 @@ impl Window {
         }
     }
 
-    fn whisper(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
+    /// The panel of an engine that is downloaded: a row for each size of its
+    /// model, to download and to switch between.
+    fn downloads(
+        &mut self,
+        ui: &mut Ui,
+        config: &Config,
+        shared: &Shared,
+        section: &str,
+        sizes: &[Download],
+    ) {
         let theme = self.theme.clone();
-        widgets::section(ui, &theme, "Whisper model");
-        if !stt::BUILT_IN {
-            widgets::callout(
-                ui,
-                &theme,
-                Tone::Warn,
-                "Not in this copy of Gesit",
-                "It was built without Whisper. Choose another way to hear you above.",
-            );
-            return;
-        }
-        let in_use = config.voice.engine() == Engine::Whisper;
-        let busy = shared.fetch.is_some();
-        let listed = stt::OFFERS
-            .iter()
-            .any(|offer| offer.name == config.voice.model);
-        widgets::group(ui, &theme, |g| {
-            if !listed {
-                g.row(&config.voice.model, "Named in the settings file.", |ui| {
-                    if in_use {
-                        widgets::remark(ui, theme.accent, "In use");
-                    }
-                });
-            }
-            for offer in stt::OFFERS {
-                let title = format!("{} \u{b7} {}", offer.label, size_label(offer.bytes));
-                let chosen = offer.name == config.voice.model;
-                let here = stt::model(offer.name).is_ok_and(|model| model.path.is_file());
-                let fetching = shared
-                    .fetch
-                    .as_ref()
-                    .filter(|fetching| fetching.what == Fetch::Whisper(offer.name.into()));
-                g.row(&title, offer.note, |ui| {
-                    if let Some(fetching) = fetching {
-                        fetch_progress(ui, &theme, fetching);
-                    } else if chosen && in_use {
-                        widgets::remark(ui, theme.accent, "In use");
-                    } else if here || chosen {
-                        if widgets::button(ui, &theme, Kind::Plain, "Use").clicked() {
-                            self.use_whisper(offer.name);
-                        }
-                    } else {
-                        ui.add_enabled_ui(!busy, |ui| {
-                            if widgets::button(ui, &theme, Kind::Plain, "Download").clicked() {
-                                self.start_fetch(Fetch::Whisper(offer.name.into()));
-                            }
-                        });
-                    }
-                });
-            }
-        });
-    }
-
-    /// Qwen3-ASR's panel.
-    fn qwen(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let gpu = config.voice.gpu;
-        let engine_in_use = config.voice.engine() == Engine::Qwen;
-        let sizes = QwenSize::ALL.map(|size| Size {
-            fetch: Fetch::Qwen(size, gpu),
-            title: qwen::title(size),
-            note: qwen_note(size),
-            in_use: engine_in_use && config.voice.qwen_model == size,
-            ready: qwen::ready(size, gpu),
-            usable: qwen::ready(size, false),
-            available: true,
-            missing: qwen::missing_bytes(size, gpu),
-        });
-        self.sizes(ui, shared, "Qwen3-ASR model", &sizes);
-    }
-
-    /// Cohere Transcribe's panel.
-    fn cohere(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
-        let gpu = config.voice.gpu;
-        let engine_in_use = config.voice.engine() == Engine::Cohere;
-        let sizes = CohereSize::ALL.map(|size| Size {
-            fetch: Fetch::Cohere(size, gpu),
-            title: cohere::title(size),
-            note: cohere_note(size),
-            in_use: engine_in_use && config.voice.cohere_model == size,
-            ready: cohere::ready(size, gpu),
-            usable: cohere::ready(size, false),
-            available: cohere::available(size, gpu),
-            missing: cohere::missing_bytes(size, gpu),
-        });
-        self.sizes(ui, shared, "Cohere Transcribe model", &sizes);
-        if let Some(gap) = cohere::gap(&config.voice.languages()) {
-            let theme = self.theme.clone();
-            ui.add_space(12.0);
-            let title = "Not for every language you speak";
-            widgets::callout(ui, &theme, Tone::Warn, title, &gap);
-        }
-    }
-
-    /// The panel of an engine that has several sizes of its model: a row
-    /// for each, to download and to switch between.
-    fn sizes(&mut self, ui: &mut Ui, shared: &Shared, section: &str, sizes: &[Size]) {
-        let theme = self.theme.clone();
+        let in_use = Download::of(&config.voice);
+        // The engine Gesit starts with may be on its way already, fetched by
+        // Gesit itself.
+        let own = shared.state.as_ref().and_then(|state| state.fetching);
+        let busy = shared.fetch.is_some() || own.is_some();
         widgets::section(ui, &theme, section);
-        let busy = shared.fetch.is_some();
         widgets::group(ui, &theme, |g| {
-            for size in sizes {
+            for &size in sizes {
+                let chosen = in_use == Some(size);
+                let (ready, usable) = (size.ready(gpu), size.ready(false));
                 let fetching = shared
                     .fetch
                     .as_ref()
-                    .filter(|fetching| fetching.what == size.fetch);
-                g.row(size.title, size.note, |ui| {
-                    if let Some(fetching) = fetching {
-                        fetch_progress(ui, &theme, fetching);
-                    } else if size.ready && size.in_use {
+                    .filter(|fetching| fetching.what.what == size)
+                    .map(|fetching| (fetching.done, fetching.total))
+                    .or(own.filter(|_| chosen));
+                let title = match size {
+                    Download::Parakeet => "Parakeet Unified English 0.6B",
+                    Download::FunAsr => "Fun-ASR MLT Nano",
+                    Download::Qwen(_) => size.title(),
+                };
+                g.row(title, download_note(size), |ui| {
+                    if let Some((done, total)) = fetching {
+                        fetch_progress(ui, &theme, done, total);
+                    } else if ready && chosen {
                         widgets::remark(ui, theme.accent, "In use");
-                    } else if size.ready || (size.usable && !size.in_use) {
+                    } else if ready || (usable && !chosen) {
                         if widgets::button(ui, &theme, Kind::Plain, "Use").clicked() {
-                            self.put_to_use(&size.fetch);
+                            self.put_to_use(size);
                         }
-                    } else if size.available {
+                    } else if size.available(gpu) {
                         ui.add_enabled_ui(!busy, |ui| {
-                            let label = format!("Download \u{b7} {}", size_label(size.missing));
+                            let missing = size_label(size.missing_bytes(gpu));
+                            let label = format!("Download \u{b7} {missing}");
                             if widgets::button(ui, &theme, Kind::Primary, &label).clicked() {
-                                self.start_fetch(size.fetch.clone());
+                                self.start_fetch(Fetch { what: size, gpu });
                             }
                         });
                     } else {
@@ -2591,116 +2429,30 @@ impl Window {
                 });
             }
         });
-        if sizes.iter().all(|size| !size.available) {
-            ui.add_space(12.0);
-            widgets::callout(
-                ui,
-                &theme,
+        let chosen = in_use.filter(|one| sizes.contains(one));
+        let (tone, title, text) = if sizes.iter().all(|size| !size.available(gpu)) {
+            (
                 Tone::Info,
                 "No ready-made program for this computer",
                 "Its makers publish none for this system and processor. Choose another way to hear you above.",
-            );
-        } else if sizes.iter().any(|size| size.in_use && !size.usable) {
-            ui.add_space(12.0);
-            widgets::callout(
-                ui,
-                &theme,
+            )
+        } else if chosen.is_some_and(|size| !size.ready(false)) {
+            (
                 Tone::Warn,
                 "Not downloaded yet",
                 "Gesit cannot hear you until this is downloaded.",
-            );
-        } else if sizes.iter().any(|size| size.in_use && !size.ready) {
-            ui.add_space(12.0);
-            widgets::callout(
-                ui,
-                &theme,
+            )
+        } else if chosen.is_some_and(|size| !size.ready(gpu)) {
+            (
                 Tone::Info,
                 "On the processor for now",
                 "The graphics card takes its own copy of this engine. Until it is downloaded, the processor does the work.",
-            );
-        }
-    }
-
-    fn parakeet(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
-        let gpu = config.voice.gpu;
-        let engine = Beside {
-            engine: Engine::Parakeet,
-            fetch: Fetch::Parakeet(gpu),
-            section: "Parakeet",
-            title: "Parakeet Unified English 0.6B",
-            note: "Runs beside Gesit and uses about 600 MB of memory. It hears English only; other languages come out wrong.",
-            ready: parakeet::ready(gpu),
-            usable: parakeet::ready(false),
-            available: parakeet::available(gpu),
-            missing: parakeet::missing_bytes(gpu),
+            )
+        } else {
+            return;
         };
-        self.beside(ui, config, shared, &engine);
-    }
-
-    /// The panel of an engine that runs as its own program: download it,
-    /// then use it.
-    fn beside(&mut self, ui: &mut Ui, config: &Config, shared: &Shared, engine: &Beside) {
-        let theme = self.theme.clone();
-        widgets::section(ui, &theme, engine.section);
-        let in_use = config.voice.engine() == engine.engine;
-        let busy = shared.fetch.is_some();
-        let fetching = shared
-            .fetch
-            .as_ref()
-            .filter(|fetching| fetching.what == engine.fetch);
-        widgets::group(ui, &theme, |g| {
-            g.row(engine.title, engine.note, |ui| {
-                if let Some(fetching) = fetching {
-                    fetch_progress(ui, &theme, fetching);
-                } else if engine.ready && in_use {
-                    widgets::remark(ui, theme.accent, "In use");
-                } else if engine.ready || (engine.usable && !in_use) {
-                    if widgets::button(ui, &theme, Kind::Plain, "Use").clicked() {
-                        self.set(
-                            &["voice", "engine"],
-                            Change::Text(engine.engine.key().into()),
-                        );
-                    }
-                } else if engine.available {
-                    ui.add_enabled_ui(!busy, |ui| {
-                        let label = format!("Download \u{b7} {}", size_label(engine.missing));
-                        if widgets::button(ui, &theme, Kind::Primary, &label).clicked() {
-                            self.start_fetch(engine.fetch.clone());
-                        }
-                    });
-                } else {
-                    widgets::remark(ui, theme.quiet, "Not for this computer");
-                }
-            });
-        });
-        if !engine.available {
-            ui.add_space(12.0);
-            widgets::callout(
-                ui,
-                &theme,
-                Tone::Info,
-                "No ready-made program for this computer",
-                "Its makers publish none for this system and processor. Choose another way to hear you above.",
-            );
-        } else if in_use && !engine.usable {
-            ui.add_space(12.0);
-            widgets::callout(
-                ui,
-                &theme,
-                Tone::Warn,
-                "Not downloaded yet",
-                "Gesit cannot hear you until this is downloaded.",
-            );
-        } else if in_use && !engine.ready {
-            ui.add_space(12.0);
-            widgets::callout(
-                ui,
-                &theme,
-                Tone::Info,
-                "On the processor for now",
-                "The graphics card takes its own copy of this engine. Until it is downloaded, the processor does the work.",
-            );
-        }
+        ui.add_space(12.0);
+        widgets::callout(ui, &theme, tone, title, text);
     }
 
     fn endpoint(&mut self, ui: &mut Ui, config: &Config) {
@@ -3713,9 +3465,9 @@ impl Window {
 }
 
 /// A download under way, for a row's control column.
-fn fetch_progress(ui: &mut Ui, theme: &Theme, fetching: &Fetching) {
-    let fraction = if fetching.total > 0 {
-        (fetching.done as f32 / fetching.total as f32).min(1.0)
+fn fetch_progress(ui: &mut Ui, theme: &Theme, done: u64, total: u64) {
+    let fraction = if total > 0 {
+        (done as f32 / total as f32).min(1.0)
     } else {
         0.0
     };
@@ -3812,9 +3564,8 @@ mod tests {
     fn the_graphics_card_switch_is_live_where_the_engine_can_use_it() {
         assert!(gpu_note(Engine::Qwen).0 && gpu_note(Engine::Parakeet).0);
         assert!(gpu_note(Engine::Parakeet).1.contains(GPU_WAY));
-        assert!(gpu_note(Engine::Cohere).0);
+        assert!(gpu_note(Engine::FunAsr).0 && !gpu_note(Engine::System).0);
         assert!(!gpu_note(Engine::Endpoint).0);
-        assert_eq!(gpu_note(Engine::Whisper).0, stt::WHISPER_GPU.is_some());
     }
 
     #[test]
@@ -3956,14 +3707,21 @@ mod tests {
     #[test]
     fn every_engine_the_config_knows_is_offered() {
         for engine in [
-            Engine::Whisper,
-            Engine::Qwen,
             Engine::Parakeet,
-            Engine::Cohere,
+            Engine::Qwen,
+            Engine::FunAsr,
             Engine::Endpoint,
         ] {
-            assert!(ENGINES.iter().any(|(offered, ..)| *offered == engine));
+            assert!(engines().any(|(offered, ..)| *offered == engine));
         }
+        // The one Gesit starts with is the first, and the system's own is
+        // there only where there is one.
+        assert_eq!(
+            ENGINES[0].0,
+            Config::parse(config::EXAMPLE).unwrap().voice.engine()
+        );
+        let system = engines().any(|(engine, ..)| *engine == Engine::System);
+        assert_eq!(system, !cfg!(target_os = "linux"));
         assert!(LANGUAGES.iter().any(|(code, _)| *code == "id"));
     }
 
@@ -4164,17 +3922,25 @@ mod tests {
     }
 
     #[test]
-    fn cohere_is_not_praised_and_its_gap_is_named() {
-        let (_, _, note) = ENGINES
-            .iter()
-            .find(|(engine, ..)| *engine == Engine::Cohere)
-            .unwrap();
-        assert!(note.contains("14 languages") && note.contains("Indonesian"));
-        for size in CohereSize::ALL {
-            let said = format!("{note} {}", cohere_note(size)).to_lowercase();
-            for claim in ["faster", "accurate", "better", "best"] {
-                assert!(!said.contains(claim), "{said}");
+    fn no_engine_is_praised_over_another() {
+        for (engine, _, note) in &ENGINES[..4] {
+            let said = note.to_lowercase();
+            for claim in ["faster", "accurate", "better", "best", "strong"] {
+                assert!(!said.contains(claim), "{engine:?}: {said}");
             }
         }
+    }
+
+    #[test]
+    fn the_header_says_how_far_the_speech_model_is() {
+        let mut first = running("listening");
+        first.state.as_mut().unwrap().fetching = Some((90_000_000, 450_000_000));
+        let head = headline(&first);
+        assert_eq!(head.title, "Getting its speech model");
+        assert!(
+            head.detail.starts_with("90 MB of 450 MB"),
+            "{}",
+            head.detail
+        );
     }
 }
