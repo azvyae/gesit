@@ -38,6 +38,8 @@ pub struct Config {
     pub memory: Remembering,
     #[serde(default)]
     pub router: Routing,
+    #[serde(default)]
+    pub cloud: CloudSettings,
     /// Write what was heard, what the model wrote and every action to the
     /// log. For finding out why a request went wrong; off otherwise, because
     /// the log is then a record of what the user said.
@@ -76,6 +78,13 @@ pub enum ProviderConfig {
         /// Extra request fields, merged into the body as they are.
         #[serde(default)]
         extra: BTreeMap<String, toml::Value>,
+    },
+    /// Gesit Cloud: a hosted AI paid for with credits, for this computer once
+    /// it is linked (`gesit cloud connect`). It picks the model itself.
+    GesitCloud {
+        /// From `[cloud]`, not from the provider's own table.
+        #[serde(skip)]
+        url: String,
     },
     /// A persistent Claude Code session (uses your Claude Code sign-in).
     ClaudeCode {
@@ -583,7 +592,7 @@ pub enum RouterKind {
     Off,
     /// A small model on this machine.
     Local,
-    /// A remote router. Not available in this version.
+    /// Gesit Cloud's, for a computer that is linked to it.
     Remote,
 }
 
@@ -593,7 +602,7 @@ pub enum RouterKind {
 pub struct Routing {
     pub kind: RouterKind,
     /// How sure the router has to be, 0 to 1. Below it the model decides, as
-    /// it does without a router.
+    /// it does without a router. The remote router has a limit of its own.
     pub threshold: f32,
     /// How long it may take. After that the model decides.
     pub timeout_ms: u64,
@@ -611,6 +620,25 @@ impl Default for Routing {
             timeout_ms: 400,
             model: crate::route::MODEL_NAME.into(),
             gpu: false,
+        }
+    }
+}
+
+/// Where Gesit Cloud is. Nothing is sent there until it is chosen as the
+/// provider or the router, or this computer is linked to it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CloudSettings {
+    pub url: String,
+    /// The provider that was in use before Gesit Cloud, to go back to.
+    pub before: Option<String>,
+}
+
+impl Default for CloudSettings {
+    fn default() -> Self {
+        Self {
+            url: "https://gesit-cloud.azvya.dev".into(),
+            before: None,
         }
     }
 }
@@ -795,7 +823,12 @@ pub fn socket_path() -> PathBuf {
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
-        let config: Config = toml::from_str(text)?;
+        let mut config: Config = toml::from_str(text)?;
+        for provider in config.providers.values_mut() {
+            if let ProviderConfig::GesitCloud { url } = provider {
+                url.clone_from(&config.cloud.url);
+            }
+        }
         config.validate()?;
         Ok(config)
     }
@@ -831,11 +864,7 @@ impl Config {
         if self.agent.history_frames == 0 {
             bail!("agent.history_frames must be at least 1");
         }
-        if self.router.kind == RouterKind::Remote {
-            bail!(
-                "router.kind \"remote\" is not available in this version: write \"off\" or \"local\""
-            );
-        }
+        crate::providers::guard_key(&self.cloud.url).context("cloud.url")?;
         if !(0.0..=1.0).contains(&self.router.threshold) {
             bail!("router.threshold must be between 0 and 1");
         }
@@ -882,6 +911,11 @@ impl Config {
 
     pub fn active_provider(&self) -> &ProviderConfig {
         &self.providers[&self.provider]
+    }
+
+    /// Gesit Cloud is what drives the agent.
+    pub fn uses_cloud(&self) -> bool {
+        matches!(self.active_provider(), ProviderConfig::GesitCloud { .. })
     }
 
     /// The provider for what has to be quick: the one named for it, or the
@@ -1004,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn the_router_is_off_until_asked_for_and_never_remote() {
+    fn the_router_is_off_until_asked_for() {
         let with = |router: &str| {
             Config::parse(&format!(
                 "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n[router]\n{router}\n"
@@ -1018,8 +1052,10 @@ mod tests {
             with("kind = \"local\"").unwrap().router.kind,
             RouterKind::Local
         );
-        let error = with("kind = \"remote\"").unwrap_err().to_string();
-        assert!(error.contains("not available in this version"), "{error}");
+        assert_eq!(
+            with("kind = \"remote\"").unwrap().router.kind,
+            RouterKind::Remote
+        );
         for wrong in [
             "threshold = 1.5",
             "threshold = nan",
@@ -1030,6 +1066,32 @@ mod tests {
             assert!(with(wrong).is_err(), "{wrong}");
         }
         assert!(with("model = \"/models/router.gguf\"").is_ok());
+    }
+
+    #[test]
+    fn gesit_cloud_is_used_only_when_it_is_chosen() {
+        let own = "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n";
+        // A config from before there was one: the same provider as ever.
+        let config = Config::parse(own).unwrap();
+        assert!(!config.uses_cloud());
+        assert!(matches!(
+            config.active_provider(),
+            ProviderConfig::ClaudeCode { .. }
+        ));
+        assert!(!Config::parse(EXAMPLE).unwrap().uses_cloud());
+        assert_eq!(config.cloud.url, "https://gesit-cloud.azvya.dev");
+
+        let cloud = "provider = \"gesit-cloud\"\n[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n";
+        let url = |text: &str| match Config::parse(text).unwrap().active_provider() {
+            ProviderConfig::GesitCloud { url } => url.clone(),
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(url(cloud), "https://gesit-cloud.azvya.dev");
+        let here = format!("{cloud}[cloud]\nurl = \"http://localhost:5173\"\n");
+        assert_eq!(url(&here), "http://localhost:5173");
+        // The token would cross the internet in the open.
+        let open = format!("{own}[cloud]\nurl = \"http://example.com\"\n");
+        assert!(Config::parse(&open).is_err());
     }
 
     #[test]

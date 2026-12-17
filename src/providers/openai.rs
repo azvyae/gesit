@@ -50,15 +50,21 @@ fn content(parts: &[Part]) -> Value {
         .collect()
 }
 
+/// The conversation in the chat format, the system prompt first.
+pub fn messages(system: &str, turns: &[Turn]) -> Vec<Value> {
+    let mut messages = vec![json!({"role": "system", "content": system})];
+    for turn in turns {
+        messages.push(json!({
+            "role": if turn.role == Role::User { "user" } else { "assistant" },
+            "content": content(&turn.parts),
+        }));
+    }
+    messages
+}
+
 impl OpenAi {
     pub fn body(&self, system: &str, turns: &[Turn]) -> Result<Value> {
-        let mut messages = vec![json!({"role": "system", "content": system})];
-        for turn in turns {
-            messages.push(json!({
-                "role": if turn.role == Role::User { "user" } else { "assistant" },
-                "content": content(&turn.parts),
-            }));
-        }
+        let messages = messages(system, turns);
         let mut body = json!({"model": self.model, "stream": true, "messages": messages});
         if !self.no_usage.load(Ordering::Relaxed) {
             // Without it a streamed reply does not say what it cost.

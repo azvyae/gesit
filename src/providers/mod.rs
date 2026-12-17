@@ -4,6 +4,7 @@
 mod anthropic;
 pub mod catalog;
 mod claude_code;
+pub mod cloud;
 mod command;
 #[cfg(test)]
 pub mod fake;
@@ -140,6 +141,7 @@ fn random_id() -> Result<String> {
 pub enum Provider {
     Anthropic(anthropic::Anthropic),
     OpenAi(openai::OpenAi),
+    Cloud(Box<cloud::Cloud>),
     ClaudeCode(Box<claude_code::ClaudeCode>),
     Command(command::Command),
     /// An agent of its own, which Gesit lends its hands to.
@@ -298,6 +300,11 @@ impl Provider {
                 session: Default::default(),
                 no_usage: Default::default(),
             }),
+            ProviderConfig::GesitCloud { url } => Provider::Cloud(Box::new(cloud::Cloud::new(
+                http,
+                &url,
+                crate::link::token_path(),
+            ))),
             ProviderConfig::ClaudeCode {
                 bin,
                 model,
@@ -334,6 +341,7 @@ impl Provider {
         match self {
             Provider::Anthropic(p) => format!("anthropic {}", p.model),
             Provider::OpenAi(p) => format!("openai-compatible {}", p.model),
+            Provider::Cloud(_) => "gesit cloud".to_string(),
             Provider::ClaudeCode(p) => format!("claude-code {}", p.model_label()),
             Provider::Command(p) => format!("command {}", p.command[0]),
             Provider::Harness(p) => p.label(),
@@ -346,10 +354,27 @@ impl Provider {
         match self {
             Provider::Anthropic(p) => p.prewarm().await,
             Provider::OpenAi(p) => p.prewarm().await,
+            Provider::Cloud(p) => p.prewarm().await,
             Provider::ClaudeCode(p) => p.prewarm(system).await,
             Provider::Command(_) => {}
             // Only what acts on the desktop needs Gesit's tool.
             Provider::Harness(p) => p.prewarm(system == crate::prompt::SYSTEM).await,
+        }
+    }
+
+    /// Says that a task begins and whether it is a text to be written, for
+    /// the provider that treats those another way.
+    pub fn begin_task(&self, task: u64, writing: bool) {
+        if let Provider::Cloud(p) = self {
+            p.begin(task, writing);
+        }
+    }
+
+    /// The user agreed that a task may use more than the provider lets one
+    /// have unasked.
+    pub fn go_on(&self, task: u64) {
+        if let Provider::Cloud(p) = self {
+            p.go_on(task);
         }
     }
 
@@ -366,6 +391,7 @@ impl Provider {
         match self {
             Provider::Anthropic(p) => return p.stream(system, turns, out).await,
             Provider::OpenAi(p) => return p.stream(task, system, turns, out).await,
+            Provider::Cloud(p) => return p.stream(task, system, turns, out).await,
             Provider::ClaudeCode(p) => p.stream(task, system, turns, out).await?,
             Provider::Command(p) => p.stream(system, turns, out).await?,
             Provider::Harness(p) => p.stream(system, turns, out).await?,
@@ -376,7 +402,10 @@ impl Provider {
     /// Whether a reply ends with what it cost, so that its end is worth
     /// reading after everything useful in it is known.
     pub fn tells_usage(&self) -> bool {
-        matches!(self, Provider::Anthropic(_) | Provider::OpenAi(_))
+        matches!(
+            self,
+            Provider::Anthropic(_) | Provider::OpenAi(_) | Provider::Cloud(_)
+        )
     }
 
     /// Releases what a finished or stopped task held.
@@ -384,6 +413,7 @@ impl Provider {
         match self {
             Provider::ClaudeCode(p) => p.end_task().await,
             Provider::OpenAi(p) => p.end_task(),
+            Provider::Cloud(p) => p.end_task(),
             _ => {}
         }
     }

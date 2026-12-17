@@ -89,6 +89,10 @@ pub struct State {
     pub meeting_file: String,
     /// What Gesit is there for right now.
     pub mode: crate::wishes::Mode,
+    /// Gesit Cloud credits used since Gesit started.
+    pub cloud_used: u64,
+    /// Gesit Cloud refused the last request because no credits are left.
+    pub cloud_out: bool,
 }
 
 fn yes() -> bool {

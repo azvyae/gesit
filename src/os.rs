@@ -235,6 +235,22 @@ pub async fn ask(text: &str, timeout: Duration) -> Option<bool> {
     answer(&String::from_utf8_lossy(&output.stdout))
 }
 
+// --- This computer --------------------------------------------------------
+
+/// What this computer is called. Empty where the system does not say.
+#[cfg(unix)]
+pub fn computer_name() -> String {
+    rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(not(unix))]
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
 // --- Opening --------------------------------------------------------------
 
 /// Opens a file or directory in whatever the desktop uses for it.

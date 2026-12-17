@@ -60,6 +60,7 @@ mod hands;
 mod hearing;
 mod ipc;
 mod keys;
+mod link;
 mod live;
 mod media;
 mod memory;
@@ -161,6 +162,11 @@ Usage:
                             (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE)
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
                             the desktop ask again which ones to share
+  gesit cloud connect       link this computer to Gesit Cloud, the paid way to run
+                            Gesit without an AI of your own: says what will be
+                            sent, asks whether you agree and opens your browser
+  gesit cloud status        the credits that are left
+  gesit cloud disconnect    forget the link
   gesit doctor              check that everything Gesit needs is here
   gesit update              look whether there is a newer Gesit, and newer
                             versions of the AI apps on this computer; it says
@@ -203,6 +209,8 @@ enum Command {
     SetupRouter,
     /// Asks the local router about something said, and does nothing.
     Route(route::RouteState),
+    /// Links this computer to Gesit Cloud, or says how that stands.
+    Cloud(link::Wanted),
     /// Writes pictures of the on-screen bar, to look at its design.
     OverlayPreview {
         dir: String,
@@ -349,6 +357,12 @@ fn parse_args(args: &[String]) -> Result<Command> {
             }
             Ok(Command::Setup { autostart, engine })
         }
+        "cloud" => match rest {
+            [wanted] if wanted == "connect" => Ok(Command::Cloud(link::Wanted::Connect)),
+            [wanted] if wanted == "status" => Ok(Command::Cloud(link::Wanted::Status)),
+            [wanted] if wanted == "disconnect" => Ok(Command::Cloud(link::Wanted::Disconnect)),
+            _ => bail!("cloud takes connect, status or disconnect"),
+        },
         "doctor" => Ok(Command::Doctor),
         "update" if rest.is_empty() => Ok(Command::Update),
         "update" => bail!("update takes nothing: it only looks, and installs nothing"),
@@ -751,6 +765,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::SetupPad => println!("{}", setup::pad_steps()),
         Command::SetupRouter => setup::fetch_router()?,
         Command::Route(state) => route::command(&state)?,
+        Command::Cloud(wanted) => link::command(wanted)?,
         Command::Launch { background } => launch(background)?,
         Command::Settings { pictures } => {
             let pictures = match pictures {
@@ -1066,6 +1081,19 @@ mod tests {
         assert!(parse_args(&args("dance")).is_err());
         assert!(parse_args(&args("ask --fast go")).is_err());
         assert!(parse_args(&args("listen maybe")).is_err());
+    }
+
+    #[test]
+    fn gesit_cloud_is_linked_asked_about_and_forgotten() {
+        for (line, wanted) in [
+            ("cloud connect", link::Wanted::Connect),
+            ("cloud status", link::Wanted::Status),
+            ("cloud disconnect", link::Wanted::Disconnect),
+        ] {
+            assert_eq!(parse_args(&args(line)).unwrap(), Command::Cloud(wanted));
+        }
+        assert!(parse_args(&args("cloud")).is_err());
+        assert!(parse_args(&args("cloud connect now")).is_err());
     }
 
     #[test]

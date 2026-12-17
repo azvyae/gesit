@@ -30,7 +30,7 @@ use crate::overlay::{Caption, Overlay, Scene};
 use crate::pipe;
 use crate::prepared::{self, Shelf};
 use crate::prompt::SYSTEM;
-use crate::providers::{Provider, http_client};
+use crate::providers::{Provider, cloud, http_client};
 use crate::route::{self, Route, RouteState, Router};
 use crate::sense::Senses;
 use crate::stt::{self, How, Side, Stt};
@@ -433,6 +433,7 @@ pub async fn run() -> Result<()> {
     for file in [
         crate::config::config_path(),
         crate::config::env_path(),
+        crate::link::token_path(),
         crate::memory::path(),
     ] {
         crate::private::close(&file);
@@ -2855,7 +2856,8 @@ impl Daemon {
         }
         let daemon = self.clone();
         tokio::spawn(async move {
-            match route::open(&daemon.ctx.config.router, &daemon.http).await {
+            let config = &daemon.ctx.config;
+            match route::open(&config.router, &config.cloud.url, &daemon.http).await {
                 Ok(router) => {
                     log!("the router is ready");
                     *daemon.router.lock().unwrap() = router;
@@ -3200,6 +3202,8 @@ impl Daemon {
             speech: stt::engine_label(&self.ctx.config.voice),
             trouble: self.trouble.lock().unwrap().clone(),
             version: env!("CARGO_PKG_VERSION").into(),
+            cloud_used: cloud::SPENT.used(),
+            cloud_out: cloud::SPENT.is_out(),
         }
     }
 }

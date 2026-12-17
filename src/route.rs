@@ -14,6 +14,9 @@
 //! of model fit. A decision model, such as d1-omni-600M, writes no text: it
 //! says how likely each of the offered answers is (`/v1/systemone`). Any
 //! other model writes one JSON object, held to its form by a grammar.
+//!
+//! The remote router is Gesit Cloud's (`providers/cloud.rs`), for who has
+//! linked this computer to it.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -27,6 +30,7 @@ use serde_json::{Value, json};
 use crate::actions::shorten;
 use crate::agent::normalize;
 use crate::config::{self, RouterKind, Routing};
+use crate::providers::cloud::{Cloud, Refusal, Remote};
 use crate::qwen;
 use crate::sidecar::{self, GGUF_MAGIC, Server};
 use crate::stt::{Expect, download};
@@ -113,17 +117,34 @@ impl Decision {
 pub trait Router: Send + Sync {
     /// Its own answer, not yet held against the settings.
     fn decide<'a>(&'a self, state: &'a RouteState) -> BoxFuture<'a, Result<Decision>>;
+
+    /// It leaves what it is not sure of to the model by itself, so that
+    /// `router.threshold` has no say.
+    fn is_sure(&self) -> bool {
+        false
+    }
 }
 
 /// The router the settings ask for, ready to be asked. None when it is off.
-pub async fn open(config: &Routing, http: &reqwest::Client) -> Result<Option<Arc<dyn Router>>> {
+/// `cloud` is where Gesit Cloud is, for the remote one.
+pub async fn open(
+    config: &Routing,
+    cloud: &str,
+    http: &reqwest::Client,
+) -> Result<Option<Arc<dyn Router>>> {
     match config.kind {
         RouterKind::Off => Ok(None),
         RouterKind::Local => {
             let local = Local::open(config, http, Some(record_path())).await?;
             Ok(Some(Arc::new(local)))
         }
-        RouterKind::Remote => bail!("a remote router is not available in this version"),
+        RouterKind::Remote => {
+            if !crate::link::is_linked() {
+                return Err(Refusal::NotLinked.into());
+            }
+            let cloud = Cloud::new(http.clone(), cloud, crate::link::token_path());
+            Ok(Some(Arc::new(Remote(cloud))))
+        }
     }
 }
 
@@ -132,8 +153,13 @@ pub async fn open(config: &Routing, http: &reqwest::Client) -> Result<Option<Arc
 pub async fn decide(router: &dyn Router, state: &RouteState, config: &Routing) -> Decision {
     let started = Instant::now();
     let limit = Duration::from_millis(config.timeout_ms);
+    let threshold = if router.is_sure() {
+        0.0
+    } else {
+        config.threshold
+    };
     let (decision, why) = match tokio::time::timeout(limit, router.decide(state)).await {
-        Ok(Ok(decision)) => settle(decision, config.threshold, &state.commands),
+        Ok(Ok(decision)) => settle(decision, threshold, &state.commands),
         Ok(Err(e)) => (Decision::think(0.0), Some(format!("it failed: {e:#}"))),
         Err(_) => (Decision::think(0.0), Some("it took too long".to_string())),
     };
@@ -330,12 +356,39 @@ fn chat(state: &RouteState) -> Value {
 fn read_answer(text: &str) -> Option<Decision> {
     let from = text.find('{')?;
     let to = text.rfind('}').filter(|to| *to > from)?;
-    let answer: Value = serde_json::from_str(&text[from..=to]).ok()?;
+    read_decision(&serde_json::from_str(&text[from..=to]).ok()?)
+}
+
+/// A decision written as an object, as a model and Gesit Cloud both do.
+pub fn read_decision(answer: &Value) -> Option<Decision> {
     let command = answer["command"].as_str().unwrap_or_default();
     Some(Decision {
         route: named(answer["route"].as_str()?, command)?,
         confidence: answer["confidence"].as_f64()? as f32,
     })
+}
+
+// --- Gesit Cloud ----------------------------------------------------------------
+
+/// The longest command that is offered to it.
+const COMMAND_ROOM: usize = 100;
+
+/// What Gesit Cloud is told of the state: the same as the local router, field
+/// by field.
+pub fn asked(state: &RouteState) -> Result<Value> {
+    let transcript = plain(&state.transcript, SAID_ROOM);
+    if transcript.is_empty() {
+        bail!("there are no words to decide about");
+    }
+    let note = |text: &Option<String>| text.as_deref().map(|text| plain(text, NOTE_ROOM));
+    let mut commands = offered(state);
+    commands.retain(|command| command.chars().count() <= COMMAND_ROOM);
+    Ok(json!({
+        "transcript": transcript,
+        "app": note(&state.app),
+        "last_action": note(&state.last_action),
+        "commands": commands,
+    }))
 }
 
 // --- The server -----------------------------------------------------------------

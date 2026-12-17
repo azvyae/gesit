@@ -881,6 +881,12 @@ pub fn provider_check(config: &Config) -> Check {
             &format!("provider \"{name}\": {base_url} (no key needed)"),
             "",
         ),
+        ProviderConfig::GesitCloud { .. } => check(
+            crate::link::is_linked(),
+            true,
+            &format!("provider \"{name}\": this computer is linked to Gesit Cloud"),
+            "connect it on the Model page of the settings, or run `gesit cloud connect`",
+        ),
         ProviderConfig::ClaudeCode { bin, .. } => check(
             find_program(bin).is_some(),
             true,
