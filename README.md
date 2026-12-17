@@ -14,6 +14,15 @@ An open source desktop agent that works with the model you already have: the Cla
 
 *Gesit* is Indonesian for nimble.
 
+## Two ways to run it
+
+- **Your own AI, free.** Gesit works with an AI app, a key or a local model you already have. It needs no Gesit account and there is nothing to pay for in it. What your AI costs is between you and its maker.
+- **[Gesit Cloud](https://gesit-cloud.azvya.dev), pay once.** For who does not want to set up an AI. You sign in, buy credits once and use a hosted AI. There is no subscription, nothing renews and credits do not expire. Each request uses some credits, and a long task uses more than a short one.
+
+Both run the same app with the same questions before anything risky. Gesit Cloud is a paid service and is not open source; the app is, all of it. It is never used unless you choose it. When you do, the text of what you say goes to Gesit Cloud and its AI provider, with a screenshot when the task has to see your screen. Your voice is still turned into text on your own computer.
+
+Choose on the Model page of the settings, and go back there at any time. From a terminal, `gesit cloud connect` links a computer, `gesit cloud status` says what is left and `gesit cloud disconnect` forgets the link.
+
 > **Status: early, and working.** Run on one real desktop so far (Ubuntu 26.04, GNOME 50 on Wayland, with Claude Code as the model): it shared the screen, opened an application, typed, clicked with the pointer, and carried out a spoken request. The settings window and the on-screen bar have been run there too; the Qwen3-ASR engine is written but not yet run. Other desktops, the other providers against their real services, and the camera are not yet tried. See [What is verified](#what-is-verified).
 
 ## Install
@@ -135,7 +144,7 @@ The window that opens with Gesit, also under **Settings…** in the tray menu an
 | Voice | The speech engine and its model, with downloads; the microphone, language, wake word, names to expect, speech level |
 | Meetings | The mode (assistant, meeting, coding) and the panel; the meeting's language, how Gesit helps with replies, whether the panel shows the conversation; listen to what the computer plays, captions, the language to translate them into |
 | Memory | What Gesit remembers about you and the names it learned, each with a button to drop it and a field to add one; whether it learns by itself; whether it also reads what Claude Code remembers |
-| Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it |
+| Model | Your own AI or Gesit Cloud, with the credits that are left; which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it |
 | Safety | Ask before risky actions, how long to wait for an answer, screen access, the detailed log |
 | About | The settings file and the log, a button that checks for updates, and a check of what Gesit needs on this computer |
 
@@ -254,14 +263,16 @@ Without a wake word, every sentence near the microphone becomes a model call. Th
 
 ```toml
 [router]
-kind = "off"            # "local" turns it on; "remote" is not available yet
+kind = "off"            # "local" turns it on; "remote" asks Gesit Cloud instead
 threshold = 0.8         # how sure it has to be, 0 to 1; below that the model decides
 timeout_ms = 400        # after this long the model decides
 model = "d1-omni-600m"  # or the path of another .gguf model
 gpu = false             # run it on the graphics card (Vulkan)
 ```
 
-The model is not part of Gesit. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB), and llama.cpp's server if it is not here yet. The model is under the [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE): free to use, except commercially by organisations with a yearly revenue of 10 million US dollars or more. Its makers do not list Indonesian among its languages. Any other instruction-following model in a `.gguf` file works too; it is then asked for a short JSON answer.
+`"remote"` is for a computer that is linked to Gesit Cloud: it sends the words you say there, uses credits and has its own idea of sure enough, so `threshold` does not count. It may need a higher `timeout_ms`.
+
+The local model is not part of Gesit. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB), and llama.cpp's server if it is not here yet. The model is under the [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE): free to use, except commercially by organisations with a yearly revenue of 10 million US dollars or more. Its makers do not list Indonesian among its languages. Any other instruction-following model in a `.gguf` file works too; it is then asked for a short JSON answer.
 
 Try it before you turn it on, since nothing is done: `gesit route "go left" --commands left,right` prints what it would do, how sure it is and how long it took. A slow processor may need a higher `timeout_ms`, or the graphics card.
 
@@ -309,6 +320,7 @@ gesit setup --parakeet         # the same for Parakeet (English only)
 gesit setup --cohere           # the same for Cohere Transcribe Nano (14 languages, not Indonesian)
 gesit setup --cohere-2b        # the same for its larger model (1.5 GB)
 gesit setup --router           # download the experimental local router's model; turns nothing on
+gesit cloud connect            # link this computer to Gesit Cloud (or `status`, or `disconnect`)
 gesit update                   # look whether there is a newer Gesit; installs nothing
 ```
 
@@ -328,6 +340,7 @@ Pick one in the settings window under Model, or in `~/.config/gesit/config.toml`
 | `claude-code` | Claude Code on your machine | No API key: uses your Claude Code sign-in. One process per task, with a spare started ahead of time |
 | `openai` | Any OpenAI-compatible endpoint | OpenAI, OpenRouter, Groq, Ollama, llama.cpp, vLLM, LM Studio. `extra` passes any request field through |
 | `harness` | Codex, OpenCode or Antigravity CLI on your machine, or any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) | No API key: the agent signs in and thinks by itself, see below |
+| `gesit-cloud` | [Gesit Cloud](https://gesit-cloud.azvya.dev) | Paid with credits, see [Two ways to run it](#two-ways-to-run-it). It picks the model itself |
 | `command` | Your own script or local model | Prompt in, reply out, one process per turn. Slowest |
 
 [`config.example.toml`](config.example.toml) has a block for each.
@@ -447,6 +460,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 - **Little is kept.** Frames and audio live in memory, speech is recognised on your machine, and what you say is not logged. What stays on disk is the memory file and the meetings you asked to have written down. The exceptions are the `command` provider and Codex, which are handed the newest frame as a file under `/run/user`, a memory-backed directory cleared at logout. What leaves the machine is what you send to the model you configured.
 - **Your files stay yours.** Settings, memory, meetings and the log can be read by your user only, and Gesit answers no other user of the computer.
 - **Keys travel encrypted.** An API key is sent over https only, except to this computer or your own network, and a request never follows a server to another address.
+- **The link to Gesit Cloud can be cut.** A linked computer has a token of its own, never your password, in `~/.config/gesit/cloud-token`, which only your user can read. It is not logged. End its access on the website's page of linked computers.
 - **Permission comes from your desktop.** On Linux, screen sharing and input go through the XDG desktop portal, the same mechanism remote desktop tools use. Revoke it in your desktop's privacy settings. On macOS the system asks for the microphone, screen recording and accessibility, and takes them back under System Settings, Privacy & Security. Windows asks for nothing: there, running Gesit is the permission.
 - **Downloaded programs are checked.** Qwen3-ASR, Parakeet and Cohere Transcribe run in programs made for them, which Gesit downloads when you choose the engine and runs on this machine only (127.0.0.1). Their models and the Whisper models on offer are fixed files whose SHA-256 is checked before anything is kept, as is the program of Parakeet and Cohere Transcribe. Qwen3-ASR's program is llama.cpp's current release from its own GitHub repository, checked against the SHA-256 GitHub recorded for it.
 - **The speech program goes when Gesit goes.** Closing Gesit stops the llama.cpp or CrispASR server it runs, and so does turning listening off. When Gesit only starts over, as it does after a change of settings, the server stays and the next Gesit uses it, so the model is loaded once and never twice. A server that a Gesit which was killed left behind is found by the next one: used if it is the engine in the settings, stopped if not. Before Gesit uses or stops a process it checks that it is that program on that port, not just a process with the same number.
@@ -466,6 +480,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | `harness`: OpenCode 1.19 and 2.5 | Run live on 2026-12-16 with free models and no screen: a file found and read through Gesit's tool, a fact remembered, the result reported. A picture from a stand-in tool was read correctly by a vision model in both. Not yet used to click on a real desktop |
 | `harness`: Codex 0.178 | The real program against a local server speaking its wire format: tool calls, attached pictures, the signed-out message. Not yet with a real account |
 | `harness`: Antigravity CLI 1.5 | Session opened with a real sign-in and Gesit's kind of tool server started and listed; the account had no quota left, so no request has been answered yet |
+| `gesit-cloud` | Checked by tests against a local server that answers the way the service does. Not yet with a real account |
 | Screen capture and pointer/keyboard control (portal + GStreamer) | Run live on GNOME 50 / Wayland: opened Calculator and computed a sum by keyboard, clicked three keypad buttons by pointer, read the result back. The share permission was restored without a dialog on the next start. KDE not yet tried |
 | System tray | Registers with GNOME's AppIndicator host, also when the host appears after Gesit started; the menu items themselves not yet clicked through |
 | Voice: speech detection, wake word, transcript cleaning, model download path | Unit tests |
