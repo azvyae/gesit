@@ -3048,7 +3048,7 @@ impl Window {
             );
             g.row(
                 "Buy credits",
-                "Opens the website. You pay once: nothing renews, and credits do not expire.",
+                "Opens the website. You pay once, nothing renews and credits do not expire. Within 14 days you can cancel and get the price of unused credits back. Not offered in the European Economic Area, the United Kingdom and Switzerland.",
                 |ui| {
                     let kind = if empty { Kind::Primary } else { Kind::Plain };
                     buy = widgets::button(ui, &theme, kind, "Buy credits").clicked();
@@ -3089,6 +3089,14 @@ impl Window {
             Tone::Info,
             "What leaves this computer",
             link::NOTICE,
+        );
+        ui.add_space(12.0);
+        widgets::callout(
+            ui,
+            &theme,
+            Tone::Info,
+            "Who can use Gesit Cloud",
+            link::OFFERED,
         );
         ui.add_space(12.0);
         ui.horizontal(|ui| {

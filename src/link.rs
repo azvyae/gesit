@@ -23,7 +23,9 @@ use crate::providers::cloud::{self, Me};
 
 /// What the user agrees to before anything is sent. Shown by the command and
 /// the settings window, word for word.
-pub const NOTICE: &str = "When you use Gesit Cloud, the text of what you say or type is sent over the internet to Gesit Cloud and its AI provider. So is what a request needs besides it: a screenshot when the task has to see your screen, the titles of your windows, the names of your applications and home folders, what Gesit remembers about you, and files it reads for you. With captions or meeting help on, that includes the text of what others say. Your voice itself stays on this computer. Linking also sends this computer's name and system.";
+pub const NOTICE: &str = "When you use Gesit Cloud, the text of what you say or type is sent over the internet to Gesit Cloud and its AI provider. So is what a request needs besides it: a screenshot when the task has to see your screen, the titles of your windows, the names of your applications and home folders, what Gesit remembers about you, and files it reads for you. The server of Gesit Cloud passes this on and does not store it. With captions or meeting help on, that includes the text of what others say. Your voice itself stays on this computer. Linking also sends this computer's name and system.";
+/// Who may use it, and where. Shown beside [`NOTICE`].
+pub const OFFERED: &str = "You have to be at least 18 years old. Gesit Cloud is not offered in the European Economic Area, the United Kingdom and Switzerland. With your own AI, Gesit works everywhere.";
 
 /// The longest name of a computer that is sent.
 const NAME_ROOM: usize = 60;
@@ -247,7 +249,7 @@ pub async fn link(
                 let token = answer["token"].as_str().unwrap_or_default();
                 let usable = !token.is_empty() && token.chars().all(|c| c.is_ascii_graphic());
                 if !usable {
-                    bail!("Gesit Cloud approved the link and sent no token: try again");
+                    bail!("Gesit Cloud approved the link and sent no access key: try again");
                 }
                 if stop.load(Ordering::Relaxed) {
                     return Ok(Outcome::Stopped);
@@ -297,7 +299,7 @@ fn connect(config: &Config) -> Result<()> {
             "linking needs your consent: run `gesit cloud connect` in a terminal, or use the Model page of the settings"
         );
     }
-    println!("{NOTICE}\n");
+    println!("{NOTICE}\n\n{OFFERED}\n");
     print!("Do you agree? [y/N] ");
     std::io::stdout().flush()?;
     let mut answer = String::new();
@@ -337,7 +339,7 @@ fn status(config: &Config) -> Result<()> {
     let http = crate::providers::http_client()?;
     let cloud = cloud::Cloud::new(http, &config.cloud.url, token_path());
     let me = runtime()?.block_on(cloud.me())?;
-    println!("credits: {}", grouped(me.credits));
+    println!("credits left: {}", grouped(me.credits));
     println!("{}", requests_left(&me));
     if me.paused {
         println!("Gesit Cloud is paused for the moment.");
@@ -356,7 +358,7 @@ pub fn command(wanted: Wanted) -> Result<()> {
         Wanted::Disconnect => {
             if forget(&token_path())? {
                 println!(
-                    "This computer has forgotten its token. To end its access for good, remove it on {}",
+                    "This computer has forgotten its access key. To end its access for good, remove it on {}",
                     devices_url(&config)
                 );
             } else {

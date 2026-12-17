@@ -165,7 +165,7 @@ Usage:
   gesit cloud connect       link this computer to Gesit Cloud, the paid way to run
                             Gesit without an AI of your own: says what will be
                             sent, asks whether you agree and opens your browser
-  gesit cloud status        the credits that are left
+  gesit cloud status        your credits left
   gesit cloud disconnect    forget the link
   gesit doctor              check that everything Gesit needs is here
   gesit update              look whether there is a newer Gesit, and newer
