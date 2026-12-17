@@ -14,9 +14,9 @@
 # Which [providers.<name>] table drives the agent.
 provider = "claude"
 
-# A second model for what has to be quick: translating captions, wording what
-# you say in a meeting, the notes. Name a [providers.<name>] table with a small,
-# fast model. Left out: the provider above does that too.
+# A second model for what has to be quick: translating captions, what Assist
+# shows you, the notes. Name a [providers.<name>] table with a small, fast
+# model. Left out: the provider above does that too.
 # quick_provider = "quick"
 
 # --- Providers: define as many as you like, pick one above. ------------------
@@ -96,7 +96,8 @@ max_fps = 30           # the most frames a second the desktop is asked for
 
 [agent]
 max_steps = 30         # model turns per task
-autonomy = "ask"       # "ask" pauses on risky actions, "auto" runs them
+autonomy = "ask"       # "ask" pauses on risky actions, "auto" runs them;
+                       # what another AI app does through Gesit is always asked
 history_frames = 4     # screenshots kept in the conversation when older ones
                        # are dropped
 # How many pile up before they are dropped, all the older ones at once. The
@@ -113,52 +114,38 @@ confirm_timeout_s = 60
 [voice]
 listen_on_start = true # listen from the moment Gesit starts
 # What turns speech into text:
-#   "whisper"   whisper.cpp, on this machine (the default)
-#   "qwen"      Qwen3-ASR, on this machine: strong on Indonesian and 29
-#               other languages, and kept to the languages named below.
-#               About 1 GB to download (the settings window or
-#               `gesit setup --qwen` does it) and 1.5 GB of memory; see
-#               qwen_model for the larger one.
-#   "parakeet"  NVIDIA Parakeet Unified English 0.6B, on this machine:
-#               English only, quick, with punctuation and capitals. About
-#               450 MB to download (the settings window or
-#               `gesit setup --parakeet` does it) and 600 MB of memory.
-#   "cohere"    Cohere Transcribe 2.0 on this machine, beside Gesit: 14
-#               languages (ar de el en es fr it ja ko nl pl pt vi zh). It does
-#               not know Indonesian: what you say in it comes out wrong. About
-#               550 MB to download (the settings window or
-#               `gesit setup --cohere` does it); cohere_model picks a size.
+#   "parakeet"  NVIDIA Parakeet Unified English 0.6B, on this machine: English
+#               only, with punctuation and capitals. About 450 MB, downloaded
+#               once by itself, and 600 MB of memory (the default).
+#   "qwen"      Qwen3-ASR, on this machine: English and 29 other languages,
+#               kept to the languages named below. About 1 GB to download (the
+#               settings window or `gesit setup --qwen` does it) and 1.5 GB of
+#               memory; see qwen_model for the larger size.
+#   "fun-asr"   Fun-ASR-MLT-Nano, on this machine: English and 30 other
+#               languages. About 1.3 GB to download (the settings window or
+#               `gesit setup --fun-asr` does it) and 1.6 GB of memory.
+#   "system"    the speech recognition of Windows or macOS, in the first
+#               language named below. Not on Linux, and not yet tried on a
+#               real machine.
 #   "endpoint"  the OpenAI-compatible service at stt_base_url
-# Left out: "endpoint" when stt_base_url is set, "whisper" otherwise.
-# engine = "whisper"
-# Run the speech model on the graphics card. How much quicker that is
-# depends on the card and the engine: try it and compare.
-# Qwen3-ASR, Parakeet and Cohere Transcribe take another copy of their server
-# for it (Vulkan; the settings window downloads it); Whisper needs a Gesit built for it, see
-# Build in the README. Where it cannot be used the processor does the work.
-gpu = false
-# gpu_device = 0       # which card, counted from 0, when there are several
-#                      # (Whisper, Parakeet and Cohere Transcribe;
-#                      # Qwen3-ASR's server chooses)
-# The whisper.cpp model: a name from
-# https://huggingface.co/ggerganov/whisper.cpp (downloaded once) or the path
-# of a .bin file. Bigger hears better and answers later: tiny-q5_1 (32 MB),
-# base-q5_1 (60 MB), small-q5_1 (190 MB), medium-q5_0 (539 MB),
-# large-v3-turbo-q5_0 (574 MB).
-model = "base-q5_1"
-# The Qwen3-ASR model: "0.6b", or "1.7b" for the larger one, which is
+# Gesit is made for English; other languages may work.
+# Left out: "endpoint" when stt_base_url is set, "parakeet" otherwise.
+# engine = "parakeet"
+# The size of Qwen3-ASR: "0.6b", or "1.7b" for the larger one, which is
 # 2.5 GB to download (`gesit setup --qwen-1.7b`), takes about twice as long
 # and about 3 GB of memory.
 # qwen_model = "0.6b"
-# The Cohere Transcribe model: "nano", or "2b" for the larger one, which is
-# 1.5 GB to download (`gesit setup --cohere-2b`) and takes about 1.9 GB of
-# memory. Without a graphics card it can take as long to write a sentence as
-# you took to say it.
-# cohere_model = "nano"
+# Run the speech model on the graphics card. How much quicker that is
+# depends on the card and the engine: try it and compare. It takes another
+# copy of the engine's server (Vulkan; the settings window downloads it).
+# Where it cannot be used the processor does the work.
+gpu = false
+# gpu_device = 0       # which card, counted from 0, when there are several
+#                      # (Parakeet and Fun-ASR; Qwen3-ASR's server chooses)
 language = ""          # the languages you speak: "en", or several as "en,id".
-                       # One is quickest; several limit what may be detected;
-                       # empty detects any language. Whisper and Qwen3-ASR
-                       # keep to them
+                       # Empty: any. Qwen3-ASR keeps to them, Fun-ASR leaves
+                       # out what is in other letters, Parakeet knows English
+                       # only
 # A word every request must open with, e.g. "computer": then only
 # "computer, open the browser" is acted on. Empty acts on everything said.
 wake_word = ""
@@ -176,13 +163,13 @@ stt_model = "whisper-1"  # the model that service is asked for
 silence_ms = 700       # silence that ends what you said
 speculate = true       # start working during the pause, before you are done
 speculate_ms = 250     # silence after which that head start begins
-# "fast" answers sooner: a shorter silence ends what you said, and the
-# language of a short request is taken to be the last one heard. A long pause
+# "fast" answers sooner: a shorter silence ends what you said. A long pause
 # in the middle of a sentence then splits it. "Listen faster" sets it too.
 pace = "normal"
-echo_cancel = true     # take what the computer plays out of what the
+echo_cancel = false    # true: take what the computer plays out of what the
                        # microphone hears, so that a video or music does not
-                       # pass for speech. Linux only so far
+                       # pass for speech. Off, the system's own sound
+                       # processing does that work. Linux only so far
 threshold = 0.015      # the quietest microphone level that can count as
                        # speech, 0 to 1. A steady noise in the room, also a
                        # louder one, is learned and left out by itself
@@ -200,64 +187,79 @@ detector = "level"
 smart_turn = false
 
 # What Gesit hears besides your requests. All off until you turn it on,
-# here, on the Meetings page, or by saying so ("show captions",
+# here, on the Assist page, or by saying so ("show captions",
 # "translate that into Indonesian", "I am in a meeting").
 #
-# Gesit has three modes, chosen in the tray, the panel, the Meetings page, with
-# `gesit mode assistant|meeting|coding` or by saying so. It always starts as
-# the assistant.
-#   assistant  what you say is a request, and gets done
-#   meeting    what is said is written down; a panel that stays on top shows
-#              what you can answer and words what you say or type in the
-#              meeting's language; Gesit acts only when called by name
-#   coding     the panel shows the code to write for what is asked or on your
-#              screen; Gesit acts only when called by name
+# Gesit does what you say. With Assist on it stays beside you while you talk with
+# people or work on code: it follows the talk and the screen and shows in a panel
+# what helps, such as what you can answer, what was just said in plain words, or
+# the code to write. What is said is written down, and Gesit acts only when
+# called by name. Turn it on in the tray, the panel, the Assist page, with `gesit
+# mode assist` or by saying so. It is always off when Gesit starts.
 [hearing]
 computer = false       # listen to what the computer plays: a call, a video.
                        # The last minutes go along with each request, so you
                        # can ask about what was said. Linux only so far
 captions = false       # show it as text on the bar, a sentence at a time
 translate = ""         # a language, such as "Indonesian": captions are shown
-                       # in it, and in a meeting you are told in it what a
-                       # suggested reply means. Each line goes to your quick
-                       # model to be translated
-meeting_language = "English"   # the language meetings are held in: what you
-                       # can say is worded in it
-reply = "suggest"      # help with answers in a meeting. "suggest": when you
-                       # are asked something, show what you can answer, and
-                       # word what you say yourself. "translate": only word
-                       # what you say or type. "off": only write down
+                       # in it, and Assist tells you in it what a suggested
+                       # reply means and what was just said. Each line goes to
+                       # your quick model to be translated
+meeting_language = "English"   # the language you talk with others in: what
+                       # you can say is worded in it
+reply = "suggest"      # what Assist shows by itself. "suggest": what fits as
+                       # the talk goes, and what you say yourself put into the
+                       # language above. "translate": only what you say.
+                       # "off": it only writes down. The buttons always work
 transcript = true      # show the conversation in the panel as it goes
+panel_on_top = true    # keep the panel above the other windows
 
-# What Gesit keeps between requests, in ~/.local/share/gesit/memory.md: a
-# text file you can read and edit.
+# What Gesit keeps between requests, in ~/.local/share/gesit: memory.md about
+# you, and in the folder memory this computer (device.md) and each application
+# (apps/). Text files you can read and edit; `gesit memory` lists them.
 [memory]
 learn = true           # let it write down what helps next time: your name,
-                       # what you prefer, words it misheard. Never passwords
+                       # what you prefer, words it misheard, how an
+                       # application is used and what was done there. Never
+                       # passwords
 # Also give it the memory notes Claude Code keeps on this computer, which
 # T3 Code uses too. Unset: yes when the provider is Claude Code, which
 # reads them anyway; no for every other model.
 # shared = true
 
-# Experimental, and off. A small model on this computer that looks at the words
-# you said before the big one is asked: one of the commands at hand is done at
-# once, talk that was not for Gesit is dropped, everything else goes on as
-# before. It only picks; what is risky is still asked about.
-# `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB) under the
-# LFM Open License v1.0, which leaves out commercial use by organisations with
-# a yearly revenue of 10 million US dollars or more:
+# A quick decision before your AI is asked: one of the commands at hand is done
+# at once, talk that was not for Gesit is left alone, everything else goes on as
+# before. It only picks; what is risky is still asked about. Off by default.
+#
+# "local" (experimental): a small model on this computer that looks at the words
+# you said. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB)
+# under the LFM Open License v1.0, which leaves out commercial use by
+# organisations with a yearly revenue of 10 million US dollars or more:
 # https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE
 # Its makers do not list Indonesian among its languages.
+#
+# "remote": Gesit Cloud's decision model, for credits. It hears the recording of
+# what you said while this computer still turns it into text, so it is quicker.
+# Link this computer first, on the Model page of the settings or with
+# `gesit cloud connect`, which says what is sent. Thinking and writing are done
+# by your own AI either way, and it decides alone when the credits run out.
 [router]
-kind = "off"           # "local" turns it on. "remote" is not available yet
-threshold = 0.8        # how sure it has to be, 0 to 1; below that the model
+kind = "off"           # "local" or "remote"
+threshold = 0.8        # how sure the local one has to be, 0 to 1; below that
+                       # your AI decides. "remote" judges that itself
+timeout_ms = 400       # how long the local one may take; after that your AI
                        # decides
-timeout_ms = 400       # how long it may take; after that the model decides
-model = "d1-omni-600m" # or the path of another .gguf model
-gpu = false            # run it on the graphics card (Vulkan)
+cloud_timeout_ms = 1500  # the same for "remote", which crosses the internet
+screen = false         # true: "remote" also gets a small picture of the screen
+model = "d1-omni-600m" # for "local"; or the path of another .gguf model
+gpu = false            # run the local one on the graphics card (Vulkan)
+
+# Where Gesit Cloud is. Nothing is sent there until router.kind is "remote".
+# [cloud]
+# url = "https://gesit-cloud.azvya.dev"
 
 [app]
-name = "Gesit"         # what the assistant is called. In a meeting, and when
+name = "Gesit"         # what the assistant is called. With Assist on, and when
                        # no wake word is set, this is the word to call it by
 theme = "quiet"        # how the bar looks: "quiet" (plain, dark), "paper"
                        # (plain, light) or "aurora" (flowing colour, a glow)

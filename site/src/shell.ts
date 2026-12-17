@@ -207,6 +207,7 @@ ${column(c.foot_product, [
     [c.nav_features, `${at}#features`],
     [c.nav_apps, `${at}#apps`],
     [c.nav_use, `${at}#use`],
+    [c.nav_pay, `${at}#pricing`],
     [c.nav_status, `${at}#status`],
     [c.nav_dl, `${at}#download`],
 ])}
@@ -243,12 +244,19 @@ ${guides[locale].map((guide) => guideLink(locale, guide)).join("\n")}
 </footer>`;
 };
 
-export const questions = (faq: readonly { q: string; a: string }[]) =>
+interface Question {
+    q: string;
+    a: string;
+    /** A page that says more, named at the end of the answer. */
+    link?: { text: string; url: string };
+}
+
+export const questions = (faq: readonly Question[]) =>
     faq
         .map(
-            ({ q, a }) => `<details>
+            ({ q, a, link }) => `<details>
 <summary>${inline(q)}</summary>
-<p>${inline(a)}</p>
+<p>${inline(a)}${link ? ` <a href="${link.url}">${escapeHtml(link.text)}</a>` : ""}</p>
 </details>`,
         )
         .join("\n");

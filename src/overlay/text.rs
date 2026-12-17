@@ -16,26 +16,34 @@ pub const BOLD: &[u8] = include_bytes!("../../assets/fonts/PlusJakartaSans-Bold.
 pub struct Caption {
     pub main: String,
     pub note: String,
-    /// It is a question: the bar carries a button for each answer.
-    pub ask: bool,
+    /// It is a question: the bar carries a button for each of these. The one
+    /// that stops first, the one that goes ahead last and nearest the edge.
+    pub answers: &'static [&'static str],
 }
 
-/// The answers to a question, as the buttons say them: the one that stops
-/// first, the one that goes ahead last and nearest the edge.
-pub const ANSWERS: [&str; 2] = ["Deny", "Allow"];
+/// The answers to whether something may be done.
+pub const ANSWERS: &[&str] = &["Deny", "Allow"];
+/// The answers to any other question that wants a yes or a no.
+pub const YES_OR_NO: &[&str] = &["No", "Yes"];
 
 impl Caption {
     pub fn new(main: impl Into<String>) -> Self {
         Self {
             main: main.into(),
             note: String::new(),
-            ask: false,
+            answers: &[],
         }
     }
 
-    /// Makes the caption a question with buttons to answer it.
+    /// Makes the caption ask whether something may be done, with buttons.
     pub fn with_answers(mut self) -> Self {
-        self.ask = true;
+        self.answers = ANSWERS;
+        self
+    }
+
+    /// The same for a question that is answered with yes or no.
+    pub fn with_yes_or_no(mut self) -> Self {
+        self.answers = YES_OR_NO;
         self
     }
 
@@ -58,7 +66,7 @@ pub struct Drawn {
     pub height: usize,
     pub main: Vec<u8>,
     pub note: Vec<u8>,
-    /// The labels of a question's buttons, in the order of [`ANSWERS`].
+    /// The labels of a question's buttons, in the order of [`Caption::answers`].
     pub choices: Vec<Label>,
 }
 
@@ -288,14 +296,11 @@ impl Typesetter {
         let (main_px, note_px) = (MAIN * scale, NOTE * scale);
         // A question's buttons stand beside the caption and take their
         // room from it.
-        let choices: Vec<Label> = if caption.ask {
-            ANSWERS
-                .iter()
-                .map(|answer| self.label(answer, scale))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let choices: Vec<Label> = caption
+            .answers
+            .iter()
+            .map(|answer| self.label(answer, scale))
+            .collect();
         let widths: Vec<f32> = choices
             .iter()
             .map(|label| label.width as f32 / scale)

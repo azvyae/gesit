@@ -4,6 +4,7 @@
 mod anthropic;
 pub mod catalog;
 mod claude_code;
+pub mod cloud;
 mod command;
 #[cfg(test)]
 pub mod fake;
@@ -298,6 +299,7 @@ impl Provider {
                 session: Default::default(),
                 no_usage: Default::default(),
             }),
+            ProviderConfig::GesitCloud {} => anyhow::bail!("Gesit Cloud does not think"),
             ProviderConfig::ClaudeCode {
                 bin,
                 model,

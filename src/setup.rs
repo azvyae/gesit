@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::config::{self, CohereSize, Config, Engine, ProviderConfig, QwenSize};
+use crate::config::{self, Config, Engine, ProviderConfig};
 use crate::edit::{self, Change};
-use crate::{cohere, parakeet, qwen, route, stt};
+use crate::stt::{self, Download};
+use crate::{route, system_stt};
 
 /// The application icon, written out by `gesit setup`. Linux only: the
 /// other systems want their own picture formats, which Gesit has none of
@@ -156,6 +157,68 @@ pub fn pick_provider(
     }
 }
 
+/// The provider that works here already, found the same way for every config.
+fn found_provider() -> &'static str {
+    pick_provider(
+        env_set("ANTHROPIC_API_KEY"),
+        which("ant").is_some(),
+        find_program("claude").is_some(),
+        crate::providers::harness::KNOWN
+            .iter()
+            .find(|known| find_program(known.bin).is_some())
+            .map(|known| known.id),
+    )
+}
+
+/// The provider a new config would start with, and its settings.
+pub fn first_provider() -> (&'static str, ProviderConfig) {
+    let name = found_provider();
+    let example = toml::from_str::<Config>(config::EXAMPLE).expect("a test parses it");
+    (name, example.providers[name].clone())
+}
+
+/// Writes down what [`Config::leave_hosted`] made of a config that named Gesit
+/// Cloud as its AI, so that it holds once something else is chosen. None when
+/// it did not have to; otherwise what to tell the user.
+pub fn settle_hosted(config: &Config) -> Result<Option<String>> {
+    settle_hosted_in(&config::config_path(), config)
+}
+
+fn settle_hosted_in(path: &Path, config: &Config) -> Result<Option<String>> {
+    let Some(hosted) = &config.hosted else {
+        return Ok(None);
+    };
+    let mut changes: Vec<(Vec<&str>, Change)> = Vec::new();
+    let example: toml::Table = config::EXAMPLE.parse()?;
+    if let Some(name) = hosted.added {
+        let rows = example["providers"][name].as_table();
+        for (key, value) in rows.into_iter().flatten() {
+            if let Some(value) = value.as_str() {
+                let path = vec!["providers", name, key.as_str()];
+                changes.push((path, Change::Text(value.to_string())));
+            }
+        }
+    }
+    let text = |value: &str| Change::Text(value.to_string());
+    changes.push((vec!["provider"], text(&hosted.provider)));
+    if hosted.quick {
+        changes.push((vec!["quick_provider"], Change::Remove));
+    }
+    if hosted.router {
+        changes.push((vec!["router", "kind"], text("remote")));
+    }
+    changes.push((vec!["cloud", "before"], Change::Remove));
+    let changes: Vec<(&[&str], Change)> = changes
+        .iter()
+        .map(|(path, change)| (path.as_slice(), change.clone()))
+        .collect();
+    edit::save_to(path, &changes)?;
+    Ok(Some(format!(
+        "Gesit Cloud no longer thinks or writes, it only makes quick decisions. Your own AI does the rest now: \u{201c}{}\u{201d}. Both are on the Model page of the settings.",
+        hosted.provider
+    )))
+}
+
 /// The example config with its provider line pointing at `provider`.
 pub fn starting_config(provider: &str) -> String {
     config::EXAMPLE.replacen(
@@ -284,6 +347,7 @@ pub fn mac_info(version: &str) -> String {
     <key>CFBundleVersion</key><string>{version}</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>Gesit listens for what you ask it to do.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Gesit turns what you say into text.</string>
 </dict>
 </plist>
 "#,
@@ -525,15 +589,7 @@ pub fn ensure_config() -> Result<Option<&'static str>> {
     if path.exists() {
         return Ok(None);
     }
-    let provider = pick_provider(
-        env_set("ANTHROPIC_API_KEY"),
-        which("ant").is_some(),
-        find_program("claude").is_some(),
-        crate::providers::harness::KNOWN
-            .iter()
-            .find(|known| find_program(known.bin).is_some())
-            .map(|known| known.id),
-    );
+    let provider = found_provider();
     if let Some(dir) = path.parent() {
         crate::private::folder(dir)?;
     }
@@ -541,92 +597,43 @@ pub fn ensure_config() -> Result<Option<&'static str>> {
     Ok(Some(provider))
 }
 
-/// A speech engine `gesit setup` can download.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Download {
-    Qwen(QwenSize),
-    Parakeet,
-    Cohere(CohereSize),
+/// Downloads an engine and the server that runs it, saying how much that is
+/// first and how far it has come. With `gpu` the server is the build for the
+/// graphics card.
+fn download(wanted: Download, gpu: bool) -> Result<()> {
+    println!(
+        "Downloading {} ({} MB), once...",
+        wanted.title(),
+        wanted.missing_bytes(gpu) / 1_000_000
+    );
+    let http = crate::providers::http_client()?;
+    let mut last = 0;
+    let report = |done: u64, total: u64| {
+        let tenth = (done * 10).checked_div(total).unwrap_or(0);
+        if tenth > last {
+            last = tenth;
+            println!("  {}%", tenth * 10);
+        }
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(wanted.install(&http, gpu, report))
 }
 
-/// The `gesit setup` flag that downloads a size of Qwen3-ASR.
-pub fn qwen_flag(size: QwenSize) -> &'static str {
-    match size {
-        QwenSize::Small => "--qwen",
-        QwenSize::Large => "--qwen-1.7b",
-    }
-}
-
-/// The `gesit setup` flag that downloads a size of Cohere Transcribe.
-pub fn cohere_flag(size: CohereSize) -> &'static str {
-    match size {
-        CohereSize::Nano => "--cohere",
-        CohereSize::Large => "--cohere-2b",
-    }
-}
-
-/// Downloads an engine and the server that runs it, and makes it the
-/// speech engine. The server is the build for the graphics card
-/// when the config asks for that.
+/// Downloads an engine where it is not here yet, and makes it the speech
+/// engine.
 pub fn fetch_engine(wanted: Download) -> Result<()> {
     let gpu = Config::load()?.voice.gpu;
-    let (engine, name, ready, bytes) = match wanted {
-        Download::Qwen(size) => (
-            Engine::Qwen,
-            qwen::title(size),
-            qwen::ready(size, gpu),
-            qwen::missing_bytes(size, gpu),
-        ),
-        Download::Parakeet => (
-            Engine::Parakeet,
-            "Parakeet",
-            parakeet::ready(gpu),
-            parakeet::missing_bytes(gpu),
-        ),
-        Download::Cohere(size) => (
-            Engine::Cohere,
-            cohere::title(size),
-            cohere::ready(size, gpu),
-            cohere::missing_bytes(size, gpu),
-        ),
-    };
-    if ready {
+    let name = wanted.title();
+    if wanted.ready(gpu) {
         println!("{name} is already here.");
     } else {
-        println!("Downloading {name} ({} MB), once...", bytes / 1_000_000);
-        let http = crate::providers::http_client()?;
-        let mut last = 0;
-        let report = |done: u64, total: u64| {
-            let tenth = (done * 10).checked_div(total).unwrap_or(0);
-            if tenth > last {
-                last = tenth;
-                println!("  {}%", tenth * 10);
-            }
-        };
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
-        match wanted {
-            Download::Qwen(size) => runtime.block_on(qwen::install(&http, size, gpu, report))?,
-            Download::Parakeet => runtime.block_on(parakeet::install(&http, gpu, report))?,
-            Download::Cohere(size) => {
-                runtime.block_on(cohere::install(&http, size, gpu, report))?
-            }
-        }
+        download(wanted, gpu)?;
     }
-    let mut changes: Vec<(&[&str], Change)> =
-        vec![(&["voice", "engine"], Change::Text(engine.key().into()))];
-    if let Download::Qwen(size) = wanted {
-        changes.push((&["voice", "qwen_model"], Change::Text(size.key().into())));
-    }
-    if let Download::Cohere(size) = wanted {
-        changes.push((&["voice", "cohere_model"], Change::Text(size.key().into())));
-    }
-    let config = edit::save(&changes)?;
+    let config = edit::save(&wanted.choice())?;
     println!("Speech to text: {name}, on this computer. Quit Gesit and open it again to use it.");
-    if engine == Engine::Cohere
-        && let Some(gap) = cohere::gap(&config.voice.languages())
-    {
+    if let Some(gap) = stt::gap(wanted.engine(), &config.voice.languages()) {
         println!("{gap}");
     }
     Ok(())
@@ -666,55 +673,36 @@ pub fn fetch_router() -> Result<()> {
     Ok(())
 }
 
-fn download_speech_model(config: &Config) -> Result<PathBuf> {
-    let http = crate::providers::http_client()?;
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(stt::ensure_model(&config.voice, &http, |size| {
-            let size = size.map_or(String::new(), |bytes| {
-                format!(" ({} MB)", bytes / 1_000_000)
-            });
-            println!("Downloading the speech model{size}, once...");
-        }))
-}
-
-/// Fetches the speech model now, so the first launch starts listening at
-/// once. Not fatal: Gesit fetches it itself the first time it listens.
+/// Fetches the speech engine Gesit starts with now, so the first launch
+/// starts listening at once. Not fatal: Gesit fetches it itself the first
+/// time it listens. Another engine in the config is larger and waits for the
+/// user to ask for it.
 fn fetch_speech_model(config: &Config) {
-    match config.voice.engine() {
-        Engine::Endpoint => println!("Speech to text: the speech server in the config"),
-        Engine::Qwen if qwen::ready(config.voice.qwen_model, false) => {
-            println!("Speech to text: {}", stt::engine_label(&config.voice))
-        }
-        Engine::Qwen => println!(
-            "Speech to text: {} is not downloaded yet. Run `gesit setup {}`, or use the settings window.",
-            qwen::title(config.voice.qwen_model),
-            qwen_flag(config.voice.qwen_model)
-        ),
-        Engine::Parakeet if parakeet::ready(false) => {
-            println!("Speech to text: {}", stt::engine_label(&config.voice))
-        }
-        Engine::Parakeet => println!(
-            "Speech to text: Parakeet is not downloaded yet. Run `gesit setup --parakeet`, or use the settings window."
-        ),
-        Engine::Cohere if cohere::ready(config.voice.cohere_model, false) => {
-            println!("Speech to text: {}", stt::engine_label(&config.voice))
-        }
-        Engine::Cohere => println!(
-            "Speech to text: {} is not downloaded yet. Run `gesit setup {}`, or use the settings window.",
-            cohere::title(config.voice.cohere_model),
-            cohere_flag(config.voice.cohere_model)
-        ),
-        Engine::Whisper if !stt::BUILT_IN => println!(
-            "Speech to text: this build has no Whisper; choose another speech engine in the settings window"
-        ),
-        Engine::Whisper => match download_speech_model(config) {
-            Ok(path) => println!("Speech model: {}", path.display()),
-            Err(e) => println!(
-                "Speech model not fetched ({e:#}). Gesit fetches it the first time it listens."
-            ),
-        },
+    let voice = &config.voice;
+    if let Some(was) = voice.retired() {
+        println!("{}", stt::retired_note(voice, was));
+    }
+    let label = stt::engine_label(voice);
+    let Some(wanted) = Download::of(voice) else {
+        println!("Speech to text: {label}");
+        return;
+    };
+    let name = wanted.title();
+    if wanted.ready(false) {
+        println!("Speech to text: {label}");
+    } else if !wanted.available(false) {
+        println!(
+            "Speech to text: {name} has no ready-made program for this computer; choose another speech engine in the settings window"
+        );
+    } else if wanted != Download::Parakeet {
+        println!(
+            "Speech to text: {name} is not downloaded yet. Run `gesit setup {}`, or use the settings window.",
+            wanted.flag()
+        );
+    } else if let Err(e) = download(wanted, voice.gpu) {
+        println!("{name} not fetched ({e:#}). Gesit fetches it the first time it listens.");
+    } else {
+        println!("Speech to text: {}", stt::engine_label(voice));
     }
 }
 
@@ -881,6 +869,7 @@ pub fn provider_check(config: &Config) -> Check {
             &format!("provider \"{name}\": {base_url} (no key needed)"),
             "",
         ),
+        ProviderConfig::GesitCloud {} => unreachable!("taken out when the config is read"),
         ProviderConfig::ClaudeCode { bin, .. } => check(
             find_program(bin).is_some(),
             true,
@@ -924,104 +913,95 @@ pub fn provider_check(config: &Config) -> Check {
 /// no way to it. Nothing stops working: the processor does the work.
 fn gpu_check(config: &Config) -> Option<Check> {
     let voice = &config.voice;
-    if !voice.gpu || voice.engine() == Engine::Endpoint {
-        return None;
-    }
-    let hint = match voice.engine() {
-        Engine::Whisper => {
-            "this build of Gesit has Whisper for the processor only: see Build in the README, or choose Qwen3-ASR, Parakeet or Cohere Transcribe"
-        }
-        _ => "download its build for the graphics card in the settings window, under Voice",
-    };
-    Some(check(
-        stt::gpu_in_reach(voice),
-        false,
-        "voice: speech to text on the graphics card",
-        hint,
-    ))
+    (voice.gpu && Download::of(voice).is_some()).then(|| {
+        check(
+            stt::gpu_in_reach(voice),
+            false,
+            "voice: speech to text on the graphics card",
+            "download its build for the graphics card in the settings window, under Voice",
+        )
+    })
 }
 
 /// Says so when the engine in use does not understand a language the user
 /// speaks.
 fn language_check(config: &Config) -> Option<Check> {
     let voice = &config.voice;
-    if voice.engine() != Engine::Cohere {
-        return None;
-    }
-    let gap = cohere::gap(&voice.languages());
+    let wanted = Download::of(voice)?;
+    let gap = stt::gap(wanted.engine(), &voice.languages())?;
     Some(check(
-        gap.is_none(),
         false,
-        &format!(
-            "voice: {} knows the languages you speak",
-            cohere::title(voice.cohere_model)
-        ),
-        &gap.map_or(String::new(), |gap| {
-            format!("{gap} Choose another speech engine in the settings window, under Voice")
-        }),
+        false,
+        &format!("voice: {} knows the languages you speak", wanted.title()),
+        &format!("{gap} Choose another speech engine in the settings window, under Voice"),
     ))
 }
 
 fn voice_check(config: &Config) -> Check {
-    match config.voice.engine() {
-        Engine::Endpoint => return check(true, false, "voice: a speech server is set", ""),
-        Engine::Qwen => {
-            let size = config.voice.qwen_model;
-            return check(
-                qwen::ready(size, false),
+    let voice = &config.voice;
+    let Some(wanted) = Download::of(voice) else {
+        return match voice.engine() {
+            Engine::System => check(
+                system_stt::OFFERED,
                 false,
-                &format!("voice: {}", qwen::title(size)),
-                &format!(
-                    "download it in the settings window, under Voice, or run `gesit setup {}`",
-                    qwen_flag(size)
-                ),
-            );
-        }
-        Engine::Parakeet => {
-            return check(
-                parakeet::ready(false),
-                false,
-                "voice: Parakeet",
-                "download it in the settings window, under Voice, or run `gesit setup --parakeet`",
-            );
-        }
-        Engine::Cohere => {
-            let size = config.voice.cohere_model;
-            return check(
-                cohere::ready(size, false),
-                false,
-                &format!("voice: {}", cohere::title(size)),
-                &format!(
-                    "download it in the settings window, under Voice, or run `gesit setup {}`",
-                    cohere_flag(size)
-                ),
-            );
-        }
-        Engine::Whisper if !stt::BUILT_IN => {
-            return check(
-                false,
-                false,
-                "voice: speech to text",
-                "this build has no Whisper: choose another speech engine in the settings window, or rebuild with the local-stt feature",
-            );
-        }
-        Engine::Whisper => {}
-    }
-    let name = &config.voice.model;
-    match stt::model(name) {
-        Ok(model) => check(
-            model.path.is_file(),
+                &format!("voice: {}", system_stt::TITLE),
+                "there is none on this system: choose another speech engine in the settings window, under Voice",
+            ),
+            _ => check(true, false, "voice: a speech server is set", ""),
+        };
+    };
+    let title = format!("voice: {}", wanted.title());
+    if !wanted.ready(false) && !wanted.available(false) {
+        return check(
             false,
-            &format!("voice: speech model {name}"),
-            "run `gesit setup` to download it (Gesit also fetches it the first time it listens)",
-        ),
-        Err(e) => check(false, false, "voice: speech model", &format!("{e:#}")),
+            false,
+            &title,
+            "it has no ready-made program for this computer: choose another speech engine in the settings window, under Voice",
+        );
     }
+    let later = if wanted == Download::Parakeet {
+        " (Gesit also fetches it the first time it listens)"
+    } else {
+        ""
+    };
+    check(
+        wanted.ready(false),
+        false,
+        &title,
+        &format!(
+            "download it in the settings window, under Voice, or run `gesit setup {}`{later}",
+            wanted.flag()
+        ),
+    )
 }
 
-/// Whether the local router can run, where it is asked for.
+/// Says where the Whisper models of an earlier Gesit are, if any.
+fn old_models_note() -> Option<Check> {
+    let (dir, bytes) = stt::old_models()?;
+    Some(check(
+        true,
+        false,
+        &format!(
+            "Whisper models in {} ({} MB) are no longer used: you can delete them",
+            dir.display(),
+            bytes / 1_000_000
+        ),
+        "",
+    ))
+}
+
+/// Whether what decides before the model can run, where it is asked for.
 fn router_check(config: &Config) -> Option<Check> {
     let router = &config.router;
+    if config.uses_cloud() {
+        let ready = crate::link::is_linked() && crate::link::has_agreed();
+        return Some(check(
+            ready,
+            false,
+            "Gesit Cloud's quick decisions: this computer is linked",
+            "connect it on the Model page of the settings, or run `gesit cloud connect`",
+        ));
+    }
     (router.kind == config::RouterKind::Local).then(|| {
         check(
             route::ready(router),
@@ -1143,6 +1123,7 @@ pub fn checks() -> Vec<Check> {
             checks.push(voice_check(config));
             checks.extend(language_check(config));
             checks.extend(gpu_check(config));
+            checks.extend(old_models_note());
             checks.extend(router_check(config));
         }
         Err(e) => checks.push(check(false, true, "config is valid", &format!("{e:#}"))),
@@ -1189,12 +1170,39 @@ mod tests {
             );
             language_check(&Config::parse(&text).unwrap())
         };
-        let lacking = with("engine = \"cohere\"\nlanguage = \"en,id\"").unwrap();
+        let lacking = with("engine = \"parakeet\"\nlanguage = \"en,id\"").unwrap();
         // A warning: the engine still runs.
         assert!(!lacking.ok && !lacking.required);
         assert!(lacking.hint.contains("Indonesian"), "{}", lacking.hint);
-        assert!(with("engine = \"cohere\"\nlanguage = \"en\"").unwrap().ok);
-        assert_eq!(with("engine = \"whisper\"\nlanguage = \"id\""), None);
+        assert_eq!(with("engine = \"parakeet\"\nlanguage = \"en\""), None);
+        assert_eq!(with("engine = \"fun-asr\"\nlanguage = \"en,id\""), None);
+        assert_eq!(with("engine = \"system\"\nlanguage = \"id\""), None);
+    }
+
+    #[test]
+    fn a_config_that_thought_with_gesit_cloud_is_put_in_order_once() {
+        let file = std::env::temp_dir().join(format!("gesit-settle-{}.toml", std::process::id()));
+        let was = "# mine\nprovider = \"gesit-cloud\" # hosted\n[cloud]\nbefore = \"own\"\n[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n[providers.own]\nkind = \"claude-code\"\nmodel = \"opus\"\n[voice]\nthreshold = 0.7 # quiet room\n[router]\nthreshold = 0.9\n";
+        std::fs::write(&file, was).unwrap();
+        let before = Config::parse(was).unwrap();
+        let told = settle_hosted_in(&file, &before).unwrap().unwrap();
+        assert!(told.contains("own"), "{told}");
+        let now = std::fs::read_to_string(&file).unwrap();
+        let after = Config::parse(&now).unwrap();
+        assert_eq!(after.provider, "own");
+        assert_eq!(after.router.kind, crate::config::RouterKind::Remote);
+        assert!(after.hosted.is_none(), "it is not told again");
+        assert_eq!(settle_hosted_in(&file, &after).unwrap(), None);
+        // Nothing else has changed.
+        for kept in [
+            "# mine",
+            "threshold = 0.7 # quiet room",
+            "threshold = 0.9",
+            "model = \"opus\"",
+        ] {
+            assert!(now.contains(kept), "{kept} is gone from:\n{now}");
+        }
+        std::fs::remove_file(file).unwrap();
     }
 
     #[cfg(target_os = "linux")]
@@ -1365,6 +1373,10 @@ mod tests {
         assert!(info.contains("<key>CFBundleShortVersionString</key><string>0.1.0</string>"));
         // Without this macOS ends a program that opens the microphone.
         assert!(info.contains("NSMicrophoneUsageDescription"));
+        // macOS ends a program that asks to recognise speech without it.
+        let key = "NSSpeechRecognitionUsageDescription";
+        assert!(info.contains(key));
+        assert!(include_str!("../packaging/Info.plist").contains(key));
     }
 
     #[test]

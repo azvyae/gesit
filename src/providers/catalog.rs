@@ -160,6 +160,7 @@ pub fn source(provider: &ProviderConfig) -> String {
             base_url.as_str(),
             api_key_env.as_deref().unwrap_or_default(),
         ],
+        ProviderConfig::GesitCloud {} => vec!["gesit-cloud"],
         ProviderConfig::ClaudeCode { .. } => vec!["claude-code"],
         ProviderConfig::Harness {
             cli, bin, command, ..
@@ -214,6 +215,7 @@ pub async fn models(provider: &ProviderConfig, http: &reqwest::Client) -> Result
                 Err(e) => return Err(e),
             }
         }
+        ProviderConfig::GesitCloud {} => bail!("Gesit Cloud does not think"),
         ProviderConfig::Command { .. } => bail!("a command has no list of models"),
     };
     if listed.is_empty() {

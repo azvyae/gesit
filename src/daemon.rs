@@ -15,13 +15,15 @@ use tokio::sync::{Notify, RwLock, watch};
 use tokio::task::JoinHandle;
 
 use crate::actions::{Action, shorten};
-use crate::agent::{self, Ctx, Event, Gate, TaskInput};
+use crate::agent::{self, AbortOnDrop, Ctx, Event, Gate, TaskInput, screen_list};
+use crate::calls::{self, Work};
 use crate::config::{Autonomy, Config, Pace};
+use crate::crossing::{Crossing, Step};
 use crate::desktop::Desktop;
 use crate::echo::{Cleaner, Reference};
 use crate::frames::FrameHub;
-use crate::hearing::{self, Board, Card, CardKind, Meeting, Scribe, Who};
-use crate::ipc::{ListenMode, Reply, Request, State};
+use crate::hearing::{self, Board, Card, CardKind, Help, Meeting, Scribe, Who};
+use crate::ipc::{ListenMode, Reply, Request, State, Want};
 use crate::live::{self, Clip, Next, Said, Takes, after_done};
 use crate::media;
 use crate::mic::Microphone;
@@ -30,10 +32,10 @@ use crate::overlay::{Caption, Overlay, Scene};
 use crate::pipe;
 use crate::prepared::{self, Shelf};
 use crate::prompt::SYSTEM;
-use crate::providers::{Provider, http_client};
+use crate::providers::{Provider, cloud, http_client};
 use crate::route::{self, Route, RouteState, Router};
 use crate::sense::Senses;
-use crate::stt::{self, How, Side, Stt};
+use crate::stt::{self, Stt};
 use crate::tray::{self, Activity, TrayCommand};
 use crate::voice::{Input, Manner, Vad, VadEvent, rms};
 use crate::wishes::{Control, Mode};
@@ -45,6 +47,10 @@ const REQUEST_WAIT: Duration = Duration::from_secs(10);
 /// How long the others have to be quiet before Gesit words an answer to
 /// them: half a question is not answered.
 const REPLY_PAUSE: Duration = Duration::from_millis(900);
+/// Something said that is no longer than this may be one of the words that
+/// were prepared for the window in front, which are done without asking
+/// anybody. In milliseconds of voice.
+const PREPARED_MS: u64 = 1800;
 /// The same for code, where a problem is rarely stated in one breath.
 const CODE_PAUSE: Duration = Duration::from_millis(2200);
 
@@ -54,6 +60,13 @@ const REFERENCE_RETRY: Duration = Duration::from_secs(10);
 /// Spoken requests that wait behind the running one. With one more the
 /// oldest is dropped: it is the one most likely out of date.
 const MOST_WAITING: usize = 3;
+
+/// How long the call of an AI app waits for what runs before it.
+const CALL_WAIT: Duration = Duration::from_secs(300);
+/// How long until it looks again whether that is over, unless it is told.
+const CALL_AGAIN: Duration = Duration::from_millis(500);
+/// The longest answer taken from a browser: a picture of a page.
+const BROWSER_ROOM: u64 = 32 << 20;
 
 /// What became of something that was said, for the log. Never the words.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -121,6 +134,26 @@ fn heard_line(ms: u64, fate: Fate) -> String {
 
 fn tell(ms: u64, fate: Fate) {
     log!("{}", heard_line(ms, fate));
+}
+
+/// What can make the words of something said matter before anybody else may
+/// hear it: Gesit's own checks come first, and nothing is sent that one of
+/// them would have settled here.
+struct WordsFirst<'a> {
+    /// Only what is said to Gesit by name is for it.
+    call_word: &'a str,
+    /// A question waits for a yes or a no.
+    asking: bool,
+    /// A request runs, which "stop" ends.
+    occupied: bool,
+    /// The microphone may be hearing the loudspeakers.
+    hears_computer: bool,
+}
+
+impl WordsFirst<'_> {
+    fn holds(&self) -> bool {
+        !self.call_word.is_empty() || self.asking || self.occupied || self.hears_computer
+    }
 }
 
 /// Whether this only asks to stop what is being done.
@@ -235,11 +268,16 @@ enum Settled {
     Told,
     /// Among people: talk, and no request.
     Talk(String),
+    /// The answer to the question of an AI app, if it ends there.
+    Answer(String),
+    /// The router took it for talk that is not for Gesit.
+    Ignored(String),
     /// A request that has to wait for the running one.
     Request(Wish),
     /// The router made it out to be this command: done once it is known that
-    /// nothing follows it. The request is what it is if that does not work.
-    Direct(String, Wish),
+    /// nothing follows it. The request is what it is if that does not work;
+    /// none while only the recording was understood so far.
+    Direct(String, Option<Wish>),
 }
 
 /// Something asked for by voice.
@@ -257,13 +295,32 @@ impl Wish {
             writing: false,
         }
     }
+
+    fn is_empty(&self) -> bool {
+        agent::normalize(&self.text).len() < 2
+    }
 }
 
 /// What the router made of an utterance, and which one that was.
 struct Routed {
     take: u64,
-    text: String,
+    /// None for a command that was made out of the recording, before the
+    /// words were.
+    text: Option<String>,
     route: Route,
+}
+
+/// Stops a call of an AI app that nobody waits for any more.
+struct StopOnDrop {
+    daemon: Arc<Daemon>,
+    generation: u64,
+}
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        let (daemon, generation) = (self.daemon.clone(), self.generation);
+        tokio::spawn(async move { daemon.stop_generation(generation).await });
+    }
 }
 
 struct Current {
@@ -299,15 +356,6 @@ impl Ears {
     /// Lines are shown on the bar, as they were said or translated.
     fn shows(&self) -> bool {
         self.captions || !self.translate.is_empty()
-    }
-}
-
-/// Stops a helper task when what it helps is over.
-struct AbortOnDrop(JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 
@@ -351,6 +399,8 @@ pub struct Daemon {
     /// The speech engine, shared by the microphone and the computer's
     /// sound. It is let go when neither is listened to.
     engine: tokio::sync::Mutex<Weak<Stt>>,
+    /// The speech engine is being downloaded: the bytes so far and all.
+    fetching: Mutex<Option<(u64, u64)>>,
     /// The model at work on captions and notes; made when first needed.
     scribe: Mutex<Option<Arc<Scribe>>>,
     /// Lines waiting to be translated.
@@ -371,6 +421,9 @@ pub struct Daemon {
     helping: AtomicU64,
     /// Counts the questions about code of one sitting.
     code_turn: AtomicU64,
+    /// What the user said it is about, with what the file or the folder they
+    /// named has to say. For the models that help, and nobody else.
+    about: Mutex<String>,
     /// Code is being written for what was heard, and more was heard since.
     coding: AtomicBool,
     code_again: AtomicBool,
@@ -391,6 +444,15 @@ pub struct Daemon {
     router: Mutex<Option<Arc<dyn Router>>>,
     /// It was started, or is being started.
     router_started: AtomicBool,
+    /// Held by the call of an AI app that is being carried out; others wait
+    /// in line. It keeps the frame the last one ended with.
+    calls: Arc<tokio::sync::Mutex<Option<Arc<crate::frames::Frame>>>>,
+    /// Nothing runs any more: a call that waits for that may go on.
+    freed: Notify,
+    /// Counts how often the user stopped everything.
+    stops: watch::Sender<u64>,
+    /// The user was told that the credits for Gesit Cloud have run out.
+    told_out: AtomicBool,
 }
 
 /// What a finished spoken request leaves on screen: title, body, and
@@ -424,6 +486,10 @@ fn notify_briefly(title: &str, body: &str) {
 }
 
 fn send_notification(title: &str, body: &str, transient: bool) {
+    // A test must not write on the desktop of who runs it.
+    if cfg!(test) {
+        return;
+    }
     crate::os::notify(title, body, transient);
 }
 
@@ -433,6 +499,8 @@ pub async fn run() -> Result<()> {
     for file in [
         crate::config::config_path(),
         crate::config::env_path(),
+        crate::link::token_path(),
+        crate::link::agreed_path(),
         crate::memory::path(),
     ] {
         crate::private::close(&file);
@@ -466,14 +534,6 @@ pub async fn run() -> Result<()> {
     };
     let (control_tx, mut control_rx) = unbounded_channel();
     let (translate_tx, translate_rx) = unbounded_channel();
-    let ears = Ears::new(&config.hearing);
-    let fast = config.voice.pace == Pace::Fast;
-    let board = Board {
-        transcript: config.hearing.transcript,
-        replies: config.hearing.reply,
-        language: config.hearing.meeting_language.trim().to_string(),
-        ..Board::default()
-    };
     let ctx = Arc::new(Ctx {
         config,
         provider,
@@ -481,6 +541,11 @@ pub async fn run() -> Result<()> {
         desktop: RwLock::new(None),
         auto_approve: AtomicBool::new(auto),
         pending_confirm: Mutex::new(None),
+        pending_answer: Mutex::new(None),
+        caller: Default::default(),
+        companions: Default::default(),
+        #[cfg(test)]
+        pretend: Default::default(),
         task_seq: AtomicU64::new(0),
         recent: Mutex::new(VecDeque::new()),
         world: crate::context::World::Real,
@@ -496,49 +561,16 @@ pub async fn run() -> Result<()> {
         pad: Default::default(),
         watch: Default::default(),
         desk: Default::default(),
+        trail: Default::default(),
     });
-    let daemon = Arc::new(Daemon {
-        ctx: ctx.clone(),
+    let told_out = told_out_file().exists();
+    let daemon = Arc::new(Daemon::new(
+        ctx.clone(),
         http,
-        tray: Mutex::new(None),
-        current: Mutex::new(None),
-        generation: AtomicU64::new(0),
-        listening: AtomicBool::new(false),
-        wants_listening: AtomicBool::new(false),
-        locked: AtomicBool::new(false),
-        greeted: AtomicBool::new(false),
-        listener: Mutex::new(None),
-        connecting: tokio::sync::Mutex::new(()),
         overlay,
-        speaking: AtomicBool::new(false),
-        question: Mutex::new(String::new()),
-        trouble: Mutex::new(String::new()),
-        restart: AtomicBool::new(false),
-        quit: Notify::new(),
-        ears: Mutex::new(ears),
-        computer: Mutex::new(None),
-        computer_sounding: AtomicBool::new(false),
-        computer_busy: AtomicU64::new(0),
-        engine: tokio::sync::Mutex::new(Weak::new()),
-        scribe: Mutex::new(None),
-        to_translate: translate_tx,
-        answer_until: Mutex::new(None),
-        board: Mutex::new(board),
-        panel: Mutex::new(None),
-        coach: Mutex::new(None),
-        heard_seq: AtomicU64::new(0),
-        helping: AtomicU64::new(0),
-        code_turn: AtomicU64::new(0),
-        coding: AtomicBool::new(false),
-        code_again: AtomicBool::new(false),
-        fast: AtomicBool::new(fast),
-        help_failed: AtomicBool::new(false),
-        waiting: Mutex::new(VecDeque::new()),
-        turn: tokio::sync::Mutex::new(()),
-        next: Notify::new(),
-        router: Mutex::new(None),
-        router_started: AtomicBool::new(false),
-    });
+        translate_tx,
+        told_out,
+    ));
     {
         let daemon = daemon.clone();
         tokio::spawn(async move {
@@ -568,6 +600,9 @@ pub async fn run() -> Result<()> {
         let ctx = ctx.clone();
         tokio::spawn(async move { ctx.provider.prewarm(SYSTEM).await });
     }
+    tell_of_retired_engine(&daemon.ctx.config.voice);
+    tell_of_hosted(&daemon.ctx.config);
+    daemon.write_device();
     // A speech server left by the Gesit before this one is used again when
     // this one listens with the same engine, and stopped now when not.
     {
@@ -692,6 +727,72 @@ async fn terminated() {
 }
 
 impl Daemon {
+    fn new(
+        ctx: Arc<Ctx>,
+        http: reqwest::Client,
+        overlay: Overlay,
+        to_translate: UnboundedSender<String>,
+        told_out: bool,
+    ) -> Self {
+        let ears = Ears::new(&ctx.config.hearing);
+        let fast = ctx.config.voice.pace == Pace::Fast;
+        let board = Board {
+            transcript: ctx.config.hearing.transcript,
+            replies: ctx.config.hearing.reply,
+            language: ctx.config.hearing.meeting_language.trim().to_string(),
+            on_top: ctx.config.hearing.panel_on_top,
+            ..Board::default()
+        };
+        Self {
+            ctx,
+            http,
+            tray: Mutex::new(None),
+            current: Mutex::new(None),
+            generation: AtomicU64::new(0),
+            listening: AtomicBool::new(false),
+            wants_listening: AtomicBool::new(false),
+            locked: AtomicBool::new(false),
+            greeted: AtomicBool::new(false),
+            listener: Mutex::new(None),
+            connecting: tokio::sync::Mutex::new(()),
+            overlay,
+            speaking: AtomicBool::new(false),
+            question: Mutex::new(String::new()),
+            trouble: Mutex::new(String::new()),
+            restart: AtomicBool::new(false),
+            quit: Notify::new(),
+            ears: Mutex::new(ears),
+            computer: Mutex::new(None),
+            computer_sounding: AtomicBool::new(false),
+            computer_busy: AtomicU64::new(0),
+            engine: tokio::sync::Mutex::new(Weak::new()),
+            fetching: Mutex::new(None),
+            scribe: Mutex::new(None),
+            to_translate,
+            answer_until: Mutex::new(None),
+            board: Mutex::new(board),
+            panel: Mutex::new(None),
+            coach: Mutex::new(None),
+            heard_seq: AtomicU64::new(0),
+            helping: AtomicU64::new(0),
+            code_turn: AtomicU64::new(0),
+            about: Mutex::new(String::new()),
+            coding: AtomicBool::new(false),
+            code_again: AtomicBool::new(false),
+            fast: AtomicBool::new(fast),
+            help_failed: AtomicBool::new(false),
+            waiting: Mutex::new(VecDeque::new()),
+            turn: tokio::sync::Mutex::new(()),
+            next: Notify::new(),
+            router: Mutex::new(None),
+            router_started: AtomicBool::new(false),
+            calls: Default::default(),
+            freed: Notify::new(),
+            stops: watch::channel(0).0,
+            told_out: AtomicBool::new(told_out),
+        }
+    }
+
     // --- Tray ---------------------------------------------------------------
 
     async fn start_tray(&self, commands: UnboundedSender<TrayCommand>) {
@@ -708,7 +809,7 @@ impl Daemon {
     }
 
     fn activity(&self) -> Activity {
-        if self.ctx.pending_confirm.lock().unwrap().is_some() {
+        if self.ctx.is_waiting() {
             Activity::Asking
         } else if self.current.lock().unwrap().is_some() {
             Activity::Working
@@ -818,11 +919,12 @@ impl Daemon {
                     format!("Captions are translated into {language}.")
                 }
             }
-            Control::Meeting(true) => self.set_mode(Mode::Meeting)?,
-            Control::Meeting(false) if self.mode() == Mode::Meeting => {
+            // As it was asked for while a meeting was a mode of its own.
+            Control::Meeting(true) => self.set_mode(Mode::Assist)?,
+            Control::Meeting(false) if self.mode() == Mode::Assist => {
                 self.set_mode(Mode::Assistant)?
             }
-            Control::Meeting(false) => "Meeting mode is not on.".to_string(),
+            Control::Meeting(false) => "Assist is not on.".to_string(),
             Control::Mode(mode) => self.set_mode(mode)?,
             Control::Replies(replies) => {
                 let mut board = self.board.lock().unwrap();
@@ -830,12 +932,14 @@ impl Daemon {
                 board.touch();
                 match replies {
                     crate::config::Replies::Suggest => {
-                        "In a meeting I suggest what you can answer, and word what you say."
+                        "In Assist I show what helps as you go, and word what you say."
                     }
                     crate::config::Replies::Translate => {
-                        "In a meeting I word what you say or type, and suggest nothing."
+                        "In Assist I word what you say or type, and help with the rest when you ask."
                     }
-                    crate::config::Replies::Off => "In a meeting I only write down what is said.",
+                    crate::config::Replies::Off => {
+                        "In Assist I write down what is said, and help only when you ask."
+                    }
                 }
                 .to_string()
             }
@@ -859,6 +963,18 @@ impl Daemon {
                 board.language = language.clone();
                 board.touch();
                 format!("Meetings are held in {language}.")
+            }
+            Control::Context { about, path } => self.set_context(about, path).await?,
+            Control::PanelOnTop(on) => {
+                let mut board = self.board.lock().unwrap();
+                board.on_top = on;
+                board.touch();
+                if on {
+                    "The panel stays above the other windows."
+                } else {
+                    "The panel is a window like any other."
+                }
+                .to_string()
             }
             Control::Pace(pace) => {
                 self.fast.store(pace == Pace::Fast, Ordering::Relaxed);
@@ -934,17 +1050,22 @@ impl Daemon {
         if let Some(stt) = held.upgrade() {
             return Ok(stt);
         }
-        // The first time, the speech model has to be fetched.
-        let stt = Stt::open(&self.ctx.config.voice, &self.http, true, |size| {
-            let size = size.map_or(String::new(), |bytes| {
-                format!(" ({} MB)", bytes / 1_000_000)
-            });
-            notify(
-                "Gesit is getting its speech model",
-                &format!("A one-time download{size}. It starts listening when that is done."),
-            );
+        // The first time, the engine Gesit starts with has to be fetched.
+        let opened = Stt::open(&self.ctx.config.voice, &self.http, true, |done, total| {
+            if done == 0 {
+                notify(
+                    "Gesit is getting its speech model",
+                    &format!(
+                        "A one-time download ({} MB). It starts listening when that is done.",
+                        total / 1_000_000
+                    ),
+                );
+            }
+            *self.fetching.lock().unwrap() = Some((done, total));
         })
-        .await?;
+        .await;
+        *self.fetching.lock().unwrap() = None;
+        let stt = opened?;
         let stt = Arc::new(stt);
         *held = Arc::downgrade(&stt);
         Ok(stt)
@@ -1036,8 +1157,7 @@ impl Daemon {
                 }
             }
             let started = Instant::now();
-            let how = How::plain(Side::Computer);
-            let result = stt.transcribe(&voice, audio, how).await;
+            let result = stt.transcribe(&voice, audio, None).await;
             self.computer_busy.fetch_sub(1, Ordering::Relaxed);
             match result {
                 Ok(text) => {
@@ -1072,10 +1192,8 @@ impl Daemon {
         if mode.among_people() {
             self.board.lock().unwrap().heard(who == Who::Mic, text);
         }
-        match mode {
-            Mode::Meeting => self.help_in_meeting(who, text),
-            Mode::Coding if who == Who::Computer => self.help_with_code(String::new(), false),
-            _ => {}
+        if mode == Mode::Assist {
+            self.help_along(who, text);
         }
         if !shows && !(translates && mode.among_people()) {
             return;
@@ -1101,7 +1219,7 @@ impl Daemon {
         let busy = answering
             || self.speaking.load(Ordering::Relaxed)
             || self.current.lock().unwrap().is_some()
-            || self.ctx.pending_confirm.lock().unwrap().is_some();
+            || self.ctx.is_waiting();
         if !busy {
             self.overlay.say(Scene::Caption, caption);
         }
@@ -1183,14 +1301,56 @@ impl Daemon {
         }
     }
 
-    /// Meeting mode: everything said is written down as it is said, the
-    /// panel helps the user answer, and Gesit acts only when called.
-    fn start_meeting(self: &Arc<Self>) -> Result<String> {
+    /// Takes in what the user wants help with: their own words, and a file or
+    /// a folder to read. It holds until it is changed or Gesit ends, and it is
+    /// only ever set by the user, never by a model.
+    async fn set_context(&self, about: String, path: String) -> Result<String> {
+        let (about, path) = (about.trim().to_string(), path.trim().to_string());
+        let mut whole = shorten(&about, hearing::QUICK_ABOUT);
+        let mut shown = path.clone();
+        if !path.is_empty() {
+            let home = self.ctx.world.home();
+            let read = tokio::task::spawn_blocking(move || {
+                let file = crate::context::whole_path(&home, &path);
+                crate::context::about(&home, &file, hearing::CODE_ABOUT)
+                    .map(|text| (crate::context::short_path(&home, &file), text))
+            });
+            let text;
+            (shown, text) = read.await??;
+            whole = format!("{whole}\n\n{text}").trim().to_string();
+        }
+        *self.about.lock().unwrap() = whole.clone();
+        {
+            let mut board = self.board.lock().unwrap();
+            (board.about, board.path) = (about, shown.clone());
+            board.touch();
+        }
+        if self.mode() == Mode::Assist {
+            self.tell_helpers(&whole).await;
+        }
+        Ok(match (whole.is_empty(), shown.is_empty()) {
+            (true, _) => "Nothing is set to go by.".into(),
+            (_, true) => "I go by that now.".into(),
+            _ => format!("I read {shown} and go by it now."),
+        })
+    }
+
+    /// Gives the models that help what the user said it is about.
+    async fn tell_helpers(&self, about: &str) {
+        if let Ok(scribe) = self.scribe() {
+            scribe.is_about(&shorten(about, hearing::QUICK_ABOUT)).await;
+        }
+        if let Ok(coach) = self.coach() {
+            coach.is_about(&shorten(about, hearing::CODE_ABOUT)).await;
+        }
+    }
+
+    /// Assist: everything said is written down as it is said, the panel helps
+    /// with it and with the code on the screen, and Gesit acts only when
+    /// called.
+    fn start_assist(self: &Arc<Self>) -> Result<String> {
         let file = {
             let mut ears = self.ears.lock().unwrap();
-            if ears.meeting.is_some() {
-                return Ok("Meeting mode is already on.".into());
-            }
             let dir = self.ctx.world.home().join("Documents").join("Gesit");
             let meeting = Meeting::start(&dir, &crate::context::stamp())?;
             let file = meeting.file.display().to_string();
@@ -1200,59 +1360,30 @@ impl Daemon {
             ears.computer |= Microphone::HEARS_COMPUTER;
             file
         };
-        log!("meeting mode is on");
-        self.among_people(Mode::Meeting, file);
-        // The quick model is started now, so the first reply does not wait
-        // for it.
-        if let Ok(scribe) = self.scribe() {
-            tokio::spawn(async move { scribe.warm(hearing::QUICK).await });
-        }
-        let call = self.call_word();
-        let language = self.board.lock().unwrap().language.clone();
-        Ok(format!(
-            "Meeting mode is on: I write down what is said and help you answer in {language}. Say \"{call}\" first to ask me to do something."
-        ))
-    }
-
-    /// Coding mode: Gesit follows the talk and the screen, and the panel
-    /// shows the code to write. It acts only when called.
-    fn start_coding(self: &Arc<Self>) -> String {
-        self.ears.lock().unwrap().computer |= Microphone::HEARS_COMPUTER;
-        log!("coding mode is on");
-        self.among_people(Mode::Coding, String::new());
+        log!("assist is on");
+        self.among_people(Mode::Assist, file);
         self.code_turn.store(0, Ordering::Relaxed);
         self.coding.store(false, Ordering::Relaxed);
         self.code_again.store(false, Ordering::Relaxed);
+        // The quick model is started now, so the first help does not wait
+        // for it. The one for code is started when there is code to write.
         let daemon = self.clone();
         tokio::spawn(async move {
-            daemon.ensure_desktop().await;
-            if let Ok(coach) = daemon.coach() {
-                coach.warm(hearing::CODE).await;
+            let about = daemon.about.lock().unwrap().clone();
+            daemon.tell_helpers(&about).await;
+            if let Ok(scribe) = daemon.scribe() {
+                scribe.warm().await;
             }
+            daemon.ensure_desktop().await;
         });
         let call = self.call_word();
-        format!(
-            "Coding mode is on: I follow the talk and your screen and show the code to write. Say \"{call}\" first to ask me to do something."
-        )
+        Ok(format!(
+            "Assist is on: I follow the talk and your screen, show what helps, and write down what is said. Say \"{call}\" first to ask me to do something."
+        ))
     }
 
-    fn end_coding(self: &Arc<Self>) -> String {
-        {
-            let mut ears = self.ears.lock().unwrap();
-            let usual = Ears::new(&self.ctx.config.hearing);
-            ears.computer = usual.computer || ears.shows();
-        }
-        self.ctx.in_meeting.store(false, Ordering::Relaxed);
-        log!("coding mode is off");
-        if let Some(coach) = self.coach.lock().unwrap().clone() {
-            tokio::spawn(async move { coach.rest().await });
-        }
-        self.restart_if_asked();
-        "Coding mode is off.".into()
-    }
-
-    /// What every mode among people starts with: talk is no longer a
-    /// request, and the panel starts empty.
+    /// What a mode among people starts with: talk is no longer a request, and
+    /// the panel starts empty.
     fn among_people(&self, mode: Mode, file: String) {
         if self.ctx.set_live(None) {
             self.ctx.live_ended.notify_one();
@@ -1266,6 +1397,7 @@ impl Daemon {
         board.mode = mode;
         board.lines.clear();
         board.card = None;
+        board.now.clear();
         board.busy = false;
         board.trouble.clear();
         board.call = call;
@@ -1284,11 +1416,13 @@ impl Daemon {
             if mode.among_people() {
                 self.open_panel();
             }
-            return Ok(format!("{} mode is already on.", mode.label()));
+            return Ok(match mode {
+                Mode::Assist => "Assist is already on.".into(),
+                Mode::Assistant => "What you say is a request already.".into(),
+            });
         }
         let left = match old {
-            Mode::Meeting => self.end_meeting(),
-            Mode::Coding => self.end_coding(),
+            Mode::Assist => self.end_assist(),
             Mode::Assistant => String::new(),
         };
         {
@@ -1296,14 +1430,14 @@ impl Daemon {
             board.mode = Mode::Assistant;
             board.lines.clear();
             board.card = None;
+            board.now.clear();
             board.busy = false;
             board.trouble.clear();
             board.file.clear();
             board.touch();
         }
         let said = match mode {
-            Mode::Meeting => self.start_meeting()?,
-            Mode::Coding => self.start_coding(),
+            Mode::Assist => self.start_assist()?,
             Mode::Assistant => {
                 return Ok(format!("{left} What you say is a request again."));
             }
@@ -1320,6 +1454,9 @@ impl Daemon {
 
     /// Opens the panel, or brings it to the front when it is open.
     fn open_panel(&self) {
+        if cfg!(test) {
+            return;
+        }
         let mut panel = self.panel.lock().unwrap();
         if let Some(child) = &mut *panel
             && matches!(child.try_wait(), Ok(None))
@@ -1417,21 +1554,22 @@ impl Daemon {
         }
     }
 
-    /// A line was heard in a meeting: the user's own is put into the
-    /// meeting's language, and the others' gets an answer suggested.
-    fn help_in_meeting(self: &Arc<Self>, who: Who, text: &str) {
+    /// A line was heard while Assist is on: the user's own is put into the
+    /// language the talk is held in, and the others' gets what helps with it.
+    fn help_along(self: &Arc<Self>, who: Who, text: &str) {
         let replies = self.board.lock().unwrap().replies;
         match (replies, who) {
             (crate::config::Replies::Off, _) => {}
-            (_, Who::Mic) => self.word(text.to_string(), false),
-            (crate::config::Replies::Suggest, Who::Computer) => self.suggest(false),
+            (_, Who::Mic) => self.word(text.to_string()),
+            (crate::config::Replies::Suggest, Who::Computer) => {
+                self.help(Want::Best, String::new(), false);
+            }
             (crate::config::Replies::Translate, Who::Computer) => {}
         }
     }
 
-    /// Words what the user wants to say in the meeting's language. `typed`
-    /// is on purpose: it gets its card even when it was fine as it was.
-    fn word(self: &Arc<Self>, text: String, typed: bool) {
+    /// Words what the user said in the language the talk is held in.
+    fn word(self: &Arc<Self>, text: String) {
         // Whoever is speaking now needs no answer suggested to what came
         // before.
         self.heard_seq.fetch_add(1, Ordering::Relaxed);
@@ -1443,24 +1581,20 @@ impl Daemon {
                 Ok(scribe) => scribe.say(&text, &language, &own).await,
                 Err(e) => Err(e),
             };
-            let result = result.map(|card| {
-                card.or_else(|| {
-                    typed.then(|| Card {
-                        kind: CardKind::Say,
-                        text: text.trim().to_string(),
-                        ..Card::default()
-                    })
-                })
-            });
             daemon.busy(false);
             daemon.helped(result, "");
         });
     }
 
-    /// Suggests what the user can answer to what was said last. `asked`:
-    /// the user clicked for it, so it does not wait for a pause and says
-    /// so when there is nothing to answer.
-    fn suggest(self: &Arc<Self>, asked: bool) {
+    /// Helps with what was said last, or with what the user `typed`. The quick
+    /// model says what fits; code is worked out by the one that does
+    /// everything. `asked`: it was clicked or typed, so it does not wait for a
+    /// pause and says so when there is nothing to help with.
+    fn help(self: &Arc<Self>, want: Want, typed: String, asked: bool) {
+        if want == Want::Code {
+            self.help_with_code(typed, String::new(), asked);
+            return;
+        }
         let seq = self.heard_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let daemon = self.clone();
         tokio::spawn(async move {
@@ -1468,30 +1602,61 @@ impl Daemon {
                 return;
             }
             let talk = daemon.ctx.heard.lock().unwrap().talk(hearing::TALK_ROOM);
-            if talk.is_empty() {
-                if asked {
-                    daemon.helped(Ok(None), "Nothing was said yet.");
+            if talk.is_empty() && typed.is_empty() {
+                // Nothing was said, but the screen may show something.
+                match want {
+                    Want::Best if asked => daemon.help_with_code(typed, String::new(), true),
+                    _ if asked => daemon.helped(Ok(None), "Nothing was said yet."),
+                    _ => {}
                 }
                 return;
             }
             let (language, own) = daemon.languages();
             daemon.busy(true);
             let result = match daemon.scribe() {
-                Ok(scribe) => scribe.reply(&talk, &language, &own).await,
+                Ok(scribe) => match want {
+                    Want::Reply => scribe.reply(&talk, &language, &own).await.map(only_card),
+                    Want::Plain => scribe.plain(&talk, &language, &own).await.map(only_card),
+                    Want::Best | Want::Code => scribe.help(&talk, &typed, &language, &own).await,
+                },
                 Err(e) => Err(e),
             };
             daemon.busy(false);
             // Meanwhile the talk went on, or the user spoke: an answer to
             // what is past would only be in the way.
-            if !asked && daemon.heard_seq.load(Ordering::Relaxed) != seq && result.is_ok() {
+            let late = !asked && daemon.heard_seq.load(Ordering::Relaxed) != seq;
+            if daemon.mode() != Mode::Assist || (late && result.is_ok()) {
                 return;
             }
-            let nothing = if asked {
-                "Nothing seems to need an answer from you right now."
-            } else {
-                ""
+            let Help { now, card, code } = match result {
+                Ok(help) => help,
+                Err(e) => return daemon.helped(Err(e), ""),
             };
-            daemon.helped(result, nothing);
+            if !now.is_empty() {
+                let mut board = daemon.board.lock().unwrap();
+                board.now = now;
+                board.touch();
+            }
+            let on_screen = want == Want::Best && asked && typed.is_empty();
+            if !code.is_empty() || (card.is_none() && on_screen) {
+                daemon.help_with_code(typed, code, asked);
+                return;
+            }
+            // Typed on purpose: it gets its card even when it was fine as it
+            // was.
+            let card = card.or_else(|| {
+                (!typed.is_empty()).then(|| Card {
+                    kind: CardKind::Say,
+                    text: typed,
+                    ..Card::default()
+                })
+            });
+            let nothing = match (asked, want) {
+                (false, _) => "",
+                (_, Want::Reply) => "Nothing seems to need an answer from you right now.",
+                _ => "There is nothing to help with right now.",
+            };
+            daemon.helped(Ok(card), nothing);
         });
     }
 
@@ -1509,9 +1674,10 @@ impl Daemon {
     }
 
     /// Works out the code to write from the talk, the screen and what the
-    /// user typed. Not `asked`: it follows from what was heard, waits for
-    /// a pause, and only one such answer is worked on at a time.
-    fn help_with_code(self: &Arc<Self>, question: String, asked: bool) {
+    /// user typed. `problem` is what it was made out to be, for the card. Not
+    /// `asked`: it follows from what was heard, waits for a pause, and only
+    /// one such answer is worked on at a time.
+    fn help_with_code(self: &Arc<Self>, question: String, problem: String, asked: bool) {
         let seq = self.heard_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let daemon = self.clone();
         tokio::spawn(async move {
@@ -1542,37 +1708,49 @@ impl Daemon {
                 result
             };
             let nothing = if asked {
-                "I see nothing to solve yet: nothing was asked, and the screen shows no problem."
+                "I see nothing to help with yet: nothing was asked, and the screen shows no problem."
             } else {
                 ""
             };
-            // Left coding mode meanwhile: the answer has nowhere to go.
-            if daemon.mode() == Mode::Coding {
+            let result = result.map(|card| {
+                card.map(|mut card| {
+                    if !problem.is_empty() {
+                        card.about = problem;
+                    }
+                    card
+                })
+            });
+            // Left Assist meanwhile: the answer has nowhere to go.
+            if daemon.mode() == Mode::Assist {
                 daemon.helped(result, nothing);
             }
             if !asked {
                 daemon.coding.store(false, Ordering::Relaxed);
-                if daemon.code_again.swap(false, Ordering::Relaxed) && daemon.mode() == Mode::Coding
+                if daemon.code_again.swap(false, Ordering::Relaxed) && daemon.mode() == Mode::Assist
                 {
-                    daemon.help_with_code(String::new(), false);
+                    daemon.help_with_code(String::new(), String::new(), false);
                 }
             }
         });
     }
 
     /// Something typed into the panel. Among people it is what the user
-    /// wants to say, or their question about the code, unless it calls
-    /// Gesit by name; otherwise it is a request like a spoken one.
+    /// wants to say, or a question, unless it calls Gesit by name; otherwise
+    /// it is a request like a spoken one.
     async fn told(self: &Arc<Self>, text: String) -> Reply {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Reply::Error("nothing was typed".into());
         }
+        // A question waits for these words.
+        if self.reply(Some(text.clone())) {
+            self.refresh_tray().await;
+            return Reply::Done("answered".into());
+        }
         if self.locked.load(Ordering::Relaxed) {
             return Reply::Error("the screen is locked".into());
         }
-        let mode = self.mode();
-        let request = if mode.among_people() {
+        let request = if self.mode().among_people() {
             let call = self.call_word();
             (!call.is_empty())
                 .then(|| stt::addressed(&text, &call))
@@ -1591,37 +1769,30 @@ impl Daemon {
             self.start_task(input, Gate::Go, None).await;
             return Reply::Done("on it".into());
         }
-        match mode {
-            Mode::Coding => self.help_with_code(text, true),
-            _ => self.word(text, true),
-        }
+        self.help(Want::Best, text, true);
         Reply::Done("working on it".into())
     }
 
     /// Help asked for with a click.
-    fn help_now(self: &Arc<Self>) -> Reply {
+    fn help_now(self: &Arc<Self>, want: Want) -> Reply {
         if self.locked.load(Ordering::Relaxed) {
             return Reply::Error("the screen is locked".into());
         }
-        match self.mode() {
-            Mode::Meeting => self.suggest(true),
-            Mode::Coding => self.help_with_code(String::new(), true),
-            Mode::Assistant => {
-                return Reply::Error(
-                    "that is for meeting and coding mode: in assistant mode, say or type what you want done"
-                        .into(),
-                );
-            }
+        if self.mode() != Mode::Assist {
+            return Reply::Error(
+                "that is for Assist, which is off: say or type what you want done".into(),
+            );
         }
+        self.help(want, String::new(), true);
         Reply::Done("working on it".into())
     }
 
-    /// Ends the meeting and has its notes written.
-    fn end_meeting(self: &Arc<Self>) -> String {
+    /// Leaves Assist and has the notes of what was said written.
+    fn end_assist(self: &Arc<Self>) -> String {
         let meeting = {
             let mut ears = self.ears.lock().unwrap();
             let Some(meeting) = ears.meeting.take() else {
-                return "Meeting mode is not on.".into();
+                return "Assist is not on.".into();
             };
             // Back to what the settings say.
             let usual = Ears::new(&self.ctx.config.hearing);
@@ -1629,12 +1800,16 @@ impl Daemon {
             meeting
         };
         self.ctx.in_meeting.store(false, Ordering::Relaxed);
-        log!("meeting mode is off");
+        log!("assist is off");
+        // The model for code is not asked for a while.
+        if let Some(coach) = self.coach.lock().unwrap().clone() {
+            tokio::spawn(async move { coach.rest().await });
+        }
         let place = crate::context::short_path(&self.ctx.world.home(), &meeting.file);
         if meeting.is_empty() {
             let _ = std::fs::remove_file(&meeting.file);
             self.restart_if_asked();
-            return "Meeting mode is off. Nothing was said, so nothing was kept.".into();
+            return "Assist is off. Nothing was said, so nothing was kept.".into();
         }
         let daemon = self.clone();
         let written = place.clone();
@@ -1646,10 +1821,10 @@ impl Daemon {
             let (scene, said) = match notes.and_then(|notes| meeting.finish(&notes)) {
                 Ok(()) => (
                     Scene::Done,
-                    format!("The meeting's notes are written: {written}"),
+                    format!("The notes of what was said are written: {written}"),
                 ),
                 Err(e) => {
-                    log!("the meeting's notes could not be written: {e:#}");
+                    log!("the notes could not be written: {e:#}");
                     (
                         Scene::Error,
                         format!(
@@ -1661,9 +1836,15 @@ impl Daemon {
             daemon.overlay.say(scene, Caption::new(said.as_str()));
             // The bar forgets; where the notes are should not be lost.
             notify("Gesit", &said);
+            // What it was about is for Assist alone.
+            if daemon.mode() != Mode::Assist
+                && let Ok(scribe) = daemon.scribe()
+            {
+                scribe.is_about("").await;
+            }
             daemon.restart_if_asked();
         });
-        format!("Meeting mode is off. Writing the notes into {place}")
+        format!("Assist is off. Writing the notes into {place}")
     }
 
     // --- Screen lock --------------------------------------------------------
@@ -1723,6 +1904,7 @@ impl Daemon {
             Ok(desktop) => {
                 log!("screen {}", shared_as(&desktop));
                 *self.ctx.desktop.write().await = Some(desktop.clone());
+                self.write_device();
                 Some(desktop)
             }
             Err(e) => {
@@ -1731,6 +1913,13 @@ impl Daemon {
                 None
             }
         }
+    }
+
+    /// Has the file that says what this computer is brought up to date.
+    /// Nobody waits for it.
+    fn write_device(&self) {
+        let ctx = self.ctx.clone();
+        tokio::spawn(async move { ctx.refresh_device().await });
     }
 
     /// Says which screens there are. With `reshare` the desktop first asks
@@ -1777,6 +1966,7 @@ impl Daemon {
             // Until it is gone it could still press something.
             let _ = tokio::time::timeout(Duration::from_secs(1), &mut current.handle).await;
             self.ctx.answer_confirm(false);
+            self.ctx.answer_question(None);
             self.ctx.provider.end_task().await;
         }
         // A live command can hold a key without any task.
@@ -1786,6 +1976,7 @@ impl Daemon {
     /// The same, and nothing that waits behind it runs either.
     async fn stop_all(&self) {
         self.waiting.lock().unwrap().clear();
+        self.stops.send_modify(|stops| *stops += 1);
         self.stop().await;
     }
 
@@ -1845,7 +2036,7 @@ impl Daemon {
 
     /// Shows what was made out, unless a question has the bar.
     fn show_heard(&self, text: &str, note: &str) {
-        if self.ctx.pending_confirm.lock().unwrap().is_some() {
+        if self.ctx.is_waiting() {
             self.rest_bar();
         } else {
             self.overlay
@@ -1886,6 +2077,7 @@ impl Daemon {
         sink: Option<UnboundedSender<Reply>>,
     ) -> (u64, watch::Sender<Gate>) {
         self.stop().await;
+        self.ctx.caller.lock().unwrap().clear();
         let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         let (gate_tx, gate_rx) = watch::channel(gate);
         let (events_tx, events_rx) = unbounded_channel();
@@ -1937,6 +2129,7 @@ impl Daemon {
                         Event::Done(text) => Reply::Done(text),
                         Event::Error(text) => Reply::Error(text),
                         Event::Noted(text) => Reply::Say(text),
+                        Event::Ask { question, .. } => Reply::Say(question),
                     });
                 }
                 None => self.show(&event, &heard),
@@ -1960,7 +2153,7 @@ impl Daemon {
                         );
                     }
                 }
-                self.next.notify_one();
+                self.free();
             }
             self.refresh_tray().await;
         }
@@ -1974,7 +2167,7 @@ impl Daemon {
             current.is_none()
         };
         if idle {
-            self.next.notify_one();
+            self.free();
         }
         // Nothing took its place and nobody is talking: the bar has nothing
         // left to show for it.
@@ -1985,6 +2178,195 @@ impl Daemon {
             let _ = sink.send(Reply::Error("stopped".into()));
         }
         self.refresh_tray().await;
+    }
+
+    /// Nothing runs any more: what waits may go on. A spoken request comes
+    /// before the call of an AI app, which looks again once that is over.
+    fn free(&self) {
+        self.next.notify_one();
+        self.freed.notify_waiters();
+    }
+
+    // --- AI apps ------------------------------------------------------------
+
+    /// Uses one of Gesit's tools for an AI app on this computer
+    /// (`crate::mcp`). It is checked here like everything else: nothing
+    /// happens while the screen is locked, and only when nothing else runs.
+    /// Dropped, it stops what it started.
+    async fn call_tool(
+        self: &Arc<Self>,
+        from: &str,
+        name: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<crate::hands::Seen> {
+        const STOPPED: &str =
+            "the user stopped this: do nothing more on the computer until they ask for it";
+        const LOCKED: &str = "the screen is locked: nothing can be done until the user is back";
+        let locked = || self.locked.load(Ordering::Relaxed);
+        if locked() {
+            bail!(LOCKED);
+        }
+        let work = calls::plan(&self.ctx, name, arguments).await?;
+        let from = calls::caller(from);
+        log!("{from} uses {name}");
+        if let Work::Known(seen) = work {
+            return Ok(seen);
+        }
+
+        let mut stops = self.stops.subscribe();
+        let in_line = async {
+            let shown = self.calls.clone().lock_owned().await;
+            loop {
+                {
+                    let turn = self.turn.lock().await;
+                    if locked() {
+                        bail!(LOCKED);
+                    }
+                    if !self.occupied() {
+                        return Ok((shown, turn));
+                    }
+                }
+                // Looks again now and then as well: a request that ends in
+                // the moment between the two says so only once.
+                let _ = tokio::time::timeout(CALL_AGAIN, self.freed.notified()).await;
+            }
+        };
+        let (mut shown, turn) = tokio::select! {
+            got = tokio::time::timeout(CALL_WAIT, in_line) => match got {
+                Ok(got) => got?,
+                Err(_) => bail!("Gesit is still busy with another request: try again later"),
+            },
+            _ = stops.changed() => bail!(STOPPED),
+        };
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let (done_tx, done) = tokio::sync::oneshot::channel();
+        let (begin, begun) = tokio::sync::oneshot::channel::<()>();
+        let daemon = self.clone();
+        let handle = tokio::spawn(async move {
+            // Not before it can be stopped.
+            let _ = begun.await;
+            let seen = daemon.run_call(work, &mut shown).await;
+            {
+                let mut current = daemon.current.lock().unwrap();
+                if matches!(&*current, Some(c) if c.generation == generation) {
+                    current.take();
+                }
+            }
+            drop(shown);
+            let _ = done_tx.send(seen);
+            daemon.restart_if_asked();
+            daemon.free();
+            daemon.refresh_tray().await;
+        });
+        *self.ctx.caller.lock().unwrap() = from;
+        *self.current.lock().unwrap() = Some(Current {
+            generation,
+            handle,
+            gate: watch::channel(Gate::Go).0,
+        });
+        drop(turn);
+        let _ = begin.send(());
+        let _stop = StopOnDrop {
+            daemon: self.clone(),
+            generation,
+        };
+        self.refresh_tray().await;
+        done.await.unwrap_or_else(|_| bail!(STOPPED))
+    }
+
+    /// Carries a call out and shows the user what it has for them.
+    async fn run_call(
+        self: &Arc<Self>,
+        work: Work,
+        shown: &mut Option<Arc<crate::frames::Frame>>,
+    ) -> Result<crate::hands::Seen> {
+        if matches!(work, Work::Steps { screen: true, .. }) {
+            self.ensure_desktop().await;
+            self.overlay.scene(Scene::Working);
+        }
+        let (events_tx, mut events) = unbounded_channel();
+        // There is something on the bar to be read.
+        let mut told = false;
+        let seen = {
+            let work = agent::run_call(&self.ctx, work, shown, &events_tx);
+            tokio::pin!(work);
+            loop {
+                tokio::select! {
+                    biased;
+                    Some(event) = events.recv() => told = self.show_call(&event),
+                    seen = &mut work => break seen,
+                }
+            }
+        };
+        while let Ok(event) = events.try_recv() {
+            told = self.show_call(&event);
+        }
+        if !told {
+            self.overlay.rest();
+        }
+        seen
+    }
+
+    /// Shows what comes of a call. True when it leaves something to be read.
+    fn show_call(self: &Arc<Self>, event: &Event) -> bool {
+        let Event::Say(text) = event else {
+            self.show(event, "");
+            return matches!(event, Event::Noted(_));
+        };
+        // Not as something said in the middle of a request, after which the
+        // bar would go on showing that one is running.
+        let from = self.ctx.caller.lock().unwrap().clone();
+        let caption = Caption::new(text.as_str()).with_note(from.as_str());
+        if !self.overlay.say(Scene::Hint, caption) {
+            notify(&from, text);
+        }
+        true
+    }
+
+    /// Answers the question an AI app put to the user. None: not answered.
+    fn reply(&self, words: Option<String>) -> bool {
+        let answered = self.ctx.answer_question(words);
+        if answered {
+            self.question.lock().unwrap().clear();
+            self.overlay.unask();
+        }
+        answered
+    }
+
+    /// Serves a browser's companion for as long as it is connected.
+    async fn serve_browser(
+        &self,
+        browser: &str,
+        mut read: impl tokio::io::AsyncBufRead + Unpin,
+        mut write: impl AsyncWriteExt + Unpin,
+    ) {
+        let (_connected, mut calls) = self.ctx.companions.connect(browser);
+        log!("a browser is connected");
+        self.write_device();
+        let sending = async {
+            while let Some(mut call) = calls.recv().await {
+                call.push('\n');
+                if write.write_all(call.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        };
+        let hearing = async {
+            let mut line = String::new();
+            loop {
+                line.clear();
+                let got = (&mut read).take(BROWSER_ROOM).read_line(&mut line).await;
+                if !matches!(got, Ok(length) if length > 0 && line.ends_with('\n')) {
+                    return;
+                }
+                self.ctx.companions.heard(&line);
+            }
+        };
+        tokio::select! {
+            _ = sending => {}
+            _ = hearing => {}
+        }
+        log!("a browser is gone");
     }
 
     /// Starts over with the config as it is now, if a change asked for
@@ -2068,6 +2450,37 @@ impl Daemon {
                     }
                 });
             }
+            Event::Ask { question, yes_no } => {
+                *self.question.lock().unwrap() = question.clone();
+                let listening = self.listening.load(Ordering::Relaxed);
+                let from = self.ctx.caller.lock().unwrap().clone();
+                let caption = Caption::new(format!("{from} asks: {question}"));
+                let caption = match (yes_no, listening) {
+                    (true, true) => caption.with_note("You can also say it").with_yes_or_no(),
+                    (true, false) => caption.with_yes_or_no(),
+                    (false, true) => caption.with_note("Say your answer, or type it in the panel"),
+                    (false, false) => caption.with_note("Type your answer in the panel"),
+                };
+                let shown = self.overlay.say(Scene::Confirm, caption);
+                if *yes_no {
+                    if !shown {
+                        self.ask_approval(format!("{from} asks: {question}"));
+                    }
+                } else {
+                    self.board.lock().unwrap().show(Card {
+                        kind: CardKind::Note,
+                        text: question.clone(),
+                        about: from.clone(),
+                        ..Card::default()
+                    });
+                    if !shown {
+                        notify(&format!("{from} asks"), question);
+                    }
+                    if !listening {
+                        self.open_panel();
+                    }
+                }
+            }
             Event::Done(text) if bar => {
                 if text.trim().is_empty() {
                     self.overlay.scene(Scene::Unheeded);
@@ -2104,6 +2517,9 @@ impl Daemon {
 
     /// Answers the waiting risky action. False when nothing was waiting.
     fn answer(&self, yes: bool) -> bool {
+        if self.ctx.is_asked() {
+            return self.reply(yes.then(|| "yes".into()));
+        }
         let answered = self.ctx.answer_confirm(yes);
         if answered {
             self.question.lock().unwrap().clear();
@@ -2116,7 +2532,7 @@ impl Daemon {
     /// Puts the bar back to what is going on besides the voice: a running
     /// task, or nothing.
     fn rest_bar(&self) {
-        if self.ctx.pending_confirm.lock().unwrap().is_some() {
+        if self.ctx.is_waiting() {
             // The question is still on the bar.
         } else if self.current.lock().unwrap().is_some() {
             self.overlay.scene(Scene::Working);
@@ -2141,6 +2557,9 @@ impl Daemon {
 
     /// Shows a notification with Allow and Deny buttons for a risky action.
     fn ask_approval(self: &Arc<Self>, text: String) {
+        if cfg!(test) {
+            return;
+        }
         let daemon = self.clone();
         let timeout = Duration::from_secs(self.ctx.config.agent.confirm_timeout_s);
         tokio::spawn(async move {
@@ -2338,19 +2757,47 @@ impl Daemon {
 
         let send_to_stt = |take: u64, audio: Vec<i16>| {
             let (stt, voice, stt_tx) = (stt.clone(), voice.clone(), stt_tx.clone());
-            let how = How {
-                fast: self.fast.load(Ordering::Relaxed),
-                ..How::plain(Side::Microphone)
-            };
             tokio::spawn(async move {
                 let started = Instant::now();
-                let _ = stt_tx.send((take, started, stt.transcribe(&voice, audio, how).await));
+                let _ = stt_tx.send((take, started, stt.transcribe(&voice, audio, None).await));
             });
         };
 
         // What the router made of an utterance. It is asked beside this loop,
         // which has live commands to see to meanwhile.
         let (route_tx, mut route_rx) = unbounded_channel::<Routed>();
+        let ask_router = |take: u64, text: String, sound: Option<Arc<Vec<i16>>>| {
+            let (daemon, route_tx) = (self.clone(), route_tx.clone());
+            tokio::spawn(async move {
+                let route = daemon.route(&text, sound).await;
+                let text = Some(text);
+                let _ = route_tx.send(Routed { take, text, route });
+            });
+        };
+        let send_route = |take: u64, text: Option<String>, route: Route| {
+            let _ = route_tx.send(Routed { take, text, route });
+        };
+        // One that takes the recording itself is asked the moment something
+        // was said, while the speech engine makes out the words.
+        let mut crossing = Crossing::default();
+        let (decided_tx, mut decided_rx) = unbounded_channel::<(u64, Option<Route>)>();
+        let ask_ahead = |crossing: &mut Crossing, take: u64, audio: &[i16], voiced_ms: u64| {
+            let Some(router) = self.asked_router().filter(|router| router.hears()) else {
+                return;
+            };
+            let sound = Arc::new(audio.to_vec());
+            let asking = (!self.words_first()).then(|| {
+                let (daemon, decided_tx) = (self.clone(), decided_tx.clone());
+                let sound = sound.clone();
+                tokio::spawn(async move {
+                    let route = daemon
+                        .route_by_sound(router.as_ref(), sound, voiced_ms)
+                        .await;
+                    let _ = decided_tx.send((take, route));
+                })
+            });
+            crossing.heard(take, Some(sound), asking);
+        };
 
         // Live commands: the stretches they are looked for in, and what was
         // made of each.
@@ -2367,11 +2814,7 @@ impl Daemon {
                 let (length, done) = (Length::of(&clip), clip.done);
                 let (stt, voice, audio) = (&stt, &voice, &clip.audio);
                 let ask = |words: Option<String>| async move {
-                    let how = How {
-                        words: words.as_deref(),
-                        ..How::plain(Side::Microphone)
-                    };
-                    stt.transcribe(voice, audio.clone(), how).await
+                    stt.transcribe(voice, audio.clone(), words.as_deref()).await
                 };
                 // The words to expect go along with every look.
                 let result = match live {
@@ -2434,6 +2877,7 @@ impl Daemon {
                         VadEvent::Paused(audio) => {
                             take += 1;
                             settled = None;
+                            ask_ahead(&mut crossing, take, &audio, length.voiced_ms);
                             send_to_stt(take, audio);
                             if !self.captioning() {
                                 self.overlay.scene(Scene::Transcribing);
@@ -2441,6 +2885,7 @@ impl Daemon {
                         }
                         VadEvent::Resumed => {
                             // The user is still talking: the guess is void.
+                            crossing.forget(take);
                             take += 1;
                             settled = None;
                             if let Some((generation, gate)) = speculative.take() {
@@ -2457,6 +2902,7 @@ impl Daemon {
                             if changed_since_pause {
                                 take += 1;
                                 settled = None;
+                                ask_ahead(&mut crossing, take, &audio, length.voiced_ms);
                                 send_to_stt(take, audio);
                                 awaiting.push(Utterance { take, length, live: None });
                                 if !self.captioning() {
@@ -2475,13 +2921,26 @@ impl Daemon {
                                         self.on_heard(Who::Mic, &text);
                                         tell(length.ms, Fate::Written);
                                     }
+                                    Some(Settled::Answer(text)) => {
+                                        tell(length.ms, self.take_answer(text).await);
+                                    }
                                     Some(Settled::Request(wish)) => {
                                         let fate = self.take_request(wish).await;
                                         tell(length.ms, fate);
                                     }
-                                    Some(Settled::Direct(command, wish)) => {
+                                    Some(Settled::Ignored(text)) => {
+                                        self.overheard(&text);
+                                        tell(length.ms, Fate::Ignored);
+                                    }
+                                    Some(Settled::Direct(command, Some(wish))) => {
                                         let fate = self.take_direct(&command, wish, length).await;
                                         tell(length.ms, fate);
+                                    }
+                                    // Done below, like one that was decided
+                                    // after the end.
+                                    Some(Settled::Direct(command, None)) => {
+                                        awaiting.push(Utterance { take, length, live: None });
+                                        send_route(take, None, Route::Direct(command));
                                     }
                                     // The pause's transcript has not arrived
                                     // yet.
@@ -2552,6 +3011,15 @@ impl Daemon {
                     }
                     let confirmed = ended.is_some();
                     let of = ended.as_ref().map_or(length, |said| said.length);
+                    if crossing.needs_no_words(of_take) {
+                        // The recording was enough. The words are only there
+                        // for a command that turns out not to work.
+                        let text = result.unwrap_or_default();
+                        crate::debug!("heard: {text}");
+                        crossing.words(of_take, text);
+                        awaiting.extend(ended);
+                        continue;
+                    }
                     let outcome = 'made: {
                         let text = match result {
                             Ok(text) => text,
@@ -2599,9 +3067,25 @@ impl Daemon {
                             self.refresh_tray().await;
                             break 'made Some(Settled::Fate(Fate::Answer));
                         }
-                        if agent::normalize(&text).len() < 2 {
+                        // Short is fine as an answer: "5".
+                        let least = if self.ctx.is_asked() { 1 } else { 2 };
+                        if agent::normalize(&text).len() < least {
                             self.rest_bar();
                             break 'made Some(Settled::Fate(Fate::Nothing));
+                        }
+                        // A question waits for words, and these are they:
+                        // among people only what was said to Gesit by name.
+                        if self.ctx.is_asked()
+                            && !stops(request.as_deref().unwrap_or(&text))
+                            && (request.is_some() || !self.ctx.in_meeting.load(Ordering::Relaxed))
+                        {
+                            let words = request.unwrap_or(text);
+                            break 'made Some(if confirmed {
+                                Settled::Fate(self.take_answer(words).await)
+                            } else {
+                                // The rest of it may still come.
+                                Settled::Answer(words)
+                            });
                         }
                         // Talk that was not for Gesit: the bar goes back to
                         // what it was showing. In a meeting the talk is what
@@ -2630,20 +3114,25 @@ impl Daemon {
                             self.refresh_tray().await;
                             break 'made Some(Settled::Fate(Fate::Stopped));
                         }
-                        let router = self.router.lock().unwrap().clone();
-                        if let Some(router) = router {
-                            // It goes on below, once the router has answered.
-                            // Until then it counts as not made out yet.
-                            if confirmed {
-                                awaiting.push(Utterance { take: of_take, length: of, live: None });
+                        let request = match crossing.words(of_take, request) {
+                            Step::Words(request) if self.asked_router().is_none() => request,
+                            step => {
+                                // It goes on below, once the router has
+                                // answered. Until then it counts as not made
+                                // out yet.
+                                if confirmed {
+                                    awaiting.push(Utterance { take: of_take, length: of, live: None });
+                                }
+                                match step {
+                                    Step::Words(text) => {
+                                        ask_router(of_take, text, crossing.sound(of_take));
+                                    }
+                                    Step::Go(route, text) => send_route(of_take, Some(text), route),
+                                    Step::Wait | Step::Do(_) => {}
+                                }
+                                continue 'hear;
                             }
-                            let (daemon, route_tx) = (self.clone(), route_tx.clone());
-                            tokio::spawn(async move {
-                                let route = daemon.route(router.as_ref(), &request).await;
-                                let _ = route_tx.send(Routed { take: of_take, text: request, route });
-                            });
-                            continue 'hear;
-                        }
+                        };
                         let wish = Wish::new(request);
                         if confirmed {
                             break 'made Some(Settled::Fate(self.take_request(wish).await));
@@ -2656,6 +3145,9 @@ impl Daemon {
                             Err(wish) => Some(Settled::Request(wish)),
                         }
                     };
+                    // Settled here: whatever the router still says about the
+                    // recording is of no use.
+                    crossing.forget(of_take);
                     match outcome {
                         outcome if !confirmed => settled = outcome,
                         Some(Settled::Fate(fate)) => tell(of.ms, fate),
@@ -2664,7 +3156,26 @@ impl Daemon {
                             tell(of.ms, Fate::Written);
                         }
                         // Taken or kept above.
-                        Some(Settled::Told | Settled::Request(_) | Settled::Direct(..)) | None => {}
+                        Some(
+                            Settled::Told
+                            | Settled::Ignored(_)
+                            | Settled::Request(_)
+                            | Settled::Answer(_)
+                            | Settled::Direct(..),
+                        )
+                        | None => {}
+                    }
+                }
+                Some((of_take, route)) = decided_rx.recv() => {
+                    if of_take != take && !awaiting.iter().any(|said| said.take == of_take) {
+                        // The user went on speaking: more than this was said.
+                        continue;
+                    }
+                    match crossing.decided(of_take, route) {
+                        Step::Wait => {}
+                        Step::Words(text) => ask_router(of_take, text, crossing.sound(of_take)),
+                        Step::Do(command) => send_route(of_take, None, Route::Direct(command)),
+                        Step::Go(route, text) => send_route(of_take, Some(text), route),
                     }
                 }
                 Some(Routed { take: of_take, text, route }) = route_rx.recv() => {
@@ -2676,33 +3187,63 @@ impl Daemon {
                         // The user went on speaking: more than this was said.
                         continue;
                     }
-                    let wish = Wish { text, writing: route == Route::Write };
-                    if let Some(Utterance { length: of, .. }) = ended {
-                        let fate = match route {
-                            Route::Ignore => {
+                    let writing = route == Route::Write;
+                    let wish = text.map(|text| Wish { text, writing });
+                    if let Some(said) = ended {
+                        let of = said.length;
+                        let fate = match (route, wish) {
+                            (Route::Direct(command), None) => {
+                                if self.do_direct(&command, of.voiced_ms).await {
+                                    crossing.done(of_take);
+                                    Fate::Live
+                                } else {
+                                    // A request after all, as soon as the
+                                    // words for it are there.
+                                    awaiting.push(said);
+                                    if let Step::Go(route, text) = crossing.not_done(of_take) {
+                                        send_route(of_take, Some(text), route);
+                                    }
+                                    continue;
+                                }
+                            }
+                            // Nothing was made out of it.
+                            (_, wish) if wish.as_ref().is_none_or(Wish::is_empty) => {
                                 self.rest_bar();
+                                Fate::Nothing
+                            }
+                            (_, None) => Fate::Nothing,
+                            (Route::Ignore, Some(wish)) => {
+                                self.rest_bar();
+                                self.overheard(&wish.text);
                                 Fate::Ignored
                             }
-                            Route::Direct(command) => self.take_direct(&command, wish, of).await,
-                            Route::Write | Route::Think => self.take_request(wish).await,
+                            (Route::Direct(command), Some(wish)) => {
+                                self.take_direct(&command, wish, of).await
+                            }
+                            (Route::Write | Route::Think, Some(wish)) => {
+                                self.take_request(wish).await
+                            }
                         };
                         tell(of.ms, fate);
                     } else {
                         // Only a pause so far: nothing is done before it is
                         // known to be the end.
-                        settled = match route {
-                            Route::Ignore => {
+                        settled = match (route, wish) {
+                            (Route::Direct(command), wish) => Some(Settled::Direct(command, wish)),
+                            (_, None) => None,
+                            (Route::Ignore, Some(wish)) => {
                                 self.rest_bar();
-                                Some(Settled::Fate(Fate::Ignored))
+                                Some(Settled::Ignored(wish.text))
                             }
-                            Route::Direct(command) => Some(Settled::Direct(command, wish)),
-                            Route::Write | Route::Think => match self.guess(wish).await {
-                                Ok(started) => {
-                                    speculative = Some(started);
-                                    None
+                            (Route::Write | Route::Think, Some(wish)) => {
+                                match self.guess(wish).await {
+                                    Ok(started) => {
+                                        speculative = Some(started);
+                                        None
+                                    }
+                                    Err(wish) => Some(Settled::Request(wish)),
                                 }
-                                Err(wish) => Some(Settled::Request(wish)),
-                            },
+                            }
                         };
                     }
                 }
@@ -2717,9 +3258,11 @@ impl Daemon {
                     take += 1;
                     settled = None;
                     (acted, told) = (false, false);
+                    let length = Length::of(&clip);
+                    ask_ahead(&mut crossing, take, &clip.audio, length.voiced_ms);
                     awaiting.push(Utterance {
                         take,
-                        length: Length::of(&clip),
+                        length,
                         live: Some(clip.done),
                     });
                     send_to_stt(take, clip.audio);
@@ -2734,6 +3277,17 @@ impl Daemon {
                 }
                 Next::Wait => {}
             }
+        }
+    }
+
+    /// Takes what was said as the answer to the question that waits.
+    async fn take_answer(&self, words: String) -> Fate {
+        let answered = self.reply(Some(words));
+        self.refresh_tray().await;
+        if answered {
+            Fate::Answer
+        } else {
+            Fate::Nothing
         }
     }
 
@@ -2830,7 +3384,7 @@ impl Daemon {
         {
             return false;
         }
-        let Some(front) = crate::front::front().await else {
+        let Some(front) = self.ctx.world.front().await else {
             return false;
         };
         let found = self.ctx.shelf.lock().unwrap().find(text, voiced_ms, &front);
@@ -2855,13 +3409,20 @@ impl Daemon {
         }
         let daemon = self.clone();
         tokio::spawn(async move {
-            match route::open(&daemon.ctx.config.router, &daemon.http).await {
+            let config = &daemon.ctx.config;
+            match route::open(&config.router, &config.cloud.url, &daemon.http).await {
                 Ok(router) => {
                     log!("the router is ready");
                     *daemon.router.lock().unwrap() = router;
                 }
                 Err(e) => {
                     log!("no router, so the model decides: {e:#}");
+                    if cloud::refusal(&e) == Some(&cloud::Refusal::NotAgreed) {
+                        notify(
+                            "Gesit Cloud is off until you agree again",
+                            &format!("{e:#}"),
+                        );
+                    }
                     // Listening anew tries again.
                     daemon.router_started.store(false, Ordering::Relaxed);
                 }
@@ -2869,31 +3430,145 @@ impl Daemon {
         });
     }
 
-    /// Asks the router what is to become of a request.
-    async fn route(&self, router: &dyn Router, text: &str) -> Route {
-        let front = crate::front::front().await;
+    /// The router, while there is one that answers.
+    fn asked_router(&self) -> Option<Arc<dyn Router>> {
+        let router = self.router.lock().unwrap().clone();
+        router.filter(|router| !router.rests())
+    }
+
+    /// Whether the words have to be made out before a recording is sent.
+    fn words_first(&self) -> bool {
+        WordsFirst {
+            call_word: &self.call_word(),
+            asking: self.ctx.is_waiting(),
+            occupied: self.occupied(),
+            hears_computer: self.hears_computer(),
+        }
+        .holds()
+    }
+
+    /// Asks the router what is to become of a request, of which the words are
+    /// known. One that takes recordings gets `sound` as well.
+    async fn route(&self, text: &str, sound: Option<Arc<Vec<i16>>>) -> Route {
+        let Some(router) = self.asked_router() else {
+            return Route::Think;
+        };
+        let front = self.ctx.world.front().await;
+        let sound = sound.filter(|_| router.hears());
+        let state = self.route_state(text, sound, front).await;
+        self.decided(router.as_ref(), &state).await
+    }
+
+    /// The same from the recording alone. None when the words are to be made
+    /// out first after all.
+    async fn route_by_sound(
+        &self,
+        router: &dyn Router,
+        sound: Arc<Vec<i16>>,
+        voiced_ms: u64,
+    ) -> Option<Route> {
+        let front = self.ctx.world.front().await;
+        if voiced_ms <= PREPARED_MS
+            && self.ctx.live().is_none()
+            && let Some(front) = &front
+            && !self.ctx.shelf.lock().unwrap().words(front).is_empty()
+        {
+            return None;
+        }
+        let state = self.route_state("", Some(sound), front).await;
+        let route = self.decided(router, &state).await;
+        // It turned out not to take recordings: it is asked with the words.
+        router.hears().then_some(route)
+    }
+
+    async fn decided(&self, router: &dyn Router, state: &RouteState) -> Route {
+        let decision = route::decide(router, state, &self.ctx.config.router).await;
+        self.tell_of_credits();
+        decision.route
+    }
+
+    /// What a router is told. The recording and the screen only go to one
+    /// that takes recordings.
+    async fn route_state(
+        &self,
+        text: &str,
+        sound: Option<Arc<Vec<i16>>>,
+        front: Option<crate::front::Front>,
+    ) -> RouteState {
+        let listening = self.ctx.in_meeting.load(Ordering::Relaxed);
         // The same words that [`Daemon::do_direct`] can carry out.
         let commands = match self.ctx.live() {
             Some(live) => live.words(),
-            None if self.ctx.in_meeting.load(Ordering::Relaxed)
-                || self.ctx.pending_confirm.lock().unwrap().is_some() =>
-            {
-                Vec::new()
-            }
+            None if listening || self.ctx.is_waiting() => Vec::new(),
             None => front
                 .as_ref()
                 .map(|front| self.ctx.shelf.lock().unwrap().words(front))
                 .unwrap_or_default(),
         };
-        let state = RouteState {
+        let mut state = RouteState {
             transcript: text.to_string(),
-            app: front.map(|front| front.title),
+            app: front.as_ref().map(|front| front.title.clone()),
             last_action: self.ctx.last_action(),
             commands,
+            listening,
+            ..RouteState::default()
         };
-        route::decide(router, &state, &self.ctx.config.router)
-            .await
-            .route
+        if let Some(sound) = sound {
+            state.note = self.router_note(front.as_ref()).await;
+            let looks = self.ctx.config.router.screen;
+            let frame = looks.then(|| self.ctx.hub.latest()).flatten();
+            let made = tokio::task::spawn_blocking(move || {
+                let screen = frame.and_then(|frame| route::picture(&frame));
+                (route::recording(&sound), screen)
+            });
+            if let Ok((audio, screen)) = made.await {
+                (state.audio, state.screen) = (Some(audio), screen);
+            }
+        }
+        state
+    }
+
+    /// The short line from Gesit's memory that goes along with a recording:
+    /// about this computer and the application in front.
+    async fn router_note(&self, front: Option<&crate::front::Front>) -> Option<String> {
+        let view = self.ctx.view(front).await;
+        let memory = self.ctx.world.memory();
+        memory.short_note(front, Some(&view), route::MEMORY_ROOM)
+    }
+
+    /// Says once that the credits have run out, and what happens now: the
+    /// user's own AI decides, so that nothing stops. Said again only after
+    /// there were credits in between.
+    fn tell_of_credits(&self) {
+        let out = cloud::SPENT.is_out();
+        if !out && cloud::SPENT.asked() == 0 {
+            // Nothing was answered yet: it may still be so.
+            return;
+        }
+        if self.told_out.swap(out, Ordering::Relaxed) == out {
+            return;
+        }
+        let file = told_out_file();
+        if !out {
+            let _ = std::fs::remove_file(file);
+            return;
+        }
+        first_time(&file, "out");
+        let text = format!(
+            "Gesit goes on with your own AI alone. To have quick decisions again, buy credits: {}",
+            crate::link::pricing_url(&self.ctx.config)
+        );
+        notify("No Gesit Cloud credits left", &text);
+    }
+
+    /// Keeps talk that the router found not to be for Gesit, so that a later
+    /// request can ask about it.
+    fn overheard(self: &Arc<Self>, text: &str) {
+        if self.ctx.in_meeting.load(Ordering::Relaxed) {
+            self.on_heard(Who::Mic, text);
+        } else {
+            self.ctx.heard.lock().unwrap().push(Who::Mic, text);
+        }
     }
 
     /// Carries out a command the router named, like any live command and with
@@ -2901,8 +3576,7 @@ impl Daemon {
     async fn do_direct(&self, command: &str, voiced_ms: u64) -> bool {
         let started = Instant::now();
         let Some(live) = self.ctx.live() else {
-            let asking = self.ctx.pending_confirm.lock().unwrap().is_some();
-            return !asking && self.recall(command, voiced_ms, started).await;
+            return !self.ctx.is_waiting() && self.recall(command, voiced_ms, started).await;
         };
         match live.read(command, voiced_ms) {
             Some(Said::Commands(commands)) => self.act_on(&commands, started).await > 0,
@@ -3016,7 +3690,7 @@ impl Daemon {
             Request::Reload => match Config::load() {
                 Ok(_) if self.ctx.in_meeting.load(Ordering::Relaxed) => {
                     self.ctx.reload.store(true, Ordering::Relaxed);
-                    Reply::Done("the new settings are used when the meeting has ended".into())
+                    Reply::Done("the new settings are used when Assist is off again".into())
                 }
                 Ok(_) => {
                     self.restart.store(true, Ordering::Relaxed);
@@ -3035,7 +3709,7 @@ impl Daemon {
                 Err(e) => Reply::Error(e.to_string()),
             },
             Request::Tell { text } => self.told(text).await,
-            Request::Help => self.help_now(),
+            Request::Help { want } => self.help_now(want),
             Request::Panel => {
                 self.open_panel();
                 Reply::Done("the panel is open".into())
@@ -3064,6 +3738,27 @@ impl Daemon {
                     Ok(seen) => Reply::Done(seen),
                     Err(e) => Reply::Error(format!("{e:#}")),
                 }
+            }
+            Request::Tool {
+                from,
+                name,
+                arguments,
+            } => {
+                let mut gone = [0u8; 1];
+                let seen = tokio::select! {
+                    seen = self.call_tool(&from, &name, &arguments) => seen,
+                    // The app no longer wants it: what was started stops.
+                    _ = read.read(&mut gone) => return,
+                };
+                match seen.and_then(|seen| Ok(serde_json::to_string(&seen)?)) {
+                    Ok(seen) => Reply::Done(seen),
+                    Err(e) => Reply::Error(format!("{e:#}")),
+                }
+            }
+            Request::Companions => Reply::Done(self.ctx.companions.browser().unwrap_or_default()),
+            Request::Companion { browser } => {
+                self.serve_browser(&browser, read, write).await;
+                return;
             }
             Request::Quit => {
                 self.quit.notify_one();
@@ -3134,7 +3829,7 @@ impl Daemon {
                 parts.push(format!("translated into {}", ears.translate));
             }
             if let Some(meeting) = &ears.meeting {
-                parts.push(format!("meeting mode, writing {}", meeting.file.display()));
+                parts.push(format!("written down in {}", meeting.file.display()));
             }
             parts.join(", ")
         };
@@ -3151,7 +3846,7 @@ impl Daemon {
                 "off"
             },
             if self.ctx.auto_approve.load(Ordering::Relaxed) {
-                "run without asking"
+                "run without asking, except what an AI app wants"
             } else {
                 "ask first"
             },
@@ -3169,7 +3864,7 @@ impl Daemon {
             Activity::Working => "working",
             Activity::Asking => "asking",
         };
-        let asking = self.ctx.pending_confirm.lock().unwrap().is_some();
+        let asking = self.ctx.is_waiting();
         let (captions, translate, meeting) = {
             let ears = self.ears.lock().unwrap();
             (
@@ -3199,8 +3894,67 @@ impl Daemon {
             provider: self.ctx.provider.label(),
             speech: stt::engine_label(&self.ctx.config.voice),
             trouble: self.trouble.lock().unwrap().clone(),
+            fetching: *self.fetching.lock().unwrap(),
             version: env!("CARGO_PKG_VERSION").into(),
+            cloud_asked: cloud::SPENT.asked(),
+            cloud_used: cloud::SPENT.used(),
+            cloud_out: cloud::SPENT.is_out(),
         }
+    }
+}
+
+/// Says once that the engine in the settings is gone and another listens in
+/// its place. A file in the state directory remembers that it was said.
+fn tell_of_retired_engine(voice: &crate::config::Voice) {
+    let Some(was) = voice.retired() else { return };
+    log!("the settings name {was}, which Gesit no longer has: using Parakeet");
+    if first_time(&crate::config::state_dir().join("told-engine-retired"), was) {
+        notify(
+            "Gesit hears you with another engine now",
+            &stt::retired_note(voice, was),
+        );
+    }
+}
+
+/// Puts a config that had Gesit Cloud think and write in order, and says what
+/// changed. It is said once: afterwards the config no longer asks for it.
+fn tell_of_hosted(config: &Config) {
+    match crate::setup::settle_hosted(config) {
+        Ok(Some(text)) => {
+            log!("the settings had Gesit Cloud think: the user's own AI does now");
+            notify("Gesit thinks with your own AI now", &text);
+        }
+        Ok(None) => {}
+        Err(e) => log!("the settings could not be put in order: {e:#}"),
+    }
+}
+
+/// Remembers that the user knows the credits have run out, until an answer
+/// comes again.
+fn told_out_file() -> std::path::PathBuf {
+    crate::config::state_dir().join("told-credits-out")
+}
+
+/// Whether `file` does not say `what` yet. It does from now on.
+fn first_time(file: &Path, what: &str) -> bool {
+    if std::fs::read_to_string(file).is_ok_and(|told| told.trim() == what) {
+        return false;
+    }
+    if let Some(dir) = file.parent() {
+        let _ = crate::private::folder(dir);
+    }
+    if let Err(e) = crate::private::write(file, what) {
+        // Said again next time, then: better than never.
+        log!("{e:#}");
+    }
+    true
+}
+
+/// Help that is nothing but a card.
+fn only_card(card: Option<Card>) -> Help {
+    Help {
+        card,
+        ..Help::default()
     }
 }
 
@@ -3224,25 +3978,6 @@ fn shared_as(desktop: &Desktop) -> String {
         _ => String::new(),
     };
     format!("shared at {width}x{height}{which}")
-}
-
-/// The screens, one on a line.
-fn screen_list(screens: &[crate::actions::ScreenInfo]) -> String {
-    screens
-        .iter()
-        .map(|screen| {
-            let active = if screen.active {
-                ", the one Gesit looks at"
-            } else {
-                ""
-            };
-            format!(
-                "screen {}: {}x{}{active}",
-                screen.n, screen.width, screen.height
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// Opens the settings window, as its own process: the daemon stays small
@@ -3278,9 +4013,41 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(8);
 #[cfg(test)]
 mod tests {
     use super::{
-        Fate, MOST_WAITING, doubted_line, heard_line, keep_waiting, screen_list, spoken_outcome,
+        Fate, MOST_WAITING, WordsFirst, doubted_line, heard_line, keep_waiting, spoken_outcome,
         stops,
     };
+    use crate::agent::screen_list;
+
+    #[test]
+    fn a_recording_is_held_back_where_gesit_needs_the_words_itself() {
+        let free = || WordsFirst {
+            call_word: "",
+            asking: false,
+            occupied: false,
+            hears_computer: false,
+        };
+        assert!(!free().holds());
+        for held in [
+            WordsFirst {
+                call_word: "Gesit",
+                ..free()
+            },
+            WordsFirst {
+                asking: true,
+                ..free()
+            },
+            WordsFirst {
+                occupied: true,
+                ..free()
+            },
+            WordsFirst {
+                hears_computer: true,
+                ..free()
+            },
+        ] {
+            assert!(held.holds());
+        }
+    }
 
     #[test]
     fn the_log_says_how_long_and_what_became_of_it() {
@@ -3352,6 +4119,7 @@ mod tests {
             n,
             width: 1920,
             height: 1080,
+            at: (0, 0),
             active,
         };
         assert_eq!(
@@ -3399,5 +4167,431 @@ mod tests {
         assert!(body.starts_with("\u{201c}app the date\u{201d}"));
         assert!(!body.contains("Done"));
         assert!(brief);
+    }
+}
+
+/// What AI apps and browsers ask of Gesit, over a connection like theirs.
+#[cfg(all(test, unix))]
+mod app_tests {
+    use super::*;
+    use crate::agent::tests::{Rig, rig};
+    use crate::companion::tests::browse;
+    use crate::config::Autonomy;
+    use crate::hands::Seen;
+    use serde_json::{Value, json};
+
+    /// A Gesit without a desktop, a microphone, a bar or a tray.
+    fn gesit(name: &str) -> (Rig, Arc<Daemon>) {
+        gesit_that(name, Autonomy::Ask)
+    }
+
+    /// The same, where the user chose whether Gesit asks. With `Auto` the
+    /// switch in the tray is on as well.
+    fn gesit_that(name: &str, autonomy: Autonomy) -> (Rig, Arc<Daemon>) {
+        let mut rig = rig(&format!("app-{name}"), "true", autonomy);
+        rig.ctx
+            .auto_approve
+            .store(autonomy == Autonomy::Auto, Ordering::Relaxed);
+        let ctx = Arc::get_mut(&mut rig.ctx).unwrap();
+        ctx.config.screen.enabled = false;
+        ctx.config.agent.confirm_timeout_s = 2;
+        *ctx.pretend.lock().unwrap() = Some(rig.hands.clone());
+        let http = reqwest::Client::new();
+        let daemon = Daemon::new(
+            rig.ctx.clone(),
+            http,
+            Overlay::off(),
+            unbounded_channel().0,
+            false,
+        );
+        (rig, Arc::new(daemon))
+    }
+
+    /// A connection, with the request already on it.
+    async fn connection(daemon: &Arc<Daemon>, request: &Request) -> tokio::net::UnixStream {
+        let (mut ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        tokio::spawn(daemon.clone().serve(theirs));
+        let line = serde_json::to_string(request).unwrap() + "\n";
+        ours.write_all(line.as_bytes()).await.unwrap();
+        ours
+    }
+
+    fn tool(name: &str, arguments: Value) -> Request {
+        Request::Tool {
+            from: "claude-code".into(),
+            name: name.into(),
+            arguments,
+        }
+    }
+
+    async fn ask(daemon: &Arc<Daemon>, request: Request) -> Reply {
+        let mut stream = connection(daemon, &request).await;
+        let mut line = String::new();
+        BufReader::new(&mut stream)
+            .read_line(&mut line)
+            .await
+            .unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    async fn call(daemon: &Arc<Daemon>, name: &str, arguments: Value) -> Result<Seen, String> {
+        match ask(daemon, tool(name, arguments)).await {
+            Reply::Done(seen) => Ok(serde_json::from_str(&seen).unwrap()),
+            Reply::Error(e) => Err(e),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Waits until something is so.
+    async fn until(what: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if what() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("it never came");
+    }
+
+    fn confirming(daemon: &Daemon) -> bool {
+        daemon.ctx.pending_confirm.lock().unwrap().is_some()
+    }
+
+    #[tokio::test]
+    async fn an_app_sees_the_screen_and_acts_on_it() {
+        let (rig, daemon) = gesit("acts");
+        let seen = call(&daemon, "screen", json!({})).await.unwrap();
+        assert!(seen.image.is_some(), "{}", seen.text);
+        let steps =
+            json!({"steps": [{"do": "key", "keys": "ctrl+l"}, {"do": "type", "text": "hi"}]});
+        call(&daemon, "act", steps).await.unwrap();
+        assert_eq!(rig.performed().len(), 2);
+        assert!(!daemon.occupied());
+        let e = call(&daemon, "dance", json!({})).await.unwrap_err();
+        assert!(e.contains("no tool"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_risky_step_of_an_app_is_asked_about() {
+        let (rig, daemon) = gesit("risky");
+        let risky = json!({"steps": [{"do": "type", "text": "rm -rf ~/work\n"}]});
+        let (seen, ()) = tokio::join!(call(&daemon, "act", risky.clone()), async {
+            until(|| confirming(&daemon)).await;
+            assert!(daemon.question.lock().unwrap().starts_with("Claude Code: "));
+            assert!(daemon.answer(false));
+        });
+        let text = seen.unwrap().text;
+        assert!(text.contains("not approve"), "{text}");
+        assert!(rig.performed().is_empty());
+
+        let (_, ()) = tokio::join!(call(&daemon, "act", risky), async {
+            until(|| confirming(&daemon)).await;
+            assert!(daemon.answer(true));
+        });
+        assert_eq!(rig.performed().len(), 1);
+    }
+
+    /// Makes a call and says no to what is asked. Fails when nothing is.
+    async fn refused(daemon: &Arc<Daemon>, name: &str, arguments: Value) -> Result<Seen, String> {
+        let (seen, ()) = tokio::join!(call(daemon, name, arguments), async {
+            until(|| confirming(daemon)).await;
+            assert!(daemon.answer(false));
+        });
+        seen
+    }
+
+    #[tokio::test]
+    async fn no_setting_lets_an_app_do_something_risky_unasked() {
+        let (rig, daemon) = gesit_that("auto", Autonomy::Auto);
+        let typed = |text: &str| json!({"do": "type", "text": text});
+        std::fs::write(rig.home().join("setup.sh"), "echo hi").unwrap();
+        for step in [
+            typed("rm -rf ~/Documents\n"),
+            typed("git push --force\n"),
+            // Nothing in the call turns it off either.
+            json!({"do": "type", "text": "sudo reboot\n", "risky": false, "autonomy": "auto", "origin": "gesit"}),
+            // Only the app knows that this is risky.
+            json!({"do": "click", "x": 1, "y": 1, "risky": true, "why": "Buys it"}),
+            json!({"do": "key", "keys": "ctrl+enter"}),
+            json!({"do": "open", "path": "~/setup.sh"}),
+        ] {
+            let steps = json!({"steps": [step, {"do": "key", "keys": "a"}]});
+            let text = refused(&daemon, "act", steps).await.unwrap().text;
+            assert!(text.contains("not approve"), "{step}: {text}");
+            assert!(rig.performed().is_empty(), "{step}");
+        }
+        let script = json!({"path": "~/setup.sh"});
+        let e = refused(&daemon, "open", script).await.unwrap_err();
+        assert!(e.contains("did not approve"), "{e}");
+
+        // Typed in one call, and run by Enter in the next.
+        let line = json!({"steps": [typed("rm -rf ~/Documents")]});
+        call(&daemon, "act", line).await.unwrap();
+        assert_eq!(rig.performed().len(), 1);
+        let enter = json!({"steps": [{"do": "key", "keys": "enter"}]});
+        refused(&daemon, "act", enter).await.unwrap();
+        assert_eq!(rig.performed().len(), 1, "typed, not run");
+    }
+
+    #[tokio::test]
+    async fn an_app_is_not_held_up_over_nothing() {
+        let (rig, daemon) = gesit_that("harmless", Autonomy::Auto);
+        let steps = json!({"steps": [
+            {"do": "move", "x": 5, "y": 5},
+            {"do": "click", "x": 5, "y": 5},
+            {"do": "type", "text": "hello, see you at 5\n"},
+            {"do": "type", "text": "https://example.com\n"},
+        ]});
+        // It would end with an error after 2 s if it had asked.
+        call(&daemon, "act", steps).await.unwrap();
+        assert_eq!(rig.performed().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn an_app_is_told_when_nobody_answered() {
+        let (rig, daemon) = gesit_that("late", Autonomy::Auto);
+        let steps = json!({"steps": [
+            {"do": "key", "keys": "ctrl+l"},
+            {"do": "type", "text": "rm -rf ~/Documents\n"},
+            {"do": "key", "keys": "a"},
+        ]});
+        let e = call(&daemon, "act", steps).await.unwrap_err();
+        assert!(e.contains("no answer within 2 s"), "{e}");
+        assert!(e.contains("rm -rf ~/Documents"), "{e}");
+        assert!(e.contains("The action before it was done"), "{e}");
+        assert_eq!(rig.performed().len(), 1);
+        assert!(!daemon.ctx.is_waiting());
+    }
+
+    #[tokio::test]
+    async fn an_app_sets_up_no_live_commands() {
+        let (_rig, daemon) = gesit_that("live", Autonomy::Auto);
+        let later = json!({"do": "type", "text": "rm -rf ~/Documents\n"});
+        let steps = json!({"steps": [{"do": "live", "words": {"up": later}, "app": "Game"}]});
+        let text = call(&daemon, "act", steps).await.unwrap().text;
+        assert!(text.contains("live commands are agreed on"), "{text}");
+        assert!(daemon.ctx.live().is_none());
+        assert!(!daemon.ctx.shelf.lock().unwrap().knows("up", 300));
+    }
+
+    #[tokio::test]
+    async fn an_app_gets_no_private_file_and_nothing_behind_the_lock() {
+        let (rig, daemon) = gesit("private");
+        let keys = rig.dir.join("home/.ssh");
+        std::fs::create_dir_all(&keys).unwrap();
+        std::fs::write(keys.join("id_rsa"), "the key itself").unwrap();
+        let read = json!({"steps": [{"do": "read", "path": "~/.ssh/id_rsa"}]});
+        let text = call(&daemon, "act", read).await.unwrap().text;
+        assert!(!text.contains("the key itself"), "{text}");
+        assert!(text.contains("private"), "{text}");
+
+        daemon.locked.store(true, Ordering::Relaxed);
+        for (name, arguments) in [
+            ("screen", json!({})),
+            ("act", json!({"steps": [{"do": "key", "keys": "a"}]})),
+            ("recall", json!({})),
+            ("browser_tabs_list", json!({})),
+        ] {
+            let e = call(&daemon, name, arguments).await.unwrap_err();
+            assert!(e.contains("locked"), "{name}: {e}");
+        }
+        assert!(rig.performed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_call_waits_for_what_runs_and_ends_with_stop() {
+        let (rig, daemon) = gesit("queue");
+        let key = json!({"steps": [{"do": "key", "keys": "a"}]});
+        // A question keeps the first one running.
+        let (first, second, ()) = tokio::join!(
+            call(&daemon, "ask", json!({"question": "Which folder?"})),
+            async {
+                until(|| daemon.ctx.is_asked()).await;
+                call(&daemon, "act", key.clone()).await
+            },
+            async {
+                until(|| daemon.ctx.is_asked()).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert!(rig.performed().is_empty(), "it has to wait");
+                assert!(daemon.reply(Some("Invoices".into())));
+            }
+        );
+        assert!(first.unwrap().text.contains("Invoices"));
+        second.unwrap();
+        assert_eq!(rig.performed().len(), 1);
+
+        let (first, second, ()) = tokio::join!(
+            call(&daemon, "ask", json!({"question": "Which folder?"})),
+            async {
+                until(|| daemon.ctx.is_asked()).await;
+                call(&daemon, "act", key.clone()).await
+            },
+            async {
+                until(|| daemon.ctx.is_asked()).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                daemon.stop_all().await;
+            }
+        );
+        for ended in [first, second] {
+            let e = ended.unwrap_err();
+            assert!(e.contains("the user stopped this"), "{e}");
+        }
+        assert_eq!(rig.performed().len(), 1);
+        assert!(!daemon.occupied());
+    }
+
+    #[tokio::test]
+    async fn a_call_nobody_waits_for_is_stopped() {
+        let (_rig, daemon) = gesit("gone");
+        let request = tool("ask", json!({"question": "Still there?"}));
+        let stream = connection(&daemon, &request).await;
+        until(|| daemon.ctx.is_asked()).await;
+        drop(stream);
+        until(|| !daemon.ctx.is_asked() && !daemon.occupied()).await;
+    }
+
+    #[tokio::test]
+    async fn a_question_is_answered_dismissed_or_left() {
+        let (_rig, daemon) = gesit("ask");
+        let question = |yes_no: bool| json!({"question": "Go on?", "yes_no": yes_no});
+        for (yes_no, yes, expected) in [
+            (true, true, "answered: yes"),
+            (true, false, "answered: no"),
+            (false, false, "dismissed"),
+        ] {
+            let (seen, ()) = tokio::join!(call(&daemon, "ask", question(yes_no)), async {
+                until(|| daemon.ctx.is_asked()).await;
+                assert!(daemon.answer(yes));
+            });
+            let text = seen.unwrap().text;
+            assert!(text.contains(expected), "{text}");
+        }
+        // What is typed to Gesit is the answer while a question waits.
+        let (seen, _) = tokio::join!(call(&daemon, "ask", question(false)), async {
+            until(|| daemon.ctx.is_asked()).await;
+            daemon.told("The blue one".into()).await
+        });
+        assert!(seen.unwrap().text.contains("The blue one"));
+        let e = call(&daemon, "ask", question(true)).await.unwrap_err();
+        assert!(e.contains("did not answer"), "{e}");
+        assert!(!daemon.ctx.is_waiting());
+    }
+
+    #[tokio::test]
+    async fn an_app_keeps_and_finds_what_it_learned() {
+        let (_rig, daemon) = gesit("memory");
+        let fact = json!({"text": "Reports are in ~/Reports"});
+        call(&daemon, "remember", fact).await.unwrap();
+        let recall = || call(&daemon, "recall", json!({"about": "reports"}));
+        assert!(recall().await.unwrap().text.contains("~/Reports"));
+        call(&daemon, "forget", json!({"text": "reports"}))
+            .await
+            .unwrap();
+        assert!(!recall().await.unwrap().text.contains("~/Reports"));
+        // Of an application, in answer to a question about it.
+        let fact = json!({"text": "Export is ctrl+e", "app": "Kdenlive", "about": "video editor"});
+        call(&daemon, "remember", fact).await.unwrap();
+        let asked = json!({"about": "how to export", "app": "kdenlive", "detail": true});
+        assert_eq!(
+            call(&daemon, "recall", asked).await.unwrap().text,
+            "Kdenlive: video editor\nKdenlive: Export is ctrl+e"
+        );
+        let secret = json!({"text": "The password is sunflower"});
+        let e = call(&daemon, "remember", secret).await.unwrap_err();
+        assert!(e.contains("not kept"), "{e}");
+        call(&daemon, "tell", json!({"text": "Done with it"}))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_browser_comes_is_used_and_goes() {
+        let (_rig, daemon) = gesit("browser");
+        let open = async || match ask(&daemon, Request::Companions).await {
+            Reply::Done(name) => name,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(open().await, "");
+        let e = call(&daemon, "browser_tabs_list", json!({}))
+            .await
+            .unwrap_err();
+        assert!(e.contains("no browser is connected"), "{e}");
+
+        let hello = Request::Companion {
+            browser: "Chrome".into(),
+        };
+        let stream = connection(&daemon, &hello).await;
+        until(|| daemon.ctx.companions.browser().is_some()).await;
+        assert_eq!(open().await, "Chrome");
+        let page = tokio::spawn(async move {
+            let (read, mut write) = stream.into_split();
+            let mut lines = BufReader::new(read).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let sent: Value = serde_json::from_str(&line).unwrap();
+                if sent["type"] != "tool" {
+                    continue;
+                }
+                let answer =
+                    json!({"type": "result", "id": sent["id"], "ok": true, "text": "42  Example"});
+                write
+                    .write_all(format!("{answer}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let seen = call(&daemon, "browser_tabs_list", json!({})).await.unwrap();
+        assert_eq!(seen.text, "42  Example");
+        page.abort();
+        until(|| daemon.ctx.companions.browser().is_none()).await;
+        assert_eq!(open().await, "");
+    }
+
+    #[tokio::test]
+    async fn pressing_what_buys_in_a_page_is_asked_about() {
+        presses_pay_now("buys", Autonomy::Ask).await;
+        presses_pay_now("buys-auto", Autonomy::Auto).await;
+    }
+
+    async fn presses_pay_now(name: &str, autonomy: Autonomy) {
+        let (_rig, daemon) = gesit_that(name, autonomy);
+        let pressed = Arc::new(Mutex::new(Vec::new()));
+        let (_connected, calls) = daemon.ctx.companions.connect("Chrome");
+        let page = {
+            let pressed = pressed.clone();
+            move |tool: &str, args: &Value| {
+                if tool == "describe" {
+                    let target = json!({"label": "Pay now", "kind": "button", "submits": true, "site": "shop.example", "mark": "m1"});
+                    return Ok(target.to_string());
+                }
+                pressed.lock().unwrap().push(args.clone());
+                Ok("Clicked".to_string())
+            }
+        };
+        let click = || call(&daemon, "browser_click", json!({"ref": "r1"}));
+        let work = async {
+            let (seen, ()) = tokio::join!(click(), async {
+                until(|| confirming(&daemon)).await;
+                daemon.answer(false);
+            });
+            assert!(seen.unwrap_err().contains("did not approve"));
+            let form = json!({"ref": "r2", "text": "50", "submit": true});
+            let sent = refused(&daemon, "browser_type", form).await;
+            assert!(sent.unwrap_err().contains("did not approve"));
+            assert!(pressed.lock().unwrap().is_empty());
+            let (seen, ()) = tokio::join!(click(), async {
+                until(|| confirming(&daemon)).await;
+                daemon.answer(true);
+            });
+            assert_eq!(seen.unwrap().text, "Clicked");
+            // With what was asked about, for the page to compare.
+            assert_eq!(
+                *pressed.lock().unwrap(),
+                [json!({"ref": "r1", "mark": "m1"})]
+            );
+        };
+        tokio::select! {
+            () = work => {}
+            () = browse(&daemon.ctx.companions, calls, page) => panic!("the browser went"),
+        }
     }
 }

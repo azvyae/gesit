@@ -307,6 +307,102 @@ fn holds_secrets(path: &Path) -> bool {
         || (has(&["api", "private"]) && has(&["key", "keys", "token", "tokens"]))
 }
 
+/// What tells most about a project, read first and in this order.
+const TELLING: [&str; 7] = [
+    "README.md",
+    "README",
+    "README.txt",
+    "AGENTS.md",
+    "Cargo.toml",
+    "package.json",
+    "pyproject.toml",
+];
+/// How deep a folder is looked through, and for how many files at most.
+const FOLDER_DEPTH: usize = 3;
+const FOLDER_FILES: usize = 2000;
+/// The most of one file among several.
+const PART_ROOM: usize = 3000;
+
+/// What a file or a folder says about what the user is busy with, in at most
+/// `room` letters. A folder gives the names of its files, and the text of
+/// those that tell most about it; an agenda or notes that stand in it count
+/// when there is no such file. The rules are those of [`read`].
+pub fn about(home: &Path, path: &Path, room: usize) -> Result<String> {
+    let real = readable(home, path, &[])?;
+    if !real.is_dir() {
+        return Ok(crate::actions::shorten(&read(home, &real, &[])?, room));
+    }
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut level = vec![real.clone()];
+    for _ in 0..FOLDER_DEPTH {
+        let mut next = Vec::new();
+        for folder in level {
+            if files.len() > FOLDER_FILES {
+                break;
+            }
+            let mut entries: Vec<_> = std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect();
+            entries.sort_by_key(std::fs::DirEntry::file_name);
+            for entry in entries {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                // A link could lead out of the folder: it is left alone.
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if name.starts_with('.') || holds_secrets(Path::new(&name)) {
+                    continue;
+                }
+                if kind.is_dir() && !SKIPPED.contains(&name.as_str()) {
+                    next.push(entry.path());
+                } else if kind.is_file() {
+                    files.push(entry.path());
+                }
+            }
+        }
+        level = next;
+    }
+    let mut telling: Vec<PathBuf> = TELLING
+        .iter()
+        .map(|name| real.join(name))
+        .filter(|file| files.contains(file))
+        .collect();
+    if telling.is_empty() {
+        let written = |file: &&PathBuf| {
+            let ending = file.extension().and_then(|ending| ending.to_str());
+            file.parent() == Some(&real) && matches!(ending, Some("md" | "txt"))
+        };
+        telling.extend(files.iter().filter(written).take(4).cloned());
+    }
+    let within = |file: &Path| {
+        let name = file.strip_prefix(&real).unwrap_or(file);
+        name.to_string_lossy().into_owned()
+    };
+    let names: Vec<String> = files.iter().map(|file| within(file)).collect();
+    let mut text = format!(
+        "The folder {}. Its files: {}\n",
+        short_path(
+            &self::real(home).unwrap_or_else(|_| home.to_path_buf()),
+            &real
+        ),
+        listed(names.iter().map(String::as_str), room / 3)
+    );
+    for file in telling {
+        let left = room.saturating_sub(text.chars().count()).min(PART_ROOM);
+        if left < 200 {
+            break;
+        }
+        if let Ok(read) = read(home, &file, &[]) {
+            let lead = format!("\n{}:\n", within(&file));
+            let read = crate::actions::shorten(&read, left - lead.chars().count() - 2);
+            text.push_str(&format!("{lead}{read}\n"));
+        }
+    }
+    Ok(text)
+}
+
 /// The text of a file, as much of it as the model is given.
 pub fn read(home: &Path, path: &Path, also: &[PathBuf]) -> Result<String> {
     let real = readable(home, path, also)?;
@@ -510,6 +606,31 @@ fn now() -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// The day, as `2026-12-16`.
+fn today() -> String {
+    // By the user's clock where there is a command for it.
+    let stamp = stamp();
+    match stamp.split_once(' ') {
+        Some((day, _)) => day.to_string(),
+        None => day_of(stamp.parse().unwrap_or_default()),
+    }
+}
+
+/// The day in Greenwich at so many seconds after 1970 began.
+fn day_of(seconds: u64) -> String {
+    // Counted from the first of March of the year 0, so that the day a leap
+    // year has more is a year's last.
+    let days = seconds / 86_400 + 719_468;
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = era * 400 + year + u64::from(month < 3);
+    format!("{year}-{month:02}-{day:02}")
+}
+
 /// The date and time as a file is named by them, such as
 /// `2026-12-16 11.40`.
 pub fn stamp() -> String {
@@ -616,6 +737,8 @@ pub enum World {
         apps: Vec<App>,
         /// What was started or opened, in order.
         opened: std::sync::Mutex<Vec<String>>,
+        /// The window in front.
+        front: Box<std::sync::Mutex<Option<crate::front::Front>>>,
     },
 }
 
@@ -642,6 +765,48 @@ impl World {
             World::Real => crate::memory::path(),
             #[cfg(test)]
             World::Made { home, .. } => home.join("memory.md"),
+        }
+    }
+
+    /// Everything that is remembered, whatever file it is in.
+    pub fn memory(&self) -> crate::memory::Store {
+        crate::memory::Store::at(self.memory_file())
+    }
+
+    /// An application's name as its menu entry has it, where there is one
+    /// that is called the same.
+    pub fn name_of(&self, name: &str) -> String {
+        let wanted = crate::agent::normalize(name);
+        self.apps()
+            .into_iter()
+            .find(|app| crate::agent::normalize(&app.name) == wanted)
+            .map_or_else(|| name.trim().to_string(), |app| app.name)
+    }
+
+    /// The window in front, where the system says.
+    pub async fn front(&self) -> Option<crate::front::Front> {
+        match self {
+            World::Real => crate::front::front().await,
+            #[cfg(test)]
+            World::Made { front, .. } => front.lock().unwrap().clone(),
+        }
+    }
+
+    /// The system and the desktop.
+    pub fn system(&self) -> (String, String) {
+        match self {
+            World::Real => (crate::os::system_name(), crate::os::desktop_name()),
+            #[cfg(test)]
+            World::Made { .. } => ("Test Linux 1".into(), "Test Desktop on Wayland".into()),
+        }
+    }
+
+    /// Today, as `2026-12-16`.
+    pub fn today(&self) -> String {
+        match self {
+            World::Real => today(),
+            #[cfg(test)]
+            World::Made { .. } => "2026-12-16".into(),
         }
     }
 
@@ -785,6 +950,15 @@ mod tests {
     }
 
     #[test]
+    fn a_day_is_counted_from_seconds() {
+        assert_eq!(day_of(0), "1970-01-01");
+        assert_eq!(day_of(951_782_400), "2000-02-29");
+        assert_eq!(day_of(1_798_761_599), "2026-12-31");
+        assert_eq!(day_of(1_798_761_600), "2027-01-01");
+        assert_eq!(today().len(), 10);
+    }
+
+    #[test]
     fn a_windows_path_is_written_the_way_its_programs_take_it() {
         assert_eq!(
             plain_drive(r"\\?\C:\Users\a\x.txt"),
@@ -841,6 +1015,53 @@ mod tests {
         assert!(names("invoice").is_empty());
         assert!(names("  ").is_empty());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_says_what_it_is_about() {
+        let home = std::env::temp_dir().join(format!("gesit-about-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let repo = home.join("work");
+        for folder in ["src", "node_modules", ".git"] {
+            std::fs::create_dir_all(repo.join(folder)).unwrap();
+        }
+        for (file, text) in [
+            ("README.md", "# The move\nMoves the tables."),
+            ("src/main.rs", "fn main() {}"),
+            ("node_modules/x.js", "no"),
+            (".git/config", "no"),
+            ("passwords.txt", "hunter2"),
+        ] {
+            std::fs::write(repo.join(file), text).unwrap();
+        }
+        let told = about(&home, &repo, 4000).unwrap();
+        assert!(told.starts_with("The folder ~/work."), "{told}");
+        let name = Path::new("src").join("main.rs");
+        assert!(told.contains(name.to_str().unwrap()), "{told}");
+        assert!(told.contains("Moves the tables."), "{told}");
+        for kept_out in ["x.js", "config", "password", "hunter2", "fn main"] {
+            assert!(!told.contains(kept_out), "{told}");
+        }
+        assert!(about(&home, &repo, 600).unwrap().chars().count() <= 600);
+        // A single file is its own text, and an agenda counts where there is
+        // no file that says what the folder is.
+        std::fs::remove_file(repo.join("README.md")).unwrap();
+        std::fs::write(repo.join("agenda.md"), "1. The budget").unwrap();
+        assert!(about(&home, &repo, 4000).unwrap().contains("1. The budget"));
+        let agenda = repo.join("agenda.md");
+        assert_eq!(about(&home, &agenda, 4000).unwrap(), "1. The budget");
+        for refused in [
+            repo.join(".git"),
+            repo.join("passwords.txt"),
+            home.join(".."),
+        ] {
+            assert!(
+                about(&home, &refused, 4000).is_err(),
+                "{}",
+                refused.display()
+            );
+        }
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

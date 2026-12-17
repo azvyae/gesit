@@ -146,12 +146,24 @@ pub enum Action {
     Read {
         path: String,
     },
-    /// Keep a fact about the user, or the spelling of words they say.
+    /// Keep a fact about the user or an application, or the spelling of words
+    /// they say.
     Remember {
         #[serde(default)]
         text: String,
         #[serde(default)]
         words: String,
+        /// The application or site the fact is about.
+        #[serde(default)]
+        app: String,
+        /// What that application is and what the user does there.
+        #[serde(default)]
+        about: String,
+        /// Where what the fact names is, on the newest screenshot.
+        #[serde(default)]
+        x: Option<f64>,
+        #[serde(default)]
+        y: Option<f64>,
     },
     Forget {
         text: String,
@@ -173,6 +185,12 @@ pub enum Action {
         /// The user did not ask for them: the model expects them.
         #[serde(default)]
         prepared: bool,
+    },
+    /// Use one of the tools of the browser that is connected.
+    Browser {
+        tool: String,
+        #[serde(default)]
+        args: serde_json::Value,
     },
 }
 
@@ -272,8 +290,13 @@ impl Action {
             }
             Action::Find { name } => format!("find \"{}\"", shorten(name, 60)),
             Action::Read { path } => format!("read {}", shorten(path, 80)),
-            Action::Remember { text, words } => {
-                let what = if text.is_empty() { words } else { text };
+            Action::Remember {
+                text, words, about, ..
+            } => {
+                let what = [text, about, words]
+                    .into_iter()
+                    .find(|what| !what.is_empty())
+                    .unwrap_or(text);
                 format!("remember \"{}\"", shorten(what, 80))
             }
             Action::Forget { text } => format!("forget \"{}\"", shorten(text, 60)),
@@ -283,6 +306,17 @@ impl Action {
                 Ok(live) => format!("act on these words at once: {}", live.describe()),
                 Err(_) => "act on words at once".into(),
             },
+            Action::Browser { tool, args } => {
+                let what = ["url", "text", "key", "code", "query"]
+                    .iter()
+                    .find_map(|name| args[*name].as_str())
+                    .map(|what| format!(" \"{}\"", shorten(what, 80)));
+                format!(
+                    "{}{} in the browser",
+                    tool.replace('_', " "),
+                    what.unwrap_or_default()
+                )
+            }
         }
     }
 }
@@ -383,8 +417,8 @@ pub fn parse_line(line: &str) -> Line {
     }
     let risky = value
         .get("risky")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+        // Some models write it as text.
+        .is_some_and(|v| v == true || v.as_str().is_some_and(|v| v.eq_ignore_ascii_case("true")));
     let why = value
         .get("why")
         .and_then(|v| v.as_str())
@@ -570,7 +604,7 @@ impl Call {
                 .filter(|v| {
                     v.is_number()
                         || v.is_boolean()
-                        || (v.is_object() && name == "words")
+                        || (v.is_object() && matches!(name.as_str(), "words" | "args"))
                         || (v.is_array() && matches!(name.as_str(), "left" | "right"))
                 })
         };
@@ -710,6 +744,8 @@ pub struct ScreenInfo {
     /// Its size in the desktop's own units.
     pub width: u32,
     pub height: u32,
+    /// Where it stands among the others, in the same units.
+    pub at: (i32, i32),
     /// The one Gesit sees and acts on.
     pub active: bool,
 }
@@ -1275,6 +1311,7 @@ mod tests {
                     n,
                     width: 1920,
                     height: 1080,
+                    at: (0, 0),
                     active: n == active,
                 })
                 .collect()

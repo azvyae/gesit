@@ -97,7 +97,7 @@ Text pairs are all above 4.5:1. No grey, no gradients, no glow. The bar's own gl
 - Two-column sections fold to one at 760px, where the menu keeps only Download and the language.
 - Text measure stays under about 70 characters.
 
-- **Home order**: hero with the download for this computer, joke bar with eight companies' logos in one colour (one line that runs past when it doesn't fit, and stops on hover or a press), the pain in large type, video on a pale ground, four features (text and picture, sides alternate), the AI apps it works with, steps, court, data, needs, download, status, questions, the open code, footer with the guides. **Legal**: heading left and text right, ruled. **Guides**: hero with one picture, heading left and text right, questions, next reads.
+- **Home order**: hero with the download for this computer, joke bar with eight companies' logos in one colour (one line that runs past when it doesn't fit, and stops on hover or a press), the pain in large type, video on a pale ground, five features (text and picture, sides alternate), two smaller ones side by side, what it remembers, the AI apps it works with, pricing with the quick decision and its questions, steps, court, data, needs, download, status, questions, the open code, footer with the guides. **Legal**: heading left and text right, ruled. **Guides**: hero with one picture, heading left and text right, questions, next reads.
 
 ## Elevation & Depth
 
@@ -114,9 +114,11 @@ None. Paint has no shadow. The pointer stands out by its ink outline.
 
 - **Square**: number, title, text. States are set by `data-state`: `on`, `held`, `dropped`, `past`. 5 and 6 get a button in their title when the script runs.
 - **Pointer**: the arrow from the program's icon. A hop takes 440 ms, with a small squash on landing. It plays once when the court comes into view. Under reduced motion it stands on 4.
-- **Drawn desktop** (`.desk`): ink ground, thick line border, pale windows with a mint title bar, and the dark capsule with its dot copied from the program. Amber only when it waits for an answer, sky when it looks at a move on the board. Labelled "Illustration", with a pause button.
+- **Drawn desktop** (`.desk`): ink ground, thick line border, pale windows with a mint title bar, and the dark capsule with its dot copied from the program. Amber only when it waits for an answer or marks what you gave it (the tab group), sky for what goes to your AI. Labelled "Illustration", with a pause button.
 - **Motion** (GSAP): a timeline plays only while its picture is in view. Blocks drop 46px and settle, and are readable the whole time. The pain lines brighten with the scroll. Nothing fades in from invisible.
 - **Way out** (`.way`): the only bordered box in a feature, holds the answer to the pain above it.
+- **Plans** (`.plans`): two columns between thick rules with one line between them, prices in the display face. No boxes, no highlighted one.
+- **Pair** (`.pair`): two pictures side by side whose headings, texts and frames start on the same lines.
 - **Film**: same shapes at 1920 x 1080; a new scene slides up over the last in 8 frames and stops hard.
 - **Button**: painted solid, amber on hover, rises 3px. **Plain link**: underlined, thicker line on hover.
 - **Focus**: a 4px outline, amber on green and dark on light grounds.

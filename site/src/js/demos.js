@@ -167,68 +167,187 @@ const scenes = {
         );
     },
 
-    game(timeline, desk) {
+    order(timeline, desk) {
         const hand = one(desk, "hand");
-        const look = one(desk, "look");
-        const at = (name) => desk.querySelector(`[data-at="${name}"]`);
-        /** Slides the piece that ends on one square there from the square it left. */
-        const slide = (from, to, duration, when) =>
+        const typed = one(desk, "typed");
+        const reply = one(desk, "reply");
+        const cell = one(desk, "target");
+        const letters = (text) =>
+            Array.from({ length: text.length + 1 }, (_, n) =>
+                // A space keeps the line as tall as it is with words in it.
+                n === 0 ? "\u00a0" : text.slice(0, n),
+            );
+        const order = letters(typed.textContent);
+        const total = letters(cell.textContent);
+        timeline.set(hand, { opacity: 1, x: 24, y: 24 }, 0).call(
+            () => {
+                typed.textContent = order[0];
+                cell.textContent = total[0];
+            },
+            null,
+            0,
+        );
+        timeline.set(reply, { visibility: "hidden" }, 0);
+        type(timeline, typed, order, 0.05, 0.5);
+        go(timeline, desk, hand, cell, ">0.6");
+        press(timeline, hand, ">");
+        timeline.from(
+            cell,
+            { backgroundColor: "#ffb938", duration: 0.12 },
+            ">",
+        );
+        type(timeline, cell, total, 0.12, ">0.15");
+        timeline
+            .set(reply, { visibility: "visible" }, ">0.5")
+            .from(
+                reply,
+                { duration: 0.3, ease: "back.out(3)", scale: 0.92 },
+                "<",
+            );
+    },
+
+    browser(timeline, desk) {
+        const hand = one(desk, "hand");
+        const send = one(desk, "send");
+        timeline.set(hand, { opacity: 1, x: 24, y: 24 }, 0);
+        for (const field of all(desk, "field"))
+            timeline
+                .from(field, { color: "#f3fff9", duration: 0.01 }, ">0.45")
+                .from(
+                    field,
+                    { backgroundColor: "#93dcff", duration: 0.35 },
+                    "<",
+                );
+        go(timeline, desk, hand, send, ">0.3");
+        // The pointer waits over the button. Nothing is pressed before the answer.
+        timeline.from(
+            one(desk, "question"),
+            { duration: 0.5, ease: "back.out(1.5)", yPercent: 240 },
+            ">0.15",
+        );
+    },
+
+    assist(timeline, desk) {
+        const show = (box, at) =>
             timeline.from(
-                at(to).firstElementChild,
+                box,
+                { duration: 0.4, ease: "power3.out", opacity: 0, y: 18 },
+                at,
+            );
+        timeline.from(
+            one(desk, "words").children,
+            { duration: 0.12, opacity: 0.18, stagger: 0.17 },
+            0.4,
+        );
+        show(one(desk, "plain"), ">0.6");
+        show(one(desk, "reply"), ">0.8");
+    },
+
+    decide(timeline, desk) {
+        for (const row of all(desk, "row"))
+            timeline
+                .from(
+                    row.querySelectorAll("q span"),
+                    { duration: 0.12, opacity: 0.18, stagger: 0.14 },
+                    ">0.45",
+                )
+                .from(
+                    one(row, "end"),
+                    {
+                        duration: 0.35,
+                        ease: "back.out(2)",
+                        opacity: 0,
+                        scale: 0.9,
+                    },
+                    ">0.15",
+                );
+    },
+
+    fast(timeline, desk) {
+        const road = (name) => desk.querySelector(`[data-road="${name}"]`);
+        const unlit = { backgroundColor: "#06261b", color: "#f3fff9" };
+        const heard = (box, at) =>
+            timeline.from(
+                box.querySelectorAll("[data-words] span"),
+                { duration: 0.12, opacity: 0.18, stagger: 0.17 },
+                at,
+            );
+        const run = (line, duration) =>
+            timeline.from(
+                line,
                 {
                     duration,
-                    ease: "power2.inOut",
-                    x: at(from).offsetLeft - at(to).offsetLeft,
-                    y: at(from).offsetTop - at(to).offsetTop,
-                    zIndex: 3,
+                    ease: "power2.in",
+                    scaleX: 0,
+                    transformOrigin: "0 50%",
                 },
-                when,
+                ">",
             );
-        // The answer sets off in the same instant the other piece lands.
-        const exchange = (theirs, ours, pace, when) => {
-            slide(...theirs, 0.4, when);
+        const arrive = (box) =>
             timeline
-                .addLabel(ours[1], ">")
-                .to(
-                    [look, at(theirs[1])],
-                    {
-                        duration: 0.1,
-                        repeat: 1,
-                        repeatDelay: 0.12,
-                        yoyo: true,
-                        "--seen": 1,
-                    },
-                    ours[1],
-                )
-                .to(
-                    hand,
-                    {
-                        duration: pace,
-                        ease: "power3.out",
-                        x: () => aim(desk, at(ours[0])).x,
-                        y: () => aim(desk, at(ours[0])).y,
-                    },
-                    ours[1],
-                )
-                .to(hand, { duration: 0.06, scale: 0.82 }, ">");
-            slide(...ours, pace, ">");
-            timeline
-                .to(
-                    hand,
-                    {
-                        duration: pace,
-                        ease: "power2.inOut",
-                        x: () => aim(desk, at(ours[1])).x,
-                        y: () => aim(desk, at(ours[1])).y,
-                    },
+                .from(box, { duration: 0.12, ...unlit }, ">")
+                .from(
+                    box,
+                    { duration: 0.3, ease: "back.out(3)", scale: 0.92 },
                     "<",
-                )
-                .to(hand, { duration: 0.06, scale: 1 }, ">");
-        };
-        timeline.set(hand, { opacity: 1, x: 24, y: 24 }, 0);
-        hear(timeline, one(desk, "pill"), 0.3);
-        exchange(["e7", "e5"], ["g1", "f3"], 0.36, ">0.5");
-        exchange(["b8", "c6"], ["f1", "b5"], 0.24, ">0.6");
+                );
+        const quick = road("quick");
+        heard(quick, 0.4);
+        run(one(quick, "line"), 0.22);
+        arrive(one(quick, "end"));
+
+        const slow = road("slow");
+        const [first, second] = all(slow, "line");
+        const stop = one(slow, "stop");
+        heard(slow, ">0.7");
+        run(first, 0.3);
+        arrive(stop);
+        timeline.to(stop, {
+            duration: 0.28,
+            ease: "sine.inOut",
+            repeat: 3,
+            y: -5,
+            yoyo: true,
+        });
+        run(second, 0.3);
+        arrive(one(slow, "end"));
+    },
+
+    write(timeline, desk) {
+        const pill = one(desk, "pill");
+        const question = one(desk, "question");
+        const sent = one(desk, "sent");
+        timeline
+            .set(question, { visibility: "visible" }, 0)
+            .set(sent, { visibility: "hidden" }, 0)
+            .from(
+                pill,
+                { duration: 0.4, ease: "back.out(1.6)", yPercent: -170 },
+                0.3,
+            )
+            .from(
+                pill.querySelectorAll("[data-words] span"),
+                { duration: 0.12, opacity: 0.18, stagger: 0.17 },
+                ">-0.05",
+            )
+            .from(
+                one(desk, "letter").children,
+                { duration: 0.1, opacity: 0.12, stagger: 0.09 },
+                ">0.4",
+            )
+            .from(
+                question,
+                { duration: 0.5, ease: "back.out(1.5)", yPercent: 240 },
+                ">0.3",
+            )
+            // It waits. Nothing is sent meanwhile.
+            .set(question, { visibility: "hidden" }, ">1.8")
+            .set(sent, { visibility: "visible" }, "<")
+            .from(
+                sent,
+                { duration: 0.3, ease: "back.out(3)", scale: 0.92 },
+                "<",
+            );
     },
 
     local(timeline, desk) {
@@ -427,7 +546,7 @@ if (!still) {
 
     // Blocks land like a foot on a square: they drop a little and settle. They are readable the whole time.
     for (const block of document.querySelectorAll(
-        ".feature .tell, .feature .demo, .use li, .film video, .dl-grid article",
+        ".feature .tell, .feature .demo, .pair > div, .plans > div, .use li, .film video, .dl-grid article",
     ))
         gsap.from(block, {
             duration: 0.6,

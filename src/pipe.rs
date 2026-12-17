@@ -59,6 +59,29 @@ pub fn connect() -> io::Result<Client> {
     }
 }
 
+/// The same connection for who has to send while it waits for something to
+/// arrive, which one handle of a Windows pipe can only do without blocking.
+#[cfg(unix)]
+pub async fn connect_both_ways() -> io::Result<tokio::net::UnixStream> {
+    let client = connect()?;
+    client.set_nonblocking(true)?;
+    tokio::net::UnixStream::from_std(client)
+}
+
+#[cfg(windows)]
+pub async fn connect_both_ways() -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    tokio::net::windows::named_pipe::ClientOptions::new().open(pipe_name())
+}
+
+/// Closes a connection that somebody else may be waiting on. A Windows pipe
+/// closes only when the process that holds it ends.
+pub fn hang_up(client: &Client) {
+    #[cfg(unix)]
+    let _ = client.shutdown(std::net::Shutdown::Both);
+    #[cfg(windows)]
+    let _ = client;
+}
+
 /// Bounds how long a request may hang on a Gesit that has stopped
 /// answering. Windows pipes take no such limit; there the pipe breaks when
 /// the process is gone.

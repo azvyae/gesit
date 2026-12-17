@@ -235,6 +235,69 @@ pub async fn ask(text: &str, timeout: Duration) -> Option<bool> {
     answer(&String::from_utf8_lossy(&output.stdout))
 }
 
+// --- This computer --------------------------------------------------------
+
+/// What this computer is called. Empty where the system does not say.
+#[cfg(unix)]
+pub fn computer_name() -> String {
+    rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(not(unix))]
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+/// The system and its version in a few words, such as "Ubuntu 24.04 LTS".
+pub fn system_name() -> String {
+    let read = |file: &str| std::fs::read_to_string(file).unwrap_or_default();
+    let (named, otherwise) = match std::env::consts::OS {
+        "macos" => (
+            mac_version(&read("/System/Library/CoreServices/SystemVersion.plist")),
+            "macOS",
+        ),
+        "windows" => (None, "Windows"),
+        _ => (release_name(&read("/etc/os-release")), "Linux"),
+    };
+    named.unwrap_or_else(|| otherwise.into())
+}
+
+/// The name out of `/etc/os-release`.
+fn release_name(text: &str) -> Option<String> {
+    let name = text
+        .lines()
+        .find_map(|line| line.strip_prefix("PRETTY_NAME="))?
+        .trim()
+        .trim_matches(['"', '\'']);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The version out of the file every Mac keeps it in.
+fn mac_version(text: &str) -> Option<String> {
+    let (_, rest) = text.split_once("<key>ProductVersion</key>")?;
+    let (_, rest) = rest.split_once("<string>")?;
+    let (version, _) = rest.split_once("</string>")?;
+    Some(format!("macOS {}", version.trim()))
+}
+
+/// The desktop and how it draws. Empty where a system has only one.
+pub fn desktop_name() -> String {
+    if !cfg!(target_os = "linux") {
+        return String::new();
+    }
+    let told = |name: &str| std::env::var(name).unwrap_or_default().trim().to_string();
+    let desktop = told("XDG_CURRENT_DESKTOP").replace(':', " ");
+    match (desktop.as_str(), told("XDG_SESSION_TYPE").as_str()) {
+        ("", _) => String::new(),
+        (_, "wayland") => format!("{desktop} on Wayland"),
+        (_, "x11") => format!("{desktop} on X11"),
+        _ => desktop,
+    }
+}
+
 // --- Opening --------------------------------------------------------------
 
 /// Opens a file or directory in whatever the desktop uses for it.
@@ -412,6 +475,17 @@ fn lasting_program(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_is_named_by_its_own_files() {
+        let linux = "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.3 LTS\"\n";
+        assert_eq!(release_name(linux).unwrap(), "Ubuntu 24.04.3 LTS");
+        assert_eq!(release_name("ID=arch"), None);
+        let mac = "<dict><key>ProductVersion</key>\n<string>15.7</string></dict>";
+        assert_eq!(mac_version(mac).unwrap(), "macOS 15.7");
+        assert_eq!(mac_version(""), None);
+        assert!(!system_name().is_empty());
+    }
 
     #[test]
     fn an_appimage_is_started_again_as_itself() {

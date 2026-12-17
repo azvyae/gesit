@@ -776,6 +776,20 @@ pub fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response
     )
 }
 
+/// A field for several lines.
+pub fn lines(ui: &mut Ui, text: &mut String, hint: &str, rows: usize) -> Response {
+    ui.add(
+        egui::TextEdit::multiline(text)
+            .desired_width(f32::INFINITY)
+            .desired_rows(rows)
+            .hint_text(
+                egui::RichText::new(hint)
+                    .color(ui.visuals().widgets.noninteractive.fg_stroke.color),
+            )
+            .margin(egui::Margin::symmetric(10, 7)),
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tone {
     Info,

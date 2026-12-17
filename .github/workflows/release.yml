@@ -7,16 +7,10 @@ on:
     push:
         tags: ["v*"]
     pull_request:
-        paths: ["packaging/**", "Cargo.*", ".cargo/**", ".github/workflows/release.yml"]
+        paths: ["packaging/**", "Cargo.*", ".github/workflows/release.yml"]
 
 permissions:
     contents: read
-
-env:
-    # Left alone, whisper.cpp is built for the very processor of the build
-    # machine and stops with an illegal instruction on others. Off, it uses
-    # what every x86-64 processor since about 2013 has (AVX2, FMA, F16C).
-    GGML_NATIVE: "OFF"
 
 jobs:
     version:
@@ -36,7 +30,7 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
-            - run: sudo apt-get update && sudo apt-get install -y cmake g++ file desktop-file-utils
+            - run: sudo apt-get update && sudo apt-get install -y file desktop-file-utils
             - run: rustup toolchain install stable --profile minimal && rustup default stable
             - run: cargo build --release --locked
             - run: packaging/linux.sh
@@ -79,7 +73,7 @@ jobs:
                   APPIMAGE_EXTRACT_AND_RUN=1 ./gesit-linux-x64.AppImage --version
 
     windows:
-        # Cross-built from Linux without Whisper, as the README describes.
+        # Cross-built from Linux, as the README describes.
         needs: version
         runs-on: ubuntu-24.04
         steps:
@@ -129,16 +123,13 @@ jobs:
         runs-on: macos-15
         env:
             MACOSX_DEPLOYMENT_TARGET: "13.0"
-            CMAKE_OSX_DEPLOYMENT_TARGET: "13.0"
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - run: brew install librsvg
             - run: rustup toolchain install stable --profile minimal && rustup default stable
-            # Whisper's Metal code asks which macOS it is on through the compiler's
-            # own library, which Rust leaves out when it links.
-            - run: cargo rustc --release --locked --features metal --bin gesit -- -C link-arg="$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a"
+            - run: cargo build --release --locked
             - run: packaging/macos.sh
             - name: Mount the image, start the application, stop it
               run: |

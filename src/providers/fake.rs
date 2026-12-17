@@ -54,8 +54,13 @@ pub async fn slow_server(
             };
             let _ = tx.send(request(&mut stream).await);
             tokio::time::sleep(pause).await;
+            let kind = if body.starts_with('{') {
+                "application/json"
+            } else {
+                "text/event-stream"
+            };
             let head = format!(
-                "HTTP/1.1 {status} Answer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                "HTTP/1.1 {status} Answer\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                 body.len()
             );
             let _ = stream.write_all(head.as_bytes()).await;
