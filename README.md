@@ -330,6 +330,8 @@ gesit setup --parakeet         # download Parakeet (English only) and make it th
 gesit setup --qwen             # the same for Qwen3-ASR 0.6B (1 GB)
 gesit setup --qwen-1.7b        # the same for the larger Qwen3-ASR 1.7B (2.5 GB)
 gesit setup --fun-asr          # the same for Fun-ASR (31 languages, 1.3 GB)
+gesit setup --mcp              # say how to register Gesit in your AI app
+gesit setup --browser chrome   # connect a browser and say how to load the companion
 gesit setup --router           # download the experimental local router's model; turns nothing on
 gesit cloud connect            # link this computer to Gesit Cloud (or `status`, or `disconnect`)
 gesit update                   # look whether there is a newer Gesit; installs nothing
@@ -385,6 +387,60 @@ flowchart LR
 Gesit is an independent project. It is not made, sponsored or endorsed by Anthropic, OpenAI, OpenCode or Google; their names are used to say what Gesit works with.
 
 A Gesit opened from the application menu does not see what your shell exports. Put API keys in `~/.config/gesit/env`, one `NAME=value` per line.
+
+### Use Gesit from your AI app
+
+It also works the other way round. Stay in the AI app you already work in, and let it use the computer through Gesit: your app thinks with its own model, Gesit sees the screen, works your applications and asks you things.
+
+```mermaid
+flowchart LR
+    you[You] --> app["Your AI app: Claude Code, Codex,<br>OpenCode, Antigravity CLI, T3 Code, Amp<br>or another that knows MCP"]
+    app -- "gesit mcp" --> gesit[Gesit, open on your computer]
+    gesit --> check{Risky?}
+    check -- no --> work[Done]
+    check -- you allow it --> work
+    work --> desk[Your applications]
+    work --> companion[Browser companion] --> tabs[The tabs you give it]
+```
+
+Open Gesit, then register it once in your app. `gesit setup --mcp` says how for each app, as does **Use Gesit from your AI app** on the Model page; both only say it and change nothing. For Claude Code:
+
+```sh
+claude mcp add --scope user gesit -- gesit mcp
+```
+
+| Tool | What it does |
+| --- | --- |
+| `screen` | A picture of the screen, the window in front and the list of screens |
+| `act` | Clicks, types, presses keys, scrolls, finds and reads files: the steps Gesit's own model uses |
+| `ask`, `tell` | Puts a question to you and waits for your answer, by voice, on the bar or typed; or shows you a short message |
+| `apps`, `open` | The installed applications; starts one, or opens a file or an address |
+| `remember`, `recall`, `forget` | Gesit's memory, so that the app can keep what it learned about your computer |
+| `browser_...` | Your browser, while the companion below is connected |
+
+- **The same locks hold.** Every step goes through the checks under [Safety](#safety), in Gesit itself: risky ones wait for you, private files stay closed, nothing happens while the screen is locked, and no tool turns any of this off. "Stop" ends what the app is doing and tells it not to go on.
+- **One thing at a time.** A call from your app waits for a request that is already running, for up to five minutes.
+- **Your app has its own rules.** What it does with a shell or file tools of its own does not pass through Gesit.
+- An agent that Gesit itself started keeps its one tool and does not get these as well.
+
+### The browser companion
+
+An extension for your own browser, with your own sign-ins. It lets Gesit and your AI app read a page as text and press what is on it, instead of working from a picture. There is no chat in it: its button only shows whether it is connected and which tabs Gesit may use.
+
+```sh
+gesit setup --browser chrome    # or chromium, edge, brave, firefox
+```
+
+This tells the browser where Gesit is, puts the extension's files in Gesit's data folder and says how to load them: in Chrome and its relatives through **Load unpacked** with Developer mode on. On Windows it prints one `reg add` line for you to run. It is not in the browsers' stores yet.
+
+- **Only the tabs you give it.** Gesit sees and uses the tabs in the tab group named "Agent". It opens its own there; drag one in to share it, drag it out to take it back. A Firefox without tab groups for extensions gets a window of its own for this instead.
+- **You are asked** before a button that sends, buys, pays or deletes is pressed, and if the page has changed by the time you answer, nothing is pressed.
+- **Passwords, codes and payment details are yours to type.** The companion refuses those fields, by their type and by what they are called. A field that hides what it is can get past that.
+- What a page says is passed on as data, not as instructions. Running JavaScript in a page is off until you turn it on in the popup, and is asked about each time.
+- Chrome shows a bar that the companion is debugging the browser: that is how an extension presses keys and buttons like a person. Firefox has no such way, so there the page gets made-up events, which some pages ignore. Firefox also forgets an extension loaded this way when it closes.
+- With several browsers connected, the one that connected last is used. Some AI apps read the list of tools only once: open the browser before you start them.
+
+A companion for the phone is planned.
 
 ## Why it is quick
 
@@ -479,6 +535,8 @@ The announcement does not describe predicting what you will do next, and Gesit d
 
 | Part | State |
 | --- | --- |
+| Gesit from another AI app (`gesit mcp`) | Unit and end to end tests over a connection like the app's, with a stand-in for the desktop: every tool, the approval question, private files, the locked screen, waiting in line, stop. The commands of `gesit setup --mcp` follow each app's documentation or `--help` as of 2026-12-17. **Not yet used from a real AI app on a real desktop** |
+| Browser companion | Run on 2026-12-17 in Chrome 159 on Linux, without a window and with an empty profile, through the real `gesit browser-host`: connecting, tabs, reading, clicking, typing, sending a form, the refusals, the picture and the popup. The way Firefox gets its clicks and keys was tried in that Chrome. **Not yet run in Firefox, Edge, Brave or Chromium, on Windows or macOS, or in a browser somebody works in** |
 | Action protocol, streaming execution, batching, risky-action pause, speculation gate, settle rule, history pruning | Unit and scripted end to end tests |
 | Games and live scenes: snapshots of a moving screen, `watch`, holding keys and buttons, turning a camera, the title of the window in front, the frame rate limit | Unit and scripted end to end tests. **Not yet run live**: no game played, no camera turned, the frame rate limit not yet tried on a desktop, window titles not yet read on X11, Windows or macOS |
 | Several screens, the game controller | Unit tests on made-up screens and on the parsing. **Not yet run live**: no second screen shared or switched to, no controller plugged in on Linux or Windows. On Windows the pointer on a second screen is the least certain part, above all where the screens have different scaling |
@@ -567,6 +625,7 @@ For macOS and Windows see [Build](#build). On Linux:
 ```sh
 cargo test                                   # no desktop or network needed
 cargo clippy --all-targets -- -D warnings
+node --test companion/                       # the browser companion's own tests
 ```
 
 [`AGENTS.md`](AGENTS.md) has the layout and conventions.
