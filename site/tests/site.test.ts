@@ -7,12 +7,14 @@ import { guides } from "../src/guides";
 import { platformOf } from "../src/islands/platform";
 import { legal, legalKeys, legalPath } from "../src/legal";
 import {
+    cloud,
     copy,
     guidePath,
     home,
     type Locale,
     locales,
     origin,
+    packs,
 } from "../src/site";
 
 let out: string;
@@ -106,6 +108,56 @@ describe.each([...locales])("page in %s", (locale) => {
         ]) {
             expect(taken.get(from), from).toBeUndefined();
             expect(taken.get(to), to).toBe(side);
+        }
+    });
+
+    test("says what both ways cost and where credits are bought", async () => {
+        const html = await page(locale);
+        const block =
+            html.match(/<section class="pricing".+?<\/section>/s)?.[0] ?? "";
+        const shown = block.match(/<ul class="price">.+?<\/ul>/s)?.[0] ?? "";
+        expect(shown.match(/<li>/g)).toHaveLength(packs[locale].length);
+        for (const price of packs[locale]) expect(shown).toContain(price);
+        const buys = [
+            ...block.matchAll(/<a class="button" href="(https:[^"]+)"/g),
+        ].map((m) => m[1]);
+        expect(buys).toEqual([
+            {
+                en: "https://gesit-cloud.azvya.dev/en/pricing",
+                id: "https://gesit-cloud.azvya.dev/pricing",
+            }[locale],
+        ]);
+        expect(block).toContain(`href="${cloud[locale].refund}"`);
+        expect(html).not.toMatch(/per month|a month|per bulan|sebulan/i);
+    });
+
+    test("every moving picture is there once, labelled and with a pause", async () => {
+        const html = await page(locale);
+        const figures = [
+            ...html.matchAll(
+                /<figure class="demo" data-demo="(\w+)" data-play="[^"]+" data-pause="[^"]+">.+?<figcaption><span>([^<]+)\.<\/span> /gs,
+            ),
+        ];
+        expect(figures.map((m) => m[1]).toSorted()).toEqual([
+            "ask",
+            "chore",
+            "fast",
+            "game",
+            "local",
+            "pay",
+            "say",
+            "start",
+            "write",
+        ]);
+        for (const [, kind, label] of figures)
+            expect(label, kind).toBe(copy[locale].demo_note);
+    });
+
+    test("the legal pages lead to the documents of Gesit Cloud", async () => {
+        for (const key of legalKeys) {
+            const html = await read(fileOf(legalPath(locale, key)));
+            for (const kind of ["privacy", "terms", "refund"] as const)
+                expect(html, key).toContain(`href="${cloud[locale][kind]}"`);
         }
     });
 

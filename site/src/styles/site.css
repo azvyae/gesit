@@ -747,6 +747,136 @@ footer .mark g {
     width: 30px;
 }
 
+/* Two roads: the second one passes the AI. */
+.roads {
+    align-content: center;
+    gap: 44px;
+    grid-template-rows: auto;
+    justify-items: stretch;
+}
+.roads .pill {
+    width: fit-content;
+}
+.road {
+    align-items: center;
+    display: flex;
+    font: 750 1.0625rem / 1.2 var(--display);
+    margin-top: 16px;
+}
+.road i {
+    background: var(--line);
+    flex: 1;
+    height: var(--stroke);
+    min-width: 14px;
+}
+.road b {
+    background: var(--mint);
+    border-radius: var(--corner);
+    color: var(--ink);
+    padding: 12px 14px;
+}
+.road .stop {
+    background: var(--sky);
+}
+.mail {
+    grid-template-rows: auto 1fr auto;
+}
+.mail .win,
+.purse.win {
+    width: 400px;
+}
+.to {
+    border-bottom: 3px solid var(--mint);
+    font-weight: 650;
+    padding: 11px 16px;
+}
+.letter {
+    padding: 14px 16px 18px;
+}
+.mail .asks,
+.sent {
+    align-self: center;
+    grid-column: 1;
+    grid-row: 3;
+}
+/* The last frame: the yes was given. */
+.mail .asks {
+    visibility: hidden;
+}
+.purse > p:not(.bar-top) {
+    font-weight: 650;
+    padding: 0 16px;
+}
+.packs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 16px;
+}
+.packs li {
+    border: 3px solid var(--ink);
+    border-radius: var(--corner);
+    flex: 1;
+    font: 750 1rem / 1.2 var(--display);
+    padding: 10px 8px;
+    text-align: center;
+    white-space: nowrap;
+}
+.packs [data-pack] {
+    background: var(--mint);
+}
+.purse > .level:not(.bar-top) {
+    border: 3px solid var(--ink);
+    border-radius: var(--corner);
+    height: 30px;
+    margin: 8px 16px 0;
+    padding: 3px;
+}
+.level i {
+    background: var(--court);
+    display: block;
+    height: 100%;
+    width: 90%;
+}
+.uses {
+    padding: 10px 8px;
+}
+.uses li {
+    border-radius: 6px;
+    padding: 7px 8px;
+}
+.fork {
+    align-content: center;
+    gap: 28px 20px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    justify-items: stretch;
+}
+.fork div > p {
+    font: 750 1.125rem / 1.2 var(--display);
+}
+.fork ul {
+    display: grid;
+    gap: 12px;
+    margin-top: 16px;
+}
+.fork li {
+    background: var(--mint);
+    border: 3px solid var(--mint);
+    border-radius: var(--corner);
+    color: var(--ink);
+    font-weight: 650;
+    padding: 13px 14px;
+}
+.fork [data-way="cloud"] li {
+    background: var(--sky);
+    border-color: var(--sky);
+}
+.fork .pill {
+    grid-column: 1 / -1;
+    justify-self: center;
+}
+
 .pain {
     background: var(--ink);
     padding-block: var(--gap);
@@ -871,6 +1001,91 @@ footer .mark g {
 .f2 .controls li {
     border-top: 3px solid var(--ink);
     padding-top: 16px;
+}
+
+.more-to-see {
+    border-top: var(--stroke) solid var(--line);
+    padding-block: var(--gap);
+}
+.pair {
+    display: grid;
+    gap: 0 56px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    margin-top: 48px;
+}
+.pair h3 {
+    font-size: clamp(1.375rem, 2.2vw, 1.875rem);
+}
+/* Heading, text and picture start on the same lines in both columns. */
+.pair > div {
+    display: grid;
+    gap: 0;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+}
+.pair > div > p {
+    margin-top: 12px;
+    max-width: 60ch;
+}
+.pair > div > .demo {
+    margin-top: 28px;
+}
+.pair > div > .demo:only-child {
+    grid-row: 1 / -1;
+    margin-top: 0;
+}
+
+.pricing {
+    background: url("../img/grain.webp") var(--court-deep);
+    padding-block: var(--gap);
+}
+.pricing .big {
+    margin-top: 22px;
+    max-width: 40em;
+}
+.plans {
+    border-block: var(--stroke) solid var(--line);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    margin-top: 44px;
+}
+.plans > div {
+    display: flex;
+    flex-direction: column;
+    padding: 32px 0 36px;
+}
+.plans > div + div {
+    border-left: var(--stroke) solid var(--line);
+    padding-left: clamp(24px, 4vw, 56px);
+}
+.plans > div:first-child {
+    padding-right: clamp(24px, 4vw, 56px);
+}
+.plans h3 {
+    font-size: 1.375rem;
+}
+.price {
+    display: flex;
+    flex-wrap: wrap;
+    font: 850 clamp(1.5rem, 2.6vw, 2.25rem) / 1.1 var(--display);
+    gap: 10px 28px;
+    margin-top: 16px;
+}
+.plans ul:not(.price) {
+    margin-top: 22px;
+}
+.plans ul:not(.price) li {
+    margin-top: 10px;
+}
+.plans .actions {
+    margin-top: auto;
+    padding-top: 28px;
+}
+.pricing > .wrap > .note {
+    margin-top: 24px;
+}
+.pricing .answers-list {
+    margin-top: 64px;
 }
 
 .apps {
@@ -1838,9 +2053,28 @@ footer li a:hover {
     .columns {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+    .plans > div:first-child {
+        padding-right: 0;
+    }
+    .plans > div + div {
+        border-left: 0;
+        border-top: var(--stroke) solid var(--line);
+        padding-left: 0;
+    }
+    .pair > div + div {
+        margin-top: 48px;
+    }
+    .road {
+        font-size: 1rem;
+    }
+    .road b {
+        padding: 10px;
+    }
     .apps-head,
     .apps-list,
     .apps-how,
+    .pair,
+    .plans,
     .controls,
     .halves,
     .needs dl div,

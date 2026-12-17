@@ -18,6 +18,7 @@ import {
 } from "./shell";
 import {
     type Copy,
+    cloud,
     copy,
     guidePath,
     home,
@@ -25,6 +26,7 @@ import {
     type Locale,
     media,
     origin,
+    packs,
     repo,
     video,
 } from "./site";
@@ -138,6 +140,73 @@ ${([1, 2, 3] as const).map((n) => `<div><dt>${escapeHtml(c[`for_${n}_t`])}</dt><
 <p class="actions"><a class="plain" href="${guidePath(locale, handsFree[locale])}">${escapeHtml(c.for_link)}</a></p>
 </section>`;
 
+/** Two smaller promises side by side, each with its picture. */
+const pair = (c: Copy) => `<section class="more-to-see" id="short-and-long">
+<div class="wrap">
+<h2>${escapeHtml(c.pair_h2)}</h2>
+<div class="pair">
+${(["fast", "write"] as const)
+    .map(
+        (kind) => `<div>
+<h3>${escapeHtml(c[`${kind}_t`])}</h3>
+<p>${inline(c[`${kind}_p`])}</p>
+${demo(kind, c)}
+</div>`,
+    )
+    .join("\n")}
+</div>
+</div>
+</section>`;
+
+/** What Gesit costs: nothing, or credits for who wants the AI set up. */
+const payQuestions = (locale: Locale, c: Copy) =>
+    ([9, 10, 11, 12] as const).map((n) => ({
+        a: c[`faq_${n}_a`],
+        link:
+            n === 11
+                ? { text: c.faq_11_link, url: cloud[locale].refund }
+                : undefined,
+        q: c[`faq_${n}_q`],
+    }));
+
+const pricing = (
+    locale: Locale,
+    c: Copy,
+) => `<section class="pricing" id="pricing">
+<div class="wrap">
+<h2>${escapeHtml(c.pay_h2)}</h2>
+<p class="big">${inline(c.pay_p)}</p>
+<div class="plans">
+<div>
+<h3>${escapeHtml(c.pay_free_t)}</h3>
+<p class="price">${escapeHtml(c.pay_free_price)}</p>
+<ul>
+${list([c.pay_free_1, c.pay_free_2, c.pay_free_3, c.pay_free_4])}
+</ul>
+<p class="actions"><a class="button" href="#download">${escapeHtml(c.hero_cta_dl)}</a></p>
+</div>
+<div>
+<h3>${escapeHtml(c.pay_cloud_t)}</h3>
+<ul class="price">
+${packs[locale].map((price) => `<li>${escapeHtml(price)}</li>`).join("\n")}
+</ul>
+<ul>
+${list([c.pay_cloud_1, c.pay_cloud_2, c.pay_cloud_3, c.pay_cloud_4])}
+</ul>
+<p class="actions"><a class="button" href="${cloud[locale].pricing}">${escapeHtml(c.pay_buy)}</a></p>
+</div>
+</div>
+<p class="note">${escapeHtml(c.pay_note)}</p>
+<div class="pair">
+<div>${demo("start", c)}</div>
+<div>${demo("pay", c)}</div>
+</div>
+<div class="answers-list">
+${questions(payQuestions(locale, c))}
+</div>
+</div>
+</section>`;
+
 export const renderHome = (
     locale: Locale,
     assets: Assets,
@@ -180,7 +249,7 @@ export const renderHome = (
             thumbnailUrl: `${origin}${poster}`,
             uploadDate: `${clip.uploaded}T00:00:00+07:00`,
         },
-        questionData(faq),
+        questionData([...faq, ...payQuestions(locale, c)]),
     ];
     return `<!doctype html>
 <html lang="${locale}">
@@ -241,8 +310,10 @@ ${list([c.ctl_1, c.ctl_2, c.ctl_3])}
 )}
 ${feature(c, 3, "local")}
 ${feature(c, 4, "game")}
+${pair(c)}
 </div>
 ${apps(c)}
+${pricing(locale, c)}
 <section class="use wrap" id="use">
 <h2>${escapeHtml(c.use_h2)}</h2>
 <ol>
@@ -321,7 +392,7 @@ ${list([c.ran_1, c.ran_2, c.ran_3, c.ran_4])}
 <div class="not">
 <h3>${escapeHtml(c.not_h3)}</h3>
 <ul>
-${list([c.not_1, c.not_2, c.not_3, c.not_4])}
+${list([c.not_1, c.not_2, c.not_3, c.not_5, c.not_4])}
 </ul>
 </div>
 </div>

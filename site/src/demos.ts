@@ -1,9 +1,9 @@
 /**
- * Five moving pictures of Gesit at work. The markup is the last frame, so a page without script shows how it ends;
+ * Nine moving pictures of Gesit at work. The markup is the last frame, so a page without script shows how it ends;
  * `js/demos.js` plays them. They are drawn, and each one is labelled as an illustration.
  */
 import { escapeHtml, pointer, words } from "./shell";
-import type { Copy } from "./site";
+import { type Copy, copy, locales, packs } from "./site";
 
 const keys = "789+456-123x0.C=".split("");
 
@@ -115,7 +115,74 @@ ${pill(c.demo_game_say)}
 <span class="hand" data-hand>${pointer}</span>
 </div>`;
 
-const scenes = { ask, chore, game, local, say };
+/** Two requests on two roads. Only one of them passes the AI. */
+const fast = (c: Copy) => `<div class="desk roads" aria-hidden="true">
+<div data-road="quick">
+<p class="pill"><span class="orb"></span><span data-words>${words(c.demo_fast_say)}</span></p>
+<p class="road"><i data-line></i><b data-end>${escapeHtml(c.demo_fast_end)}</b></p>
+</div>
+<div data-road="slow">
+<p class="pill"><span class="orb"></span><span data-words>${words(c.demo_slow_say)}</span></p>
+<p class="road"><i data-line></i><b class="stop" data-stop>${escapeHtml(c.demo_slow_stop)}</b><i data-line></i><b data-end>${escapeHtml(c.demo_slow_end)}</b></p>
+</div>
+</div>`;
+
+/** The question and what follows it share one place, so nothing jumps when the answer comes. */
+const write = (c: Copy) => `<div class="desk mail" aria-hidden="true">
+${pill(c.demo_write_say)}
+<div class="win" data-win>
+<p class="bar-top"><i></i>${escapeHtml(c.demo_write_app)}</p>
+<p class="to">${escapeHtml(c.demo_write_to)}</p>
+<p class="letter" data-letter>${words(c.demo_write_text)}</p>
+</div>
+<div class="pill asks" data-question>
+<span class="orb"></span>
+<p>${escapeHtml(c.demo_write_q)}</p>
+<p class="answers"><span data-answer="no">Deny</span><span data-answer="yes">Allow</span></p>
+</div>
+<p class="pill sent" data-sent><span class="orb"></span><span>${escapeHtml(c.demo_write_done)}</span></p>
+</div>`;
+
+const prices = (c: Copy) =>
+    locales.filter((locale) => copy[locale] === c).flatMap((l) => packs[l]);
+
+const pay = (c: Copy) => `<div class="desk" aria-hidden="true">
+<div class="win purse" data-win>
+<p class="bar-top"><i></i>${escapeHtml(c.demo_pay_app)}</p>
+<ul class="packs">
+${prices(c)
+    .map(
+        (price, n) =>
+            `<li${n === 0 ? " data-pack" : ""}>${escapeHtml(price)}</li>`,
+    )
+    .join("\n")}
+</ul>
+<p>${escapeHtml(c.demo_pay_left)}</p>
+<p class="level"><i data-level></i></p>
+<ul class="uses">
+<li data-use>${escapeHtml(c.demo_pay_u1)}</li>
+<li data-use>${escapeHtml(c.demo_pay_u2)}</li>
+</ul>
+</div>
+<p class="pill" data-end><span class="orb"></span><span>${escapeHtml(c.demo_pay_end)}</span></p>
+<span class="hand" data-hand>${pointer}</span>
+</div>`;
+
+const steps = (title: string, names: readonly string[], way: string) =>
+    `<div data-way="${way}">
+<p>${escapeHtml(title)}</p>
+<ul>
+${names.map((name) => `<li data-step>${escapeHtml(name)}</li>`).join("\n")}
+</ul>
+</div>`;
+
+const start = (c: Copy) => `<div class="desk fork" aria-hidden="true">
+${steps(c.demo_start_own, [c.demo_start_own_1, c.demo_start_own_2], "own")}
+${steps(c.pay_cloud_t, [c.demo_start_cloud_1, c.demo_start_cloud_2], "cloud")}
+<p class="pill" data-end><span class="orb"></span><span>${escapeHtml(c.demo_start_end)}</span></p>
+</div>`;
+
+const scenes = { ask, chore, fast, game, local, pay, say, start, write };
 
 export const demo = (kind: keyof typeof scenes, c: Copy) =>
     `<figure class="demo" data-demo="${kind}" data-play="${escapeHtml(c.demo_play)}" data-pause="${escapeHtml(c.demo_pause)}">

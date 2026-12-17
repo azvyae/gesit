@@ -231,6 +231,168 @@ const scenes = {
         exchange(["b8", "c6"], ["f1", "b5"], 0.24, ">0.6");
     },
 
+    fast(timeline, desk) {
+        const road = (name) => desk.querySelector(`[data-road="${name}"]`);
+        const unlit = { backgroundColor: "#06261b", color: "#f3fff9" };
+        const heard = (box, at) =>
+            timeline.from(
+                box.querySelectorAll("[data-words] span"),
+                { duration: 0.12, opacity: 0.18, stagger: 0.17 },
+                at,
+            );
+        const run = (line, duration) =>
+            timeline.from(
+                line,
+                {
+                    duration,
+                    ease: "power2.in",
+                    scaleX: 0,
+                    transformOrigin: "0 50%",
+                },
+                ">",
+            );
+        const arrive = (box) =>
+            timeline
+                .from(box, { duration: 0.12, ...unlit }, ">")
+                .from(
+                    box,
+                    { duration: 0.3, ease: "back.out(3)", scale: 0.92 },
+                    "<",
+                );
+        const quick = road("quick");
+        heard(quick, 0.4);
+        run(one(quick, "line"), 0.22);
+        arrive(one(quick, "end"));
+
+        const slow = road("slow");
+        const [first, second] = all(slow, "line");
+        const stop = one(slow, "stop");
+        heard(slow, ">0.7");
+        run(first, 0.3);
+        arrive(stop);
+        timeline.to(stop, {
+            duration: 0.28,
+            ease: "sine.inOut",
+            repeat: 3,
+            y: -5,
+            yoyo: true,
+        });
+        run(second, 0.3);
+        arrive(one(slow, "end"));
+    },
+
+    write(timeline, desk) {
+        const pill = one(desk, "pill");
+        const question = one(desk, "question");
+        const sent = one(desk, "sent");
+        timeline
+            .set(question, { visibility: "visible" }, 0)
+            .set(sent, { visibility: "hidden" }, 0)
+            .from(
+                pill,
+                { duration: 0.4, ease: "back.out(1.6)", yPercent: -170 },
+                0.3,
+            )
+            .from(
+                pill.querySelectorAll("[data-words] span"),
+                { duration: 0.12, opacity: 0.18, stagger: 0.17 },
+                ">-0.05",
+            )
+            .from(
+                one(desk, "letter").children,
+                { duration: 0.1, opacity: 0.12, stagger: 0.09 },
+                ">0.4",
+            )
+            .from(
+                question,
+                { duration: 0.5, ease: "back.out(1.5)", yPercent: 240 },
+                ">0.3",
+            )
+            // It waits. Nothing is sent meanwhile.
+            .set(question, { visibility: "hidden" }, ">1.8")
+            .set(sent, { visibility: "visible" }, "<")
+            .from(
+                sent,
+                { duration: 0.3, ease: "back.out(3)", scale: 0.92 },
+                "<",
+            );
+    },
+
+    pay(timeline, desk) {
+        const hand = one(desk, "hand");
+        const pack = one(desk, "pack");
+        const level = one(desk, "level");
+        timeline
+            .set(hand, { opacity: 1, x: 24, y: 24 }, 0)
+            .set(level, { width: "0%" }, 0)
+            .set(pack, { backgroundColor: "#f3fff9" }, 0);
+        go(timeline, desk, hand, pack, 0.4);
+        press(timeline, hand, ">");
+        timeline
+            .to(pack, { backgroundColor: "#c5f6dc", duration: 0.12 }, "<")
+            .to(
+                level,
+                { duration: 0.8, ease: "power3.out", width: "100%" },
+                ">0.15",
+            );
+        all(desk, "use").forEach((use, n) => {
+            timeline
+                .to(
+                    use,
+                    {
+                        backgroundColor: "#93dcff",
+                        duration: 0.14,
+                        repeat: 1,
+                        repeatDelay: 0.4,
+                        yoyo: true,
+                    },
+                    ">0.5",
+                )
+                .to(
+                    level,
+                    {
+                        duration: 0.4,
+                        ease: "power2.inOut",
+                        width: n === 0 ? "95%" : "90%",
+                    },
+                    "<0.1",
+                );
+        });
+        timeline.from(
+            one(desk, "end"),
+            { duration: 0.4, ease: "back.out(1.6)", yPercent: 170 },
+            ">0.3",
+        );
+    },
+
+    start(timeline, desk) {
+        const end = one(desk, "end");
+        for (const name of ["own", "cloud"]) {
+            const way = desk.querySelector(`[data-way="${name}"]`);
+            for (const step of all(way, "step"))
+                timeline
+                    .from(
+                        step,
+                        {
+                            backgroundColor: "#06261b",
+                            color: "#f3fff9",
+                            duration: 0.15,
+                        },
+                        ">0.35",
+                    )
+                    .from(
+                        step,
+                        { duration: 0.3, ease: "back.out(3)", scale: 0.94 },
+                        "<",
+                    );
+            timeline.to(
+                end,
+                { duration: 0.12, repeat: 1, scale: 1.08, yoyo: true },
+                ">0.1",
+            );
+        }
+    },
+
     local(timeline, desk) {
         const bars = one(desk, "voice").children;
         const models = all(desk, "model");
@@ -427,7 +589,7 @@ if (!still) {
 
     // Blocks land like a foot on a square: they drop a little and settle. They are readable the whole time.
     for (const block of document.querySelectorAll(
-        ".feature .tell, .feature .demo, .use li, .film video, .dl-grid article",
+        ".feature .tell, .feature .demo, .pair > div, .plans > div, .use li, .film video, .dl-grid article",
     ))
         gsap.from(block, {
             duration: 0.6,

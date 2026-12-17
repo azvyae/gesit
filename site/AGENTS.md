@@ -1,6 +1,6 @@
 # gesit-web · AGENTS.md
 
-The public website of Gesit at gesit.azvya.dev: a home page per language, guide pages that exist in one language each, privacy, data processing and terms pages in both, and a demo video per language. No accounts, cookies, analytics or database. What is true about Gesit is in `PRODUCT.md`, the look in `DESIGN.md`. The program itself lives in its own repository.
+The public website of Gesit at gesit.azvya.dev: a home page per language, guide pages that exist in one language each, privacy, data processing and terms pages in both, and a demo video per language. No accounts, cookies, analytics or database; Gesit Cloud, the paid side, has a website and repository of its own. What is true about Gesit is in `PRODUCT.md`, the look in `DESIGN.md`. The program itself lives in its own repository.
 
 ## Commands
 
@@ -14,10 +14,10 @@ The public website of Gesit at gesit.azvya.dev: a home page per language, guide 
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/copy/{id,en}.json`             | Every word outside the guides, one slot per key, the same keys in both. Backticks mark a command                                                                                           |
 | `src/guides/{id,en}.ts`             | The guide pages as data (`types.ts`). One page answers one search and exists in one language, so it has no alternate                                                                       |
-| `src/site.ts`                       | Address, email, languages, the video file names                                                                                                                                            |
+| `src/site.ts`                       | Address, email, languages, the video file names, Gesit Cloud's addresses and the prices of its packs                                                                                       |
 | `src/shell.ts`                      | What pages share: head, menu, footer, structured data                                                                                                                                      |
 | `src/page.ts`, `src/guide.ts`       | The home and 404 pages; the guide page                                                                                                                                                     |
-| `src/demos.ts`, `src/js/demos.js`   | The five drawn animations: markup of the last frame, and the GSAP timelines that play it                                                                                                   |
+| `src/demos.ts`, `src/js/demos.js`   | The nine drawn animations: markup of the last frame, and the GSAP timelines that play it                                                                                                   |
 | `src/apps.ts`                       | The AI apps Gesit can work through, how to connect one, and the joke bar                                                                                                                   |
 | `src/legal.ts`, `src/legal-page.ts` | Privacy policy, data processing and terms as data, and their page                                                                                                                          |
 | `src/icons.ts`                      | The logos of the systems, GitHub and Ko-fi as paths                                                                                                                                        |
@@ -49,8 +49,9 @@ In the X film (`src/quick.tsx`) every cut and every spoken line starts on a beat
 - **Copy is written by agy** (the Antigravity agent) from the facts, not by the coding agent. The prompt gives the platform, the facts, the slots and "pakai bahasa yang biasa gw pakai ke lu", nothing about tone or length. Edit its text only for truth and for these rules: no em or en dashes, no colon reveals, no "bukan X, tapi Y", no stacks of short disconnected lines, never open with a persona, no invented facts. Name an AI maker only in the `apps_`, `faq_` and legal texts and the joke bar, in plain text, or in a guide whose search names it; say what is true about it and give the source. A company's logo appears only in the joke bar, which is a heading and eight logos with no text under it; the terms say nobody sponsors Gesit. Nothing may read as an endorsement. When agy has no quota the same rules bind whoever writes.
 - **Facts come from Gesit's README.** When Gesit changes (a desktop tried, the source published), update `PRODUCT.md` and the copy together. The download file names in `src/page.ts` must match the ones `../packaging/*.sh` writes (a test compares them).
 - The systems are Windows, Mac and Linux. Never write the name of a desktop environment or display system on the site (a test checks); detailed requirements live in the README.
-- The one thing asked of a visitor is a coffee on Ko-fi (`kofi` in `src/site.ts`). The code on GitHub is always one click away.
+- What is asked of a visitor is a coffee on Ko-fi (`kofi` in `src/site.ts`) and, only in the pricing section, credits for Gesit Cloud. Prices there must match its own price page. The code on GitHub is always one click away.
 - What the privacy and data pages say must stay true of the program and of this site. Change them in the same commit as the behaviour, with `legalDate`.
+- "Free", "open source" and "no account" are said of the app, never of Gesit Cloud. Never say how many requests a pack gives, and any number in a drawing is labelled an example.
 - No waitlist, testimonials or benchmarks. Comparisons only in guides, with sources and with what the other one does better.
 - One guide per intent. Searches that want the same answer share a page; do not copy a page to catch another wording.
 - Every animation is labelled as an illustration, can be paused, and its markup is the last frame.

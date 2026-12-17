@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-The owner delegated the interview: everything below comes from the brief and from the Gesit repository's README (read on 2026-12-16). Lines marked (assumed) were inferred, not confirmed.
+The owner delegated the interview: everything below comes from the brief and from the Gesit repository's README (read on 2026-12-16, Gesit Cloud added on 2026-12-17). Lines marked (assumed) were inferred, not confirmed.
 
 ## Platform
 
@@ -26,6 +26,8 @@ The site succeeds when a visitor can say what Gesit does, what it needs, how far
 
 The home page sells four things, each as a pain and its way out: small chores take a dozen clicks (say it once), an AI with your mouse is scary (it asks first), assistants upload your voice and tie you to a subscription (speech to text on your machine, any model), an assistant that waits between steps is no company in a game (it sees the opponent's move and answers).
 
+After them come two smaller ones side by side (short commands at once, rough words into a tidy text) and, after the AI apps, what it costs: the free app with your own AI next to Gesit Cloud.
+
 ## Positioning
 
 Two uses, said side by side: an assistant for everyday jobs, and accessibility for people for whom a mouse and keyboard are slow, painful or out of reach. Both work with whichever AI the person chooses. Accessibility is a goal, not a tested claim: nobody who relies on assistive technology has tried Gesit and it does not read the screen aloud, so every text that offers it says so and tells people to keep their current tool as the main one.
@@ -46,7 +48,10 @@ A Linux desktop, a microphone, a tray icon, a small bar at the edge of the scree
 - The speed of a game depends on the model: each look is one question to it, about a second or two with a quick one. Turn-based and slow-paced games fit, split-second games do not. A virtual game controller works on Linux (after `gesit setup --pad`) and Windows (with the ViGEmBus driver), not on a Mac. With several screens it works on one at a time and switches.
 - Many online games and chess sites forbid automated play or help. Every page about games says to use it where it is allowed.
 - A still screen sends no pictures. While nobody asks anything and a video plays, Gesit does not compare pictures. There is a limit on pictures per second. On Windows and macOS Gesit looks at the screen itself while something happens, where Linux hands over each change. No numbers on speed, processor or memory on the site.
-- MIT licence. No price, no waitlist, no account, no form.
+- MIT licence. The app has no price, waitlist, account or form, and everything that is free stays free.
+- **Gesit Cloud** (gesit-cloud.azvya.dev) is the optional paid side for people who do not want to set up an AI: sign in, buy credits once, use a hosted AI. One payment, no subscription, no renewal, credits do not expire. Rp 49.000, Rp 99.000 and Rp 249.000 in Indonesian, $10 and $25 in English (`packs` in `src/site.ts`). It needs an account and is not open source; never call it that. Never say how many requests a pack gives, never write "per month", and never say which models it uses or what they cost. Not yet used from inside the app with a real account.
+- "No account" is true of the app only. Every text that says it must say which of the two it means.
+- Short words run at once only after the person agreed on them (live commands). Rewording rough speech is done by the AI model, and sending asks first.
 
 ## Brand Commitments
 
