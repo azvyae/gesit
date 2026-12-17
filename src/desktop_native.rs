@@ -196,6 +196,7 @@ impl Desktop {
                 n: number + 1,
                 width: area.width,
                 height: area.height,
+                at: (area.x, area.y),
                 active: number == shown,
             })
             .collect()

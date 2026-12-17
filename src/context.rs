@@ -606,6 +606,31 @@ fn now() -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// The day, as `2026-12-16`.
+fn today() -> String {
+    // By the user's clock where there is a command for it.
+    let stamp = stamp();
+    match stamp.split_once(' ') {
+        Some((day, _)) => day.to_string(),
+        None => day_of(stamp.parse().unwrap_or_default()),
+    }
+}
+
+/// The day in Greenwich at so many seconds after 1970 began.
+fn day_of(seconds: u64) -> String {
+    // Counted from the first of March of the year 0, so that the day a leap
+    // year has more is a year's last.
+    let days = seconds / 86_400 + 719_468;
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = era * 400 + year + u64::from(month < 3);
+    format!("{year}-{month:02}-{day:02}")
+}
+
 /// The date and time as a file is named by them, such as
 /// `2026-12-16 11.40`.
 pub fn stamp() -> String {
@@ -712,6 +737,8 @@ pub enum World {
         apps: Vec<App>,
         /// What was started or opened, in order.
         opened: std::sync::Mutex<Vec<String>>,
+        /// The window in front.
+        front: Box<std::sync::Mutex<Option<crate::front::Front>>>,
     },
 }
 
@@ -738,6 +765,48 @@ impl World {
             World::Real => crate::memory::path(),
             #[cfg(test)]
             World::Made { home, .. } => home.join("memory.md"),
+        }
+    }
+
+    /// Everything that is remembered, whatever file it is in.
+    pub fn memory(&self) -> crate::memory::Store {
+        crate::memory::Store::at(self.memory_file())
+    }
+
+    /// An application's name as its menu entry has it, where there is one
+    /// that is called the same.
+    pub fn name_of(&self, name: &str) -> String {
+        let wanted = crate::agent::normalize(name);
+        self.apps()
+            .into_iter()
+            .find(|app| crate::agent::normalize(&app.name) == wanted)
+            .map_or_else(|| name.trim().to_string(), |app| app.name)
+    }
+
+    /// The window in front, where the system says.
+    pub async fn front(&self) -> Option<crate::front::Front> {
+        match self {
+            World::Real => crate::front::front().await,
+            #[cfg(test)]
+            World::Made { front, .. } => front.lock().unwrap().clone(),
+        }
+    }
+
+    /// The system and the desktop.
+    pub fn system(&self) -> (String, String) {
+        match self {
+            World::Real => (crate::os::system_name(), crate::os::desktop_name()),
+            #[cfg(test)]
+            World::Made { .. } => ("Test Linux 1".into(), "Test Desktop on Wayland".into()),
+        }
+    }
+
+    /// Today, as `2026-12-16`.
+    pub fn today(&self) -> String {
+        match self {
+            World::Real => today(),
+            #[cfg(test)]
+            World::Made { .. } => "2026-12-16".into(),
         }
     }
 
@@ -878,6 +947,15 @@ mod tests {
             short_path(&home, Path::new("/etc/hostname")),
             "/etc/hostname"
         );
+    }
+
+    #[test]
+    fn a_day_is_counted_from_seconds() {
+        assert_eq!(day_of(0), "1970-01-01");
+        assert_eq!(day_of(951_782_400), "2000-02-29");
+        assert_eq!(day_of(1_798_761_599), "2026-12-31");
+        assert_eq!(day_of(1_798_761_600), "2027-01-01");
+        assert_eq!(today().len(), 10);
     }
 
     #[test]

@@ -561,6 +561,7 @@ pub async fn run() -> Result<()> {
         pad: Default::default(),
         watch: Default::default(),
         desk: Default::default(),
+        trail: Default::default(),
     });
     let told_out = told_out_file().exists();
     let daemon = Arc::new(Daemon::new(
@@ -601,6 +602,7 @@ pub async fn run() -> Result<()> {
     }
     tell_of_retired_engine(&daemon.ctx.config.voice);
     tell_of_hosted(&daemon.ctx.config);
+    daemon.write_device();
     // A speech server left by the Gesit before this one is used again when
     // this one listens with the same engine, and stopped now when not.
     {
@@ -1902,6 +1904,7 @@ impl Daemon {
             Ok(desktop) => {
                 log!("screen {}", shared_as(&desktop));
                 *self.ctx.desktop.write().await = Some(desktop.clone());
+                self.write_device();
                 Some(desktop)
             }
             Err(e) => {
@@ -1910,6 +1913,13 @@ impl Daemon {
                 None
             }
         }
+    }
+
+    /// Has the file that says what this computer is brought up to date.
+    /// Nobody waits for it.
+    fn write_device(&self) {
+        let ctx = self.ctx.clone();
+        tokio::spawn(async move { ctx.refresh_device().await });
     }
 
     /// Says which screens there are. With `reshare` the desktop first asks
@@ -2332,6 +2342,7 @@ impl Daemon {
     ) {
         let (_connected, mut calls) = self.ctx.companions.connect(browser);
         log!("a browser is connected");
+        self.write_device();
         let sending = async {
             while let Some(mut call) = calls.recv().await {
                 call.push('\n');
@@ -3373,7 +3384,7 @@ impl Daemon {
         {
             return false;
         }
-        let Some(front) = crate::front::front().await else {
+        let Some(front) = self.ctx.world.front().await else {
             return false;
         };
         let found = self.ctx.shelf.lock().unwrap().find(text, voiced_ms, &front);
@@ -3442,7 +3453,7 @@ impl Daemon {
         let Some(router) = self.asked_router() else {
             return Route::Think;
         };
-        let front = crate::front::front().await;
+        let front = self.ctx.world.front().await;
         let sound = sound.filter(|_| router.hears());
         let state = self.route_state(text, sound, front).await;
         self.decided(router.as_ref(), &state).await
@@ -3456,7 +3467,7 @@ impl Daemon {
         sound: Arc<Vec<i16>>,
         voiced_ms: u64,
     ) -> Option<Route> {
-        let front = crate::front::front().await;
+        let front = self.ctx.world.front().await;
         if voiced_ms <= PREPARED_MS
             && self.ctx.live().is_none()
             && let Some(front) = &front
@@ -3496,14 +3507,14 @@ impl Daemon {
         };
         let mut state = RouteState {
             transcript: text.to_string(),
-            app: front.map(|front| front.title),
+            app: front.as_ref().map(|front| front.title.clone()),
             last_action: self.ctx.last_action(),
             commands,
             listening,
             ..RouteState::default()
         };
         if let Some(sound) = sound {
-            state.note = self.router_note(state.app.as_deref());
+            state.note = self.router_note(front.as_ref()).await;
             let looks = self.ctx.config.router.screen;
             let frame = looks.then(|| self.ctx.hub.latest()).flatten();
             let made = tokio::task::spawn_blocking(move || {
@@ -3519,9 +3530,10 @@ impl Daemon {
 
     /// The short line from Gesit's memory that goes along with a recording:
     /// about this computer and the application in front.
-    fn router_note(&self, app: Option<&str>) -> Option<String> {
-        crate::memory::Memory::load_from(&self.ctx.world.memory_file())
-            .short_note(app.unwrap_or_default(), route::MEMORY_ROOM)
+    async fn router_note(&self, front: Option<&crate::front::Front>) -> Option<String> {
+        let view = self.ctx.view(front).await;
+        let memory = self.ctx.world.memory();
+        memory.short_note(front, Some(&view), route::MEMORY_ROOM)
     }
 
     /// Says once that the credits have run out, and what happens now: the
@@ -4107,6 +4119,7 @@ mod tests {
             n,
             width: 1920,
             height: 1080,
+            at: (0, 0),
             active,
         };
         assert_eq!(
@@ -4383,6 +4396,17 @@ mod app_tests {
             .await
             .unwrap();
         assert!(!recall().await.unwrap().text.contains("~/Reports"));
+        // Of an application, in answer to a question about it.
+        let fact = json!({"text": "Export is ctrl+e", "app": "Kdenlive", "about": "video editor"});
+        call(&daemon, "remember", fact).await.unwrap();
+        let asked = json!({"about": "how to export", "app": "kdenlive", "detail": true});
+        assert_eq!(
+            call(&daemon, "recall", asked).await.unwrap().text,
+            "Kdenlive: video editor\nKdenlive: Export is ctrl+e"
+        );
+        let secret = json!({"text": "The password is sunflower"});
+        let e = call(&daemon, "remember", secret).await.unwrap_err();
+        assert!(e.contains("not kept"), "{e}");
         call(&daemon, "tell", json!({"text": "Done with it"}))
             .await
             .unwrap();
