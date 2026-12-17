@@ -15,7 +15,7 @@ icotool -c -o "$work/gesit.ico" "$work"/*.png
 echo "1 ICON \"$work/gesit.ico\"" > "$work/gesit.rc"
 x86_64-w64-mingw32-windres "$work/gesit.rc" -O coff -o "$work/icon.res"
 
-cargo rustc --release --locked --no-default-features --target x86_64-pc-windows-gnu \
+cargo rustc --release --locked --target x86_64-pc-windows-gnu \
     --bin gesit -- -C link-arg="$work/icon.res"
 
 makensis -V2 -WX "-DVERSION=$version" \
