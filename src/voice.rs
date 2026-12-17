@@ -32,10 +32,17 @@ pub const MIN_WORD_MS: u64 = 80;
 /// The silence after which a live command is looked for. The stop inside a
 /// word is shorter, and where it is not the word is looked at again whole.
 const WORD_PAUSE_MS: u64 = 100;
+/// While live commands are on, speech that does not pause is looked at this
+/// often, and only the newest stretch of it: a show playing in the room can
+/// keep the pause away for as long as it likes.
+const LOOK_EVERY_MS: u64 = 350;
+const LOOK_BACK_MS: u64 = 2_500;
 /// The silences of quick listening.
 const FAST_SPECULATE_MS: u64 = 120;
 const FAST_SILENCE_MS: u64 = 400;
 const MAX_UTTERANCE_MS: u64 = 30_000;
+/// The longest silence waited through for somebody who has not finished.
+const MAX_PATIENCE_MS: u64 = 3_000;
 /// Captions: a shorter silence ends a piece, a piece that has run this long
 /// ends at the next breath, and none runs longer than the last number.
 const CAPTION_SILENCE_MS: u64 = 400;
@@ -106,6 +113,9 @@ pub enum VadEvent {
     },
     /// It was over before it was long enough to be speech.
     Dropped,
+    /// Live commands are on and the voice goes on without a pause: the
+    /// newest of it, to look for one all the same.
+    Going(Vec<i16>),
 }
 
 /// How long to wait before what was said counts as said.
@@ -213,6 +223,33 @@ pub struct Vad {
     silent_run: u64,
     paused_once: bool,
     voiced_since_pause: bool,
+    /// For the pause in progress: the frames of silence to wait for instead
+    /// of `silence_frames`, because the user has not finished.
+    patience: Option<u64>,
+    /// Where speech was last handed over without its end.
+    looked: u64,
+}
+
+/// How long something was said for: from the first place the voice was heard
+/// to the last.
+pub fn span_ms(voiced: &[u64]) -> u64 {
+    match (voiced.first(), voiced.last()) {
+        (Some(first), Some(last)) => (last - first) * 1000 / SAMPLE_RATE as u64 + FRAME_MS,
+        _ => 0,
+    }
+}
+
+/// This much time, in samples.
+const fn samples(ms: u64) -> u64 {
+    ms * SAMPLE_RATE as u64 / 1000
+}
+
+/// The silence waited for, in frames, when the user has not finished: twice
+/// the usual one within reason, and never less than that.
+fn patience(silence_frames: u64) -> u64 {
+    (silence_frames * 2)
+        .min(MAX_PATIENCE_MS / FRAME_MS)
+        .max(silence_frames)
 }
 
 pub fn rms(frame: &[i16]) -> f32 {
@@ -249,6 +286,8 @@ impl Vad {
             silent_run: 0,
             paused_once: false,
             voiced_since_pause: false,
+            patience: None,
+            looked: 0,
         }
     }
 
@@ -297,16 +336,34 @@ impl Vad {
 
     /// `audio`, which was just handed over, with its place in time.
     pub fn clip(&self, audio: Vec<i16>) -> Clip {
+        let start = self.clock.saturating_sub(audio.len() as u64);
         Clip {
             audio,
             end: self.clock,
-            voiced: self.voiced.clone(),
+            voiced: self
+                .voiced
+                .iter()
+                .copied()
+                .filter(|&at| at > start)
+                .collect(),
+            done: Vec::new(),
         }
+    }
+
+    /// How long was spoken in the last utterance, from its first sound to
+    /// its last. Known until the next one begins.
+    pub fn spoken_ms(&self) -> u64 {
+        span_ms(&self.voiced)
     }
 
     /// How long the voice was heard in the utterance so far.
     pub fn voiced_ms(&self) -> u64 {
         self.voiced.len() as u64 * FRAME_MS
+    }
+
+    /// Where the microphone is now, in samples since it was opened.
+    pub fn place(&self) -> u64 {
+        self.clock
     }
 
     /// Everything up to this place was a live command and has been acted
@@ -339,10 +396,49 @@ impl Vad {
         self.silent_run = 0;
         self.paused_once = false;
         self.voiced_since_pause = false;
+        self.patience = None;
+    }
+
+    /// The utterance is over. Too short to be a request, what was shown for
+    /// it has to be taken back.
+    fn end(&mut self) -> VadEvent {
+        let spoke_enough = self.voiced_ms() >= MIN_SPEECH_MS;
+        let changed_since_pause = !self.paused_once || self.voiced_since_pause;
+        let audio = std::mem::take(&mut self.audio);
+        self.reset();
+        if !spoke_enough {
+            return VadEvent::Dropped;
+        }
+        VadEvent::Ended {
+            audio,
+            changed_since_pause,
+        }
+    }
+
+    /// Somebody who knows better than the silence says whether the user has
+    /// finished, in the pause that was just reported. If so the utterance
+    /// ends now; if not, a longer silence than usual is waited for. Ignored
+    /// when that pause is over, and with live commands on.
+    pub fn judged(&mut self, finished: bool) -> Option<VadEvent> {
+        if self.phase != Phase::Paused || self.manner == Manner::Words {
+            return None;
+        }
+        if finished {
+            return Some(self.end());
+        }
+        self.patience = Some(patience(self.silence_frames));
+        None
     }
 
     /// Feeds one 20 ms frame; returns what it meant, if anything.
     pub fn feed(&mut self, frame: &[i16]) -> Option<VadEvent> {
+        self.hear(frame, None)
+    }
+
+    /// The same where something else can tell whether there is a voice in
+    /// the frame. Without its word the level decides. The room's noise is
+    /// followed either way, so that the level can take over at any time.
+    pub fn hear(&mut self, frame: &[i16], voiced: Option<bool>) -> Option<VadEvent> {
         let level = rms(frame);
         // Speech must stand clearly above the room's own noise, and nothing
         // counts as speech in the first moment, before the room is known.
@@ -351,10 +447,11 @@ impl Vad {
         } else {
             STILL_ABOVE_NOISE
         };
-        let voiced = self
+        let loud = self
             .noise
             .feed(level)
             .is_some_and(|floor| level > self.threshold.max(floor * above));
+        let voiced = voiced.unwrap_or(loud);
         self.clock += frame.len() as u64;
 
         match self.phase {
@@ -374,6 +471,7 @@ impl Vad {
                         .map(|back| self.clock - back * FRAME as u64)
                         .collect();
                     self.silent_run = 0;
+                    self.looked = self.clock;
                     return Some(VadEvent::Started);
                 }
                 None
@@ -383,9 +481,11 @@ impl Vad {
                 if voiced {
                     self.voiced.push(self.clock);
                     self.silent_run = 0;
+                    self.patience = None;
                     self.voiced_since_pause = true;
                     if self.phase == Phase::Paused {
                         self.phase = Phase::Speaking;
+                        self.looked = self.clock;
                         return Some(VadEvent::Resumed);
                     }
                 } else {
@@ -402,20 +502,9 @@ impl Vad {
                 let breath = self
                     .breath
                     .is_some_and(|(after, gap)| length >= after && self.silent_run >= gap);
-                if self.silent_run >= self.silence_frames || too_long || breath {
-                    let spoke_enough = self.voiced_ms() >= MIN_SPEECH_MS;
-                    let changed = !self.paused_once || self.voiced_since_pause;
-                    let audio = std::mem::take(&mut self.audio);
-                    self.reset();
-                    if spoke_enough {
-                        return Some(VadEvent::Ended {
-                            audio,
-                            changed_since_pause: changed,
-                        });
-                    }
-                    // Too short to be a request. What was shown for it has
-                    // to be taken back.
-                    return Some(VadEvent::Dropped);
+                let silence = self.patience.unwrap_or(self.silence_frames);
+                if self.silent_run >= silence || too_long || breath {
+                    return Some(self.end());
                 }
                 if self.phase == Phase::Speaking
                     && self.silent_run == self.speculate_frames
@@ -425,6 +514,17 @@ impl Vad {
                     self.paused_once = true;
                     self.voiced_since_pause = false;
                     return Some(VadEvent::Paused(self.audio.clone()));
+                }
+                let due = self.clock - self.looked >= samples(LOOK_EVERY_MS);
+                if self.manner == Manner::Words
+                    && self.phase == Phase::Speaking
+                    && due
+                    && self.voiced_ms() >= MIN_WORD_MS
+                {
+                    self.looked = self.clock;
+                    let newest = samples(LOOK_BACK_MS) as usize;
+                    let from = self.audio.len().saturating_sub(newest);
+                    return Some(VadEvent::Going(self.audio[from..].to_vec()));
                 }
                 None
             }
@@ -620,6 +720,7 @@ mod tests {
                 VadEvent::Resumed => "resumed",
                 VadEvent::Ended { .. } => "ended",
                 VadEvent::Dropped => "dropped",
+                VadEvent::Going(_) => "going",
             })
             .collect()
     }
@@ -650,6 +751,86 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Half a second of speech and the short pause after it.
+    fn paused() -> Vad {
+        let mut vad = Vad::new(&config());
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        let mut events = feed(&mut vad, &loud(), 25);
+        events.extend(feed(&mut vad, &quiet(), 12));
+        assert_eq!(kinds(&events), vec!["started", "paused"]);
+        vad
+    }
+
+    #[test]
+    fn a_finished_request_ends_at_the_short_pause() {
+        let mut vad = paused();
+        match vad.judged(true) {
+            // What was made of the pause still stands.
+            Some(VadEvent::Ended {
+                changed_since_pause,
+                ..
+            }) => assert!(!changed_since_pause),
+            other => panic!("{other:?}"),
+        }
+        assert!(!vad.in_speech());
+        assert_eq!(vad.judged(true), None);
+        assert!(feed(&mut vad, &quiet(), 100).is_empty());
+    }
+
+    #[test]
+    fn an_unfinished_request_is_waited_for_twice_as_long() {
+        let mut vad = paused();
+        assert_eq!(vad.judged(false), None);
+        // 70 frames of silence are 1400 ms.
+        assert!(feed(&mut vad, &quiet(), 57).is_empty());
+        assert_eq!(kinds(&feed(&mut vad, &quiet(), 1)), vec!["ended"]);
+
+        // Going on takes it back: the next pause is as long as any.
+        let mut vad = paused();
+        assert_eq!(vad.judged(false), None);
+        assert_eq!(kinds(&feed(&mut vad, &loud(), 10)), vec!["resumed"]);
+        // Too late, the pause it was about is over.
+        assert_eq!(vad.judged(true), None);
+        let events = feed(&mut vad, &quiet(), 35);
+        assert_eq!(kinds(&events), vec!["paused", "ended"]);
+    }
+
+    #[test]
+    fn patience_has_a_limit_and_is_never_less_than_the_settings() {
+        assert_eq!(patience(35), 70);
+        assert_eq!(patience(100), 150);
+        assert_eq!(patience(200), 200);
+    }
+
+    #[test]
+    fn live_commands_are_not_judged() {
+        let mut vad = Vad::new(&config());
+        vad.set_manner(Manner::Words);
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        feed(&mut vad, &loud(), 10);
+        assert_eq!(kinds(&feed(&mut vad, &quiet(), 5)), vec!["paused"]);
+        assert_eq!(vad.judged(true), None);
+        assert!(vad.in_speech());
+    }
+
+    #[test]
+    fn a_better_judge_of_voices_overrules_the_level() {
+        let mut vad = Vad::new(&config());
+        let hear = |vad: &mut Vad, frame: &[i16], voiced, count| -> Vec<VadEvent> {
+            (0..count).filter_map(|_| vad.hear(frame, voiced)).collect()
+        };
+        assert!(hear(&mut vad, &quiet(), Some(false), 25).is_empty());
+        // Loud, and no voice: nothing begins.
+        assert!(hear(&mut vad, &loud(), Some(false), 50).is_empty());
+        // A quiet voice does, and the noise after it does not keep it open.
+        let mut events = hear(&mut vad, &quiet(), Some(true), 20);
+        events.extend(hear(&mut vad, &loud(), Some(false), 35));
+        assert_eq!(kinds(&events), vec!["started", "paused", "ended"]);
+        // Without its word the level decides again.
+        assert!(hear(&mut vad, &quiet(), None, 50).is_empty());
+        assert_eq!(kinds(&hear(&mut vad, &loud(), None, 10)), vec!["started"]);
     }
 
     #[test]
@@ -754,6 +935,61 @@ mod tests {
             [VadEvent::Paused(audio)] => assert_eq!(audio.len(), 11 * FRAME),
             other => panic!("{:?}", kinds(other)),
         }
+    }
+
+    #[test]
+    fn a_voice_that_does_not_pause_is_looked_at_while_it_goes_on() {
+        let mut vad = Vad::new(&config());
+        vad.set_manner(Manner::Words);
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        // Five seconds in one breath: no pause, and no waiting for one. The
+        // gaps inside the words keep the noise floor down.
+        let mut looks = Vec::new();
+        for _ in 0..25 {
+            looks.extend(feed(&mut vad, &loud(), 8));
+            looks.extend(feed(&mut vad, &quiet(), 2));
+        }
+        let mut lengths = Vec::new();
+        for event in &looks[1..] {
+            match event {
+                VadEvent::Going(audio) => lengths.push(audio.len() as u64),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!((12..=14).contains(&lengths.len()), "{}", lengths.len());
+        assert!(lengths[0] <= samples(1_000));
+        assert_eq!(lengths.last(), Some(&samples(LOOK_BACK_MS)));
+
+        // What was acted on is gone from the next look.
+        vad.consume(vad.clock - samples(100));
+        let next = (0..30).find_map(|_| vad.feed(&loud()));
+        match next {
+            Some(VadEvent::Going(audio)) => assert!(audio.len() as u64 <= samples(600)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn without_live_commands_nobody_looks_before_the_pause() {
+        let mut vad = Vad::new(&config());
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        assert_eq!(kinds(&feed(&mut vad, &loud(), 100)), vec!["started"]);
+    }
+
+    #[test]
+    fn a_clip_knows_the_voice_in_it_and_how_long_it_was() {
+        let mut vad = Vad::new(&config());
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        feed(&mut vad, &loud(), 20);
+        feed(&mut vad, &quiet(), 5);
+        feed(&mut vad, &loud(), 5);
+        // From the first sound to the last, the gap included.
+        assert_eq!(vad.spoken_ms(), 600);
+        assert_eq!(vad.voiced_ms(), 500);
+        // A clip of the newest part has only the voice of that part.
+        let clip = vad.clip(vec![0; 10 * FRAME]);
+        assert_eq!(clip.voiced.len(), 5);
+        assert_eq!(span_ms(&[]), 0);
     }
 
     #[test]

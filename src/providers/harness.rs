@@ -50,7 +50,59 @@ pub struct Known {
     pub sign_in: &'static str,
     /// Where its maker says how to install it.
     pub get: &'static str,
+    pub about: About,
 }
+
+/// What is known about an AI app besides how to talk to it.
+#[derive(Debug, PartialEq)]
+pub struct About {
+    /// What its maker says to run for an update. Shown, never run.
+    pub update: &'static str,
+    pub newest: Newest,
+    pub lists: Lists,
+    /// Models Gesit offers by itself, where the app cannot be asked: what
+    /// stands in the settings, and what it is called.
+    pub models: &'static [(&'static str, &'static str)],
+}
+
+/// Where the newest version of an app can be read by a program.
+#[derive(Debug, PartialEq)]
+pub enum Newest {
+    /// Packages of the npm registry, each with the first generation it is
+    /// for, newest generation first.
+    Npm(&'static [(u64, &'static str)]),
+    /// Files named after the system and the processor.
+    Manifest(&'static str),
+}
+
+/// How an app lists its models, with the arguments that make it do so.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lists {
+    /// It has no command for it.
+    Nothing,
+    /// Codex's catalogue, as JSON.
+    Codex(&'static [&'static str]),
+    /// One `provider/model` on each line.
+    Routes(&'static [&'static str]),
+    /// One model on each line, written for people.
+    Lines(&'static [&'static str]),
+}
+
+/// Claude Code is spoken to in `claude_code.rs`; what there is to know
+/// about it as an app stands here with the others.
+pub const CLAUDE_CODE: About = About {
+    update: "claude update",
+    newest: Newest::Npm(&[(0, "@anthropic-ai/claude-code")]),
+    lists: Lists::Nothing,
+    // As of 2026-12-17, from https://code.claude.com/docs/en/model-config:
+    // the names that always stand for the newest model of their kind.
+    models: &[
+        ("opus", "Opus, the newest"),
+        ("sonnet", "Sonnet, the newest"),
+        ("haiku", "Haiku, the newest"),
+        ("fable", "Fable, the newest"),
+    ],
+};
 
 pub const KNOWN: [Known; 3] = [
     Known {
@@ -61,6 +113,19 @@ pub const KNOWN: [Known; 3] = [
         wire: Wire::Codex,
         sign_in: "codex login",
         get: "https://github.com/openai/codex",
+        about: About {
+            update: "codex update",
+            newest: Newest::Npm(&[(0, "@openai/codex")]),
+            lists: Lists::Codex(&["debug", "models"]),
+            // For a Codex that has no such command. As of 2026-12-17, from
+            // codex-rs/models-manager/models.json in its repository.
+            models: &[
+                ("gpt-6.3-astra", "GPT-6.3-Astra"),
+                ("gpt-6.2-sol", "GPT-6.2-Sol"),
+                ("gpt-6.1-terra", "GPT-6.1 Terra"),
+                ("gpt-6-luna", "GPT-6-Luna"),
+            ],
+        },
     },
     Known {
         id: "opencode",
@@ -70,6 +135,13 @@ pub const KNOWN: [Known; 3] = [
         wire: Wire::Acp,
         sign_in: "opencode auth login",
         get: "https://opencode.ai/docs/",
+        about: About {
+            update: "opencode upgrade",
+            // Two generations are kept up, each as a package of its own.
+            newest: Newest::Npm(&[(2, "@opencode/cli"), (0, "opencode-ai")]),
+            lists: Lists::Routes(&["models"]),
+            models: &[],
+        },
     },
     Known {
         id: "agy",
@@ -79,6 +151,15 @@ pub const KNOWN: [Known; 3] = [
         wire: Wire::Acp,
         sign_in: "agy",
         get: "https://antigravity.google/docs/install/",
+        about: About {
+            update: "agy update",
+            // Where the maker's own install script asks.
+            newest: Newest::Manifest(
+                "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests",
+            ),
+            lists: Lists::Lines(&["models"]),
+            models: &[],
+        },
     },
 ];
 
@@ -167,6 +248,65 @@ impl Drop for Run {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+/// Runs a program that prints something and ends, such as `codex --version`,
+/// and gives back what it printed. It gets nothing to read, and is stopped
+/// with everything it started when it takes longer than `limit`.
+pub async fn ask_program(program: &str, args: &[&str], limit: Duration) -> Result<String> {
+    /// Programs that leave a helper running may keep their output open.
+    const AFTER_END: Duration = Duration::from_millis(300);
+    const MOST: usize = 8 << 20;
+    let shown = format!("{program} {}", args.join(" "));
+    let mut command = crate::os::program(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    // A directory of Gesit's own, so it finds no project to look into.
+    let dir = crate::config::runtime_dir();
+    if dir.is_dir() {
+        command.current_dir(dir);
+    }
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = Tree(
+        command
+            .spawn()
+            .with_context(|| format!("could not start {program}"))?,
+    );
+    let mut stdout = child.0.stdout.take().context("no stdout")?;
+    let run = async {
+        let (mut printed, mut chunk) = (Vec::new(), [0u8; 8192]);
+        let mut ended = None;
+        loop {
+            tokio::select! {
+                biased;
+                read = stdout.read(&mut chunk) => match read? {
+                    0 => break,
+                    n => printed.extend_from_slice(&chunk[..n]),
+                },
+                status = child.0.wait(), if ended.is_none() => ended = Some(status?),
+                _ = tokio::time::sleep(AFTER_END), if ended.is_some() => break,
+            }
+            if printed.len() > MOST {
+                bail!("`{shown}` printed too much");
+            }
+        }
+        let status = match ended {
+            Some(status) => status,
+            None => child.0.wait().await?,
+        };
+        if !status.success() {
+            bail!("`{shown}` did not work ({status})");
+        }
+        Ok(String::from_utf8_lossy(&printed).into_owned())
+    };
+    tokio::time::timeout(limit, run)
+        .await
+        .with_context(|| format!("`{shown}` took too long"))?
 }
 
 /// A word nobody can guess, for telling one request's calls from another's.
@@ -953,6 +1093,32 @@ mod tests {
             std::env::temp_dir(),
         )
         .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_is_asked_and_never_waited_for_without_end() {
+        let wait = Duration::from_secs(20);
+        let said = ask_program("sh", &["-c", "echo 1.2.3; echo no >&2"], wait).await;
+        assert_eq!(said.unwrap(), "1.2.3\n");
+        assert!(ask_program("sh", &["-c", "exit 3"], wait).await.is_err());
+        // A helper it leaves behind keeps the output open.
+        let left = ask_program("sh", &["-c", "sleep 30 & echo 4.5.6"], wait).await;
+        assert_eq!(left.unwrap(), "4.5.6\n");
+        let short = Duration::from_millis(200);
+        let slow = ask_program("sh", &["-c", "sleep 30"], short).await;
+        assert!(slow.unwrap_err().to_string().contains("took too long"));
+    }
+
+    #[test]
+    fn what_stands_in_for_a_list_has_no_empty_or_double_entry() {
+        let all = KNOWN.iter().map(|known| &known.about);
+        for about in all.chain([&CLAUDE_CODE]) {
+            for (index, (id, name)) in about.models.iter().enumerate() {
+                assert!(!id.is_empty() && !name.is_empty());
+                assert!(!about.models[..index].iter().any(|(other, _)| other == id));
+            }
+        }
     }
 
     #[test]

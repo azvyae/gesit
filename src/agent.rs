@@ -26,8 +26,9 @@ use crate::desktop::Desktop;
 use crate::frames::{Frame, FrameHub, encode_jpeg, is_moving};
 use crate::front::{Front, front, front_note};
 use crate::hands::{Desk, Seen};
-use crate::live::{FORGET_AFTER, Live};
+use crate::live::Live;
 use crate::pad::Controller;
+use crate::prepared::Shelf;
 use crate::prompt::{HANDS, SYSTEM};
 use crate::providers::harness::{Harness, Told};
 use crate::providers::{Part, Provider, Turn, prune_frames};
@@ -39,6 +40,9 @@ const LINGER: Duration = Duration::from_secs(5);
 /// How often live commands are looked at for having been forgotten, while
 /// nobody listens for them.
 const LIVE_CHECK: Duration = Duration::from_secs(60);
+/// A spoken request of this many words at most is a single command, such as
+/// "right" or "next song".
+const COMMAND_WORDS: usize = 3;
 
 /// Whether a task may act yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,6 +135,8 @@ pub struct Ctx {
     pub in_meeting: AtomicBool,
     /// The live commands agreed on, and when they were last of use.
     pub live: std::sync::Mutex<Option<(Arc<Live>, Instant)>>,
+    /// Live commands of earlier times, by what they are for.
+    pub shelf: std::sync::Mutex<Shelf>,
     /// Live commands ended by themselves: what they held is to be let go.
     pub live_ended: Notify,
     /// The game controller, once something needed it.
@@ -231,10 +237,16 @@ impl Ctx {
     /// Drops live commands nobody has used for a while.
     fn forget_live(&self) {
         let mut held = self.live.lock().unwrap();
-        if matches!(&*held, Some((_, used)) if used.elapsed() > FORGET_AFTER) {
+        if matches!(&*held, Some((live, used)) if used.elapsed() > live.forget_after()) {
             *held = None;
             self.live_ended.notify_one();
         }
+    }
+
+    /// The user agreed on live commands in words, and they are still on.
+    fn agreed_live(&self) -> bool {
+        self.forget_live();
+        matches!(&*self.live.lock().unwrap(), Some((live, _)) if !live.is_prepared())
     }
 
     /// Agrees on live commands, or on none. True when others were on until
@@ -408,6 +420,44 @@ struct TurnOutcome {
     was_moving: Option<bool>,
     /// The `watch` the turn ended with.
     watch: Option<Action>,
+    /// How many of the things done were presses that need no look at what
+    /// they led to.
+    presses: u32,
+    /// A key, a button or a stick was left as it is, for a later turn to let
+    /// go of.
+    holding: bool,
+}
+
+impl TurnOutcome {
+    /// Notes what was just done on the desktop.
+    fn did(&mut self, action: &Action) {
+        self.acted += 1;
+        if action.only_presses() && !action.opens_something() {
+            self.presses += 1;
+        }
+        match action {
+            Action::Hold { .. } => self.holding = true,
+            Action::Pad(wish) if wish.ms.is_none() && wish.press.is_none() => self.holding = true,
+            Action::Release { .. } => self.holding = false,
+            _ => {}
+        }
+    }
+}
+
+/// Whether a turn that did not say "done" has done all there is to do: a
+/// spoken request of a few words, answered with nothing but presses. Asking
+/// the model again would only get the word "done", a second or two later.
+/// Not when it wants to look at something first or still holds a key.
+fn is_carried_out(outcome: &TurnOutcome, spoken_words: Option<usize>) -> bool {
+    spoken_words.is_some_and(|words| words <= COMMAND_WORDS)
+        && outcome.presses > 0
+        && outcome.presses == outcome.acted
+        // A step besides these is one that waits or looks.
+        && outcome.steps == outcome.acted + outcome.said + outcome.quiet
+        && !outcome.holding
+        && !outcome.denied
+        && outcome.problems.is_empty()
+        && outcome.notes.is_empty()
 }
 
 /// Runs one request to completion. Every outcome, including failure, is
@@ -770,6 +820,9 @@ async fn run_inner(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Option<String>> {
     let agent = &ctx.config.agent;
+    let spoken_words = input
+        .spoken
+        .then(|| normalize(&input.text).split(' ').count());
     let (first, mut shown) = opening(ctx, input, hands).await?;
     // Whether anything was done or said, over the whole task.
     let mut engaged = 0;
@@ -794,6 +847,9 @@ async fn run_inner(
 
         if let Some(summary) = outcome.done {
             return Ok(Some(closing(summary, engaged)));
+        }
+        if is_carried_out(&outcome, spoken_words) {
+            return Ok(Some(closing(String::new(), engaged)));
         }
         // A turn that only waits or looks is the model watching the
         // screen: it goes on like any other.
@@ -1074,7 +1130,7 @@ async fn execute(
         .get_or_insert_with(|| is_moving(&ctx.hub.state(), Instant::now()));
     match hands.perform(ctx, &action).await {
         Ok(()) => {
-            outcome.acted += 1;
+            outcome.did(&action);
             ctx.watch.lock().unwrap().did(&action);
         }
         Err(e) => {
@@ -1213,14 +1269,30 @@ async fn beyond_the_screen(
             let _ = events.send(Event::Noted(format!("Forgot: {}", dropped.join("; "))));
             Ok(None)
         }
-        Action::Live { words } => {
+        Action::Live {
+            words,
+            app,
+            prepared,
+        } => {
             let live = if words.is_empty() {
                 None
             } else {
                 if ctx.in_meeting.load(Ordering::Relaxed) {
                     anyhow::bail!("live commands work in assistant mode only");
                 }
-                Some(Live::new(words)?)
+                let live = Live::new(words)?.prepared(*prepared);
+                if let Some(app) = app {
+                    // Worth having the next time, not worth failing for.
+                    let kept = ctx.shelf.lock().unwrap().keep(app, words);
+                    if let Err(e) = kept {
+                        log!("live commands could not be kept for the next time: {e:#}");
+                    }
+                }
+                // What the user agreed on is not taken away by a guess.
+                if *prepared && ctx.agreed_live() {
+                    return Ok(None);
+                }
+                Some(live)
             };
             if ctx.set_live(live) {
                 // The word that would have let go of it may be gone.
@@ -1323,6 +1395,7 @@ mod tests {
             heard: Default::default(),
             in_meeting: AtomicBool::new(false),
             live: Default::default(),
+            shelf: Default::default(),
             live_ended: Default::default(),
             pad: Default::default(),
             watch: Default::default(),
@@ -1442,7 +1515,7 @@ mod tests {
         assert!(!holds(&rig.ctx), "replaced by the model");
 
         // Not used for a while: whoever waits for that is told.
-        let Some(long_ago) = Instant::now().checked_sub(FORGET_AFTER + LINGER) else {
+        let Some(long_ago) = Instant::now().checked_sub(crate::live::FORGET_AFTER + LINGER) else {
             return;
         };
         rig.ctx.live.lock().unwrap().as_mut().unwrap().1 = long_ago;
@@ -1450,6 +1523,102 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), rig.ctx.live_over())
             .await
             .expect("their end is told");
+    }
+
+    #[tokio::test]
+    async fn a_prepared_set_is_kept_and_never_replaces_an_agreed_one() {
+        let prepare = r#"echo '{"do":"key","keys":"right"}'; echo '{"do":"live","for":"2048","prepared":true,"words":{"left":"left","right":"right"}}'; echo '{"do":"done","text":"Moved right."}'"#;
+        let rig1 = rig("live-prepared", prepare, Autonomy::Ask);
+        let (result, _) = rig1.run().await;
+        assert_eq!(result.unwrap().as_deref(), Some("Moved right."));
+        assert!(rig1.ctx.live().expect("they are on").is_prepared());
+        assert!(rig1.ctx.shelf.lock().unwrap().knows("left", 300));
+        assert!(rig1.ctx.knowledge().await.contains("prepared ahead"));
+
+        let agreed: std::collections::BTreeMap<_, _> =
+            [("up".to_string(), crate::live::Does::Keys("w".into()))].into();
+        rig1.ctx.set_live(Some(Live::new(&agreed).unwrap()));
+        rig1.run().await.0.unwrap();
+        let live = rig1.ctx.live().unwrap();
+        assert!(!live.is_prepared() && live.hint().contains("up"));
+    }
+
+    #[tokio::test]
+    async fn a_spoken_key_press_needs_no_second_turn() {
+        let press = r#"echo '{"do":"key","keys":"right"}'"#;
+        let rig1 = rig("one-turn", &two_turns(press, DONE), Autonomy::Ask);
+        let (gate_tx, gate_rx) = watch::channel(Gate::Go);
+        let (events, mut seen) = mpsc::unbounded_channel();
+        let input = TaskInput {
+            text: "Right.".into(),
+            attachments: vec![],
+            use_screen: true,
+            spoken: true,
+        };
+        let result = run_inner(&rig1.ctx, 1, input, Some(&rig1.hands), gate_rx, &events).await;
+        drop(gate_tx);
+        assert_eq!(result.unwrap().as_deref(), Some("Done."));
+        assert_eq!(rig1.performed().len(), 1);
+        while let Ok(event) = seen.try_recv() {
+            assert!(!matches!(event, Event::Status(s) if s.starts_with("turn 2")));
+        }
+        // A typed request gets its second look.
+        let rig2 = rig("two-turns", &two_turns(press, DONE), Autonomy::Ask);
+        assert_eq!(rig2.run().await.0.unwrap().as_deref(), Some("finished"));
+    }
+
+    #[test]
+    fn only_presses_for_a_few_spoken_words_finish_a_turn() {
+        let turn = |actions: &[&str]| {
+            let mut outcome = TurnOutcome::default();
+            for line in actions {
+                let Line::Step(step) = parse_line(line) else {
+                    panic!("{line}");
+                };
+                outcome.steps += 1;
+                if step.action.acts_on_desktop() {
+                    outcome.did(&step.action);
+                }
+            }
+            outcome
+        };
+        const RIGHT: &str = r#"{"do":"key","keys":"right"}"#;
+        const HOLD: &str = r#"{"do":"hold","keys":"w"}"#;
+        const RELEASE: &str = r#"{"do":"release"}"#;
+        assert!(is_carried_out(&turn(&[RIGHT]), Some(1)));
+        assert!(is_carried_out(&turn(&[RIGHT, RIGHT]), Some(3)));
+        assert!(is_carried_out(&turn(&[HOLD, RELEASE]), Some(2)));
+        assert!(is_carried_out(
+            &turn(&[r#"{"do":"pad","press":"a"}"#]),
+            Some(1)
+        ));
+        // Typed, or more than a command.
+        assert!(!is_carried_out(&turn(&[RIGHT]), None));
+        assert!(!is_carried_out(&turn(&[RIGHT]), Some(4)));
+        // Nothing done, something else done, or something to see first.
+        assert!(!is_carried_out(&turn(&[]), Some(1)));
+        for more in [
+            r#"{"do":"click","x":1,"y":2}"#,
+            r#"{"do":"look"}"#,
+            r#"{"do":"wait","ms":300}"#,
+            r#"{"do":"key","keys":"super"}"#,
+            r#"{"do":"key","keys":"alt+tab"}"#,
+            r#"{"do":"key","keys":"ctrl+alt+t"}"#,
+            HOLD,
+            r#"{"do":"pad","rt":1}"#,
+        ] {
+            assert!(!is_carried_out(&turn(&[RIGHT, more]), Some(1)), "{more}");
+        }
+        // It was told that something went wrong, or asked to know something.
+        let mut failed = turn(&[RIGHT]);
+        failed.problems.push("no".into());
+        assert!(!is_carried_out(&failed, Some(1)));
+        let mut asked = turn(&[RIGHT]);
+        asked.notes.push("found".into());
+        assert!(!is_carried_out(&asked, Some(1)));
+        let mut denied = turn(&[RIGHT]);
+        denied.denied = true;
+        assert!(!is_carried_out(&denied, Some(1)));
     }
 
     #[test]

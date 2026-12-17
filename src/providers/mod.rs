@@ -2,6 +2,7 @@
 //! reply as text deltas, so actions can run while the reply is still coming.
 
 mod anthropic;
+pub mod catalog;
 mod claude_code;
 mod command;
 pub mod harness;
@@ -137,6 +138,26 @@ pub fn guard_key(base_url: &str) -> Result<()> {
     anyhow::bail!(
         "{base_url} is not encrypted, so anyone on the way could read your key: write https:// in the settings"
     )
+}
+
+/// Whether an address is on this computer or in the user's own network.
+pub fn is_near(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url).is_ok_and(|url| near(url.host_str().unwrap_or_default()))
+}
+
+/// The answer of a provider that was asked for its models.
+async fn model_list(request: reqwest::RequestBuilder) -> Result<serde_json::Value> {
+    let response = request
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .context("it could not be reached")?;
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        anyhow::bail!("it answered {status}: {}", snippet(&body));
+    }
+    response.json().await.context("its answer was not readable")
 }
 
 /// A host of this computer or of a private network.
@@ -328,6 +349,16 @@ pub(crate) fn snippet(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_service_is_told_from_one_online() {
+        for near in ["http://127.0.0.1:11434/v1", "http://localhost:1234/v1"] {
+            assert!(is_near(near), "{near}");
+        }
+        for far in ["https://api.openai.com/v1", "", "not an address"] {
+            assert!(!is_near(far), "{far}");
+        }
+    }
 
     fn frame_turn() -> Turn {
         Turn::user(vec![

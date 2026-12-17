@@ -194,7 +194,31 @@ pub enum EngineChoice {
     Whisper,
     Qwen,
     Parakeet,
+    Cohere,
     Endpoint,
+}
+
+/// Which Cohere Transcribe 2.0 model runs when that engine is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+pub enum CohereSize {
+    /// 0.45B: half a gigabyte to download.
+    #[default]
+    #[serde(rename = "nano", alias = "Nano")]
+    Nano,
+    /// 2B: three times that, and more work for the computer.
+    #[serde(rename = "2b", alias = "2B")]
+    Large,
+}
+
+impl CohereSize {
+    pub const ALL: [CohereSize; 2] = [CohereSize::Nano, CohereSize::Large];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            CohereSize::Nano => "nano",
+            CohereSize::Large => "2b",
+        }
+    }
 }
 
 /// Which Qwen3-ASR model runs when that engine is chosen.
@@ -230,6 +254,8 @@ pub enum Engine {
     /// Parakeet Unified English, through a CrispASR server Gesit runs on
     /// this machine.
     Parakeet,
+    /// Cohere Transcribe 2.0, through the same kind of server.
+    Cohere,
     /// An OpenAI-compatible speech-to-text endpoint.
     Endpoint,
 }
@@ -240,6 +266,7 @@ impl Engine {
             Engine::Whisper => "whisper",
             Engine::Qwen => "qwen",
             Engine::Parakeet => "parakeet",
+            Engine::Cohere => "cohere",
             Engine::Endpoint => "endpoint",
         }
     }
@@ -250,7 +277,7 @@ impl Engine {
 pub struct Voice {
     /// Listen from the moment Gesit starts.
     pub listen_on_start: bool,
-    /// `whisper`, `qwen`, `parakeet` or `endpoint`. Left out: see
+    /// `whisper`, `qwen`, `parakeet`, `cohere` or `endpoint`. Left out: see
     /// [`EngineChoice::Auto`].
     pub engine: EngineChoice,
     /// The whisper.cpp model that turns speech into text on this machine: a
@@ -259,6 +286,9 @@ pub struct Voice {
     pub model: String,
     /// Which Qwen3-ASR model the `qwen` engine runs: `0.6b` or `1.7b`.
     pub qwen_model: QwenSize,
+    /// Which Cohere Transcribe 2.0 model the `cohere` engine runs: `nano`
+    /// or `2b`.
+    pub cohere_model: CohereSize,
     /// A word every request must open with, e.g. `computer`. Empty: act on
     /// everything that is said.
     pub wake_word: String,
@@ -273,7 +303,8 @@ pub struct Voice {
     /// The languages the user speaks, as ISO 639-1 codes separated by
     /// commas: `"en"`, or `"en,id"`. One is used as it is, several limit
     /// what the model may detect, none lets it detect any language.
-    /// Whisper and Qwen3-ASR keep to them.
+    /// Whisper and Qwen3-ASR keep to them; Cohere Transcribe is told one
+    /// when it knows no other of them.
     pub language: String,
     /// Silence that ends an utterance.
     pub silence_ms: u64,
@@ -290,12 +321,23 @@ pub struct Voice {
     /// changes.
     pub microphone: String,
     /// Run the speech model on the graphics card where the engine can:
-    /// Qwen3-ASR and Parakeet through their servers' Vulkan build (Metal on
-    /// a Mac), Whisper when Gesit was built for it.
+    /// Whisper when Gesit was built for it, the others through their
+    /// servers' Vulkan build (Metal on a Mac).
     pub gpu: bool,
     /// Which graphics card, counted from 0, when there are several. Whisper
-    /// and Parakeet take it; Qwen3-ASR's server chooses for itself.
+    /// and CrispASR's two engines take it; Qwen3-ASR's server chooses for
+    /// itself.
     pub gpu_device: u32,
+    /// Take what the computer plays out of what the microphone hears, so
+    /// that a video or music does not pass for speech. Where the computer
+    /// cannot be heard this does nothing.
+    pub echo_cancel: bool,
+    /// What tells speech from other sound: `level`, or `neural` for a small
+    /// model that knows a voice from a noise (`sense.rs`).
+    pub detector: Detector,
+    /// Ask a small model at the short pause whether the user has finished,
+    /// and end there or wait longer. Needs `speculate`, whose pause it is.
+    pub smart_turn: bool,
 }
 
 impl Default for Voice {
@@ -305,6 +347,7 @@ impl Default for Voice {
             engine: EngineChoice::Auto,
             model: "base-q5_1".into(),
             qwen_model: QwenSize::Small,
+            cohere_model: CohereSize::Nano,
             wake_word: String::new(),
             vocabulary: String::new(),
             stt_base_url: None,
@@ -319,6 +362,9 @@ impl Default for Voice {
             microphone: String::new(),
             gpu: false,
             gpu_device: 0,
+            echo_cancel: true,
+            detector: Detector::Level,
+            smart_turn: false,
         }
     }
 }
@@ -329,6 +375,7 @@ impl Voice {
             EngineChoice::Whisper => Engine::Whisper,
             EngineChoice::Qwen => Engine::Qwen,
             EngineChoice::Parakeet => Engine::Parakeet,
+            EngineChoice::Cohere => Engine::Cohere,
             EngineChoice::Endpoint => Engine::Endpoint,
             EngineChoice::Auto if self.stt_base_url.is_some() => Engine::Endpoint,
             EngineChoice::Auto => Engine::Whisper,
@@ -363,6 +410,17 @@ pub fn languages(list: &str) -> Vec<String> {
         }
     }
     codes
+}
+
+/// What tells speech from other sound.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Detector {
+    /// How much louder it is than the room.
+    #[default]
+    Level,
+    /// A model that knows a voice.
+    Neural,
 }
 
 /// How soon what was said counts as said.
@@ -917,6 +975,16 @@ mod tests {
             assert_eq!(voice.qwen_model, size);
         }
         assert!(with_voice("qwen_model = \"7b\"").is_err());
+        let cohere = with_voice("engine = \"cohere\"").unwrap().voice;
+        assert_eq!(cohere.engine(), Engine::Cohere);
+        assert_eq!(cohere.cohere_model, CohereSize::Nano);
+        for size in CohereSize::ALL {
+            let voice = with_voice(&format!("cohere_model = \"{}\"", size.key()))
+                .unwrap()
+                .voice;
+            assert_eq!(voice.cohere_model, size);
+        }
+        assert!(with_voice("cohere_model = \"7b\"").is_err());
     }
 
     #[test]

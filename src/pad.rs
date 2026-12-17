@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// How long a button is down when the model does not say: long enough for a
 /// game that looks at the controller once per picture.
@@ -60,7 +60,7 @@ const X: u16 = 0x4000;
 const Y: u16 = 0x8000;
 
 /// A `pad` action as the model writes it.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Wish {
     /// Where the sticks go: to the right and down, each from -1 to 1.

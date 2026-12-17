@@ -14,21 +14,24 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Notify, RwLock, watch};
 use tokio::task::JoinHandle;
 
-use crate::actions::shorten;
+use crate::actions::{Action, shorten};
 use crate::agent::{self, Ctx, Event, Gate, TaskInput};
 use crate::config::{Autonomy, Config, Pace};
 use crate::desktop::Desktop;
+use crate::echo::{Cleaner, Reference};
 use crate::frames::FrameHub;
 use crate::hearing::{self, Board, Card, CardKind, Meeting, Scribe, Who};
 use crate::ipc::{ListenMode, Reply, Request, State};
-use crate::live::{Clip, Next, Said, Takes};
+use crate::live::{self, Clip, Next, Said, Takes, after_done};
 use crate::media;
 use crate::mic::Microphone;
 use crate::os::Quiet;
 use crate::overlay::{Caption, Overlay, Scene};
 use crate::pipe;
+use crate::prepared::{self, Shelf};
 use crate::prompt::SYSTEM;
 use crate::providers::{Provider, http_client};
+use crate::sense::Senses;
 use crate::stt::{self, How, Side, Stt};
 use crate::tray::{self, Activity, TrayCommand};
 use crate::voice::{Input, Manner, Vad, VadEvent, rms};
@@ -43,6 +46,194 @@ const REQUEST_WAIT: Duration = Duration::from_secs(10);
 const REPLY_PAUSE: Duration = Duration::from_millis(900);
 /// The same for code, where a problem is rarely stated in one breath.
 const CODE_PAUSE: Duration = Duration::from_millis(2200);
+
+/// How long after the computer's sound stopped coming, or could not be had,
+/// it is asked for again.
+const REFERENCE_RETRY: Duration = Duration::from_secs(10);
+/// Spoken requests that wait behind the running one. With one more the
+/// oldest is dropped: it is the one most likely out of date.
+const MOST_WAITING: usize = 3;
+
+/// What became of something that was said, for the log. Never the words.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fate {
+    Live,
+    LiveOff,
+    Sent,
+    Waiting,
+    Stopped,
+    Answer,
+    Written,
+    NotCalled,
+    Nothing,
+    Echo,
+    Short,
+    Failed,
+}
+
+/// The line for a stretch in which the speech model made out more live
+/// commands than anybody can have said. `again`: it was asked a second time.
+/// Never the words themselves.
+fn doubted_line(heard: usize, voiced_ms: u64, again: bool, taken: usize) -> String {
+    let again = if again {
+        "asked again without the expected words, "
+    } else {
+        ""
+    };
+    format!(
+        "{heard} words heard in {:.1} s: {again}taken as {taken}",
+        voiced_ms as f64 / 1000.0
+    )
+}
+
+/// What became of a stretch that was not to be believed, of which the
+/// commands in `done` were carried out before.
+fn thrown_away(done: &[String]) -> Fate {
+    if done.is_empty() {
+        Fate::Nothing
+    } else {
+        Fate::Live
+    }
+}
+
+/// The line the log gets for everything that was said.
+fn heard_line(ms: u64, fate: Fate) -> String {
+    let fate = match fate {
+        Fate::Live => "live command",
+        Fate::LiveOff => "ended the live commands",
+        Fate::Sent => "sent to the model",
+        Fate::Waiting => "waiting behind the running request",
+        Fate::Stopped => "stopped the running request",
+        Fate::Answer => "answer to the question",
+        Fate::Written => "written down as talk",
+        Fate::NotCalled => "not addressed to Gesit",
+        Fate::Nothing => "nothing recognised",
+        Fate::Echo => "echo of the computer",
+        Fate::Short => "too short",
+        Fate::Failed => "speech to text failed",
+    };
+    format!("heard {:.1} s: {fate}", ms as f64 / 1000.0)
+}
+
+fn tell(ms: u64, fate: Fate) {
+    log!("{}", heard_line(ms, fate));
+}
+
+/// Whether this only asks to stop what is being done.
+fn stops(text: &str) -> bool {
+    const STOP: &[&str] = &[
+        "stop",
+        "cancel",
+        "abort",
+        "nevermind",
+        "berhenti",
+        "hentikan",
+        "batal",
+        "batalkan",
+    ];
+    const AFTER: &[&str] = &[
+        "it", "that", "this", "now", "please", "stop", "itu", "dulu", "dong", "ya", "sekarang",
+    ];
+    let said = agent::normalize(text);
+    let mut words = said.split(' ');
+    said == "never mind"
+        || (words.next().is_some_and(|word| STOP.contains(&word))
+            && words.all(|word| AFTER.contains(&word)))
+}
+
+/// Puts a request behind those that wait. Returns one that had to make room.
+fn keep_waiting(waiting: &mut VecDeque<String>, request: String) -> Option<String> {
+    waiting.push_back(request);
+    (waiting.len() > MOST_WAITING)
+        .then(|| waiting.pop_front())
+        .flatten()
+}
+
+/// Hands what the computer plays to the echo canceller for as long as that
+/// wants it. It is only listened to here, never turned into text. Where it
+/// cannot be heard the microphone is used as it is, and nothing is said of
+/// it but in the debug log: the user asked for nothing that is missing.
+async fn follow_computer(reference: Reference) {
+    loop {
+        match Microphone::open(&Input::Computer) {
+            Ok(mut sound) => loop {
+                match sound.frame().await {
+                    Ok(frame) if reference.played(frame) => {}
+                    Ok(_) => return,
+                    Err(e) => {
+                        crate::debug!("the computer's sound is not followed: {e:#}");
+                        break;
+                    }
+                }
+            },
+            Err(e) => crate::debug!("the computer's sound cannot be followed: {e:#}"),
+        }
+        tokio::time::sleep(REFERENCE_RETRY).await;
+    }
+}
+
+/// What the speech detector reports, with what belongs to it.
+struct Heard {
+    event: VadEvent,
+    /// With live commands on: what was said, with its place in time.
+    clip: Option<Clip>,
+    length: Length,
+}
+
+/// How long an utterance was, and where it ended.
+#[derive(Clone, Copy, Default)]
+struct Length {
+    /// From its first sound to its last.
+    ms: u64,
+    /// The voice alone, without the gaps.
+    voiced_ms: u64,
+    /// The place in time, as [`Clip::end`] counts it.
+    end: u64,
+}
+
+impl Length {
+    fn of(clip: &Clip) -> Self {
+        Self {
+            ms: clip.spoken_ms(),
+            voiced_ms: clip.voiced_ms(),
+            end: clip.end,
+        }
+    }
+}
+
+/// Something said to its end, whose words are still on the way.
+struct Utterance {
+    take: u64,
+    length: Length,
+    /// It was said while live commands were on: heard whole, it may be one
+    /// after all. Those that were carried out already.
+    live: Option<Vec<String>>,
+}
+
+/// A stretch that was looked through for live commands.
+struct LookedThrough {
+    length: Length,
+    /// Those in it that were carried out before.
+    done: Vec<String>,
+    /// The user was still speaking.
+    going: bool,
+    started: Instant,
+    /// What was made out, and how many commands it was the first time when it
+    /// had to be asked for again ([`live::transcript`]).
+    result: Result<(String, Option<usize>)>,
+}
+
+/// What was made of an utterance at a pause, to be told or done once it
+/// turns out to have ended there.
+enum Settled {
+    Fate(Fate),
+    /// It was done and told at the pause.
+    Told,
+    /// Among people: talk, and no request.
+    Talk(String),
+    /// A request that has to wait for the running one.
+    Request(String),
+}
 
 struct Current {
     generation: u64,
@@ -156,6 +347,14 @@ pub struct Daemon {
     fast: AtomicBool,
     /// The last help failed: said once in the log, not for every line.
     help_failed: AtomicBool,
+    /// What was asked for by voice while a request was running, oldest
+    /// first. Each runs when the one before it has ended.
+    waiting: Mutex<VecDeque<String>>,
+    /// Held while a request starts, or while it is decided whether a spoken
+    /// one runs or waits.
+    turn: tokio::sync::Mutex<()>,
+    /// A request has ended: the next one may start.
+    next: Notify,
 }
 
 /// What a finished spoken request leaves on screen: title, body, and
@@ -254,6 +453,9 @@ pub async fn run() -> Result<()> {
         heard: Mutex::new(hearing::Transcript::default()),
         in_meeting: AtomicBool::new(false),
         live: Default::default(),
+        shelf: Mutex::new(Shelf::open(
+            crate::config::state_dir().join("live-commands.json"),
+        )),
         live_ended: Default::default(),
         pad: Default::default(),
         watch: Default::default(),
@@ -295,7 +497,19 @@ pub async fn run() -> Result<()> {
         code_again: AtomicBool::new(false),
         fast: AtomicBool::new(fast),
         help_failed: AtomicBool::new(false),
+        waiting: Mutex::new(VecDeque::new()),
+        turn: tokio::sync::Mutex::new(()),
+        next: Notify::new(),
     });
+    {
+        let daemon = daemon.clone();
+        tokio::spawn(async move {
+            loop {
+                daemon.next.notified().await;
+                daemon.start_waiting().await;
+            }
+        });
+    }
     tokio::spawn(daemon.clone().translate_captions(translate_rx));
     {
         // Live commands that end because nobody uses them any more must not
@@ -371,7 +585,7 @@ pub async fn run() -> Result<()> {
     if restarting && let Some(stt) = daemon.engine.lock().await.upgrade() {
         stt.leave();
     }
-    daemon.stop().await;
+    daemon.stop_all().await;
     daemon.overlay.hide();
     daemon.open_microphone(false, false).await.ok();
     daemon.stop_hearing();
@@ -486,7 +700,7 @@ impl Daemon {
             }
             TrayCommand::Stop => {
                 self.ctx.set_live(None);
-                self.stop().await;
+                self.stop_all().await;
                 self.overlay.hide();
             }
             TrayCommand::SetAutoApprove(on) => self.ctx.auto_approve.store(on, Ordering::Relaxed),
@@ -1413,7 +1627,7 @@ impl Daemon {
         self.locked.store(locked, Ordering::Relaxed);
         if locked {
             log!("the screen is locked: not listening or acting until it is unlocked");
-            self.stop().await;
+            self.stop_all().await;
             self.overlay.hide();
             self.open_microphone(false, false).await.ok();
             self.stop_hearing();
@@ -1522,6 +1736,76 @@ impl Daemon {
         self.ctx.let_go().await;
     }
 
+    /// The same, and nothing that waits behind it runs either.
+    async fn stop_all(&self) {
+        self.waiting.lock().unwrap().clear();
+        self.stop().await;
+    }
+
+    /// A request is running or waits to.
+    fn occupied(&self) -> bool {
+        self.current.lock().unwrap().is_some() || !self.waiting.lock().unwrap().is_empty()
+    }
+
+    /// Runs a spoken request, or lets it wait while another one runs.
+    async fn take_request(self: &Arc<Self>, text: String) -> Fate {
+        let _turn = self.turn.lock().await;
+        if !self.occupied() {
+            self.show_heard(&text, "");
+            self.begin_task(spoken(text), Gate::Go, None).await;
+            return Fate::Sent;
+        }
+        self.show_heard(&text, "After what I am doing now");
+        let dropped = keep_waiting(&mut self.waiting.lock().unwrap(), text);
+        if dropped.is_some() {
+            log!("a waiting request was dropped: {MOST_WAITING} newer ones wait");
+        }
+        // The running one may have ended this very moment.
+        if self.current.lock().unwrap().is_none() {
+            self.next.notify_one();
+        }
+        Fate::Waiting
+    }
+
+    /// Starts on a request before it is known to be whole, holding back what
+    /// it does. Gives the request back when another one runs: a guess must
+    /// not end that one.
+    async fn guess(
+        self: &Arc<Self>,
+        text: String,
+    ) -> std::result::Result<(u64, watch::Sender<Gate>), String> {
+        let _turn = self.turn.lock().await;
+        self.show_heard(&text, "");
+        if self.occupied() {
+            return Err(text);
+        }
+        Ok(self.begin_task(spoken(text), Gate::Pending, None).await)
+    }
+
+    /// The running request has ended: the oldest that waits is next.
+    async fn start_waiting(self: &Arc<Self>) {
+        let _turn = self.turn.lock().await;
+        if self.current.lock().unwrap().is_some() {
+            return;
+        }
+        let Some(text) = self.waiting.lock().unwrap().pop_front() else {
+            return;
+        };
+        log!("starting a request that was waiting");
+        self.show_heard(&text, "");
+        self.begin_task(spoken(text), Gate::Go, None).await;
+    }
+
+    /// Shows what was made out, unless a question has the bar.
+    fn show_heard(&self, text: &str, note: &str) {
+        if self.ctx.pending_confirm.lock().unwrap().is_some() {
+            self.rest_bar();
+        } else {
+            self.overlay
+                .say(Scene::Heard, Caption::new(text).with_note(note));
+        }
+    }
+
     /// Stops the running task only if it is still the one named.
     async fn stop_generation(&self, generation: u64) {
         let is_current =
@@ -1532,10 +1816,23 @@ impl Daemon {
         }
     }
 
-    /// Starts a task, replacing the running one: what the user asks for now
-    /// always wins over what the agent is still doing. Replies go to `sink`,
+    /// Starts a task, replacing the running one: what is typed while the
+    /// agent works wins over what it is still doing. What is said then waits
+    /// its turn instead ([`Daemon::take_request`]). Replies go to `sink`,
     /// or to desktop notifications when there is none.
     async fn start_task(
+        self: &Arc<Self>,
+        input: TaskInput,
+        gate: Gate,
+        sink: Option<UnboundedSender<Reply>>,
+    ) -> (u64, watch::Sender<Gate>) {
+        // Or one that waits could start in the moment between the two.
+        let _turn = self.turn.lock().await;
+        self.begin_task(input, gate, sink).await
+    }
+
+    /// The same, for who holds `turn` already.
+    async fn begin_task(
         self: &Arc<Self>,
         input: TaskInput,
         gate: Gate,
@@ -1607,7 +1904,16 @@ impl Daemon {
                 drop(current);
                 // A setting was changed by asking. Start over with it,
                 // once the answer has had its moment on the bar.
-                self.restart_if_asked();
+                if self.restart_if_asked() {
+                    let waiting = std::mem::take(&mut *self.waiting.lock().unwrap());
+                    if !waiting.is_empty() {
+                        log!(
+                            "{} waiting request(s) dropped: starting again with the new settings",
+                            waiting.len()
+                        );
+                    }
+                }
+                self.next.notify_one();
             }
             self.refresh_tray().await;
         }
@@ -1620,6 +1926,9 @@ impl Daemon {
             }
             current.is_none()
         };
+        if idle {
+            self.next.notify_one();
+        }
         // Nothing took its place and nobody is talking: the bar has nothing
         // left to show for it.
         if spoken && !ended && idle && !self.speaking.load(Ordering::Relaxed) {
@@ -1633,12 +1942,12 @@ impl Daemon {
 
     /// Starts over with the config as it is now, if a change asked for
     /// that. A meeting is not cut short for it: then it waits for the
-    /// meeting's end.
-    fn restart_if_asked(self: &Arc<Self>) {
+    /// meeting's end. True when it does start over.
+    fn restart_if_asked(self: &Arc<Self>) -> bool {
         if self.ctx.in_meeting.load(Ordering::Relaxed)
             || !self.ctx.reload.swap(false, Ordering::Relaxed)
         {
-            return;
+            return false;
         }
         let daemon = self.clone();
         tokio::spawn(async move {
@@ -1646,6 +1955,7 @@ impl Daemon {
             daemon.restart.store(true, Ordering::Relaxed);
             daemon.quit.notify_one();
         });
+        true
     }
 
     /// Shows what a spoken request is doing: on the bar, or in desktop
@@ -1858,6 +2168,17 @@ impl Daemon {
         let voice = self.ctx.config.voice.clone();
 
         let stt = self.engine().await?;
+        // What the computer plays is taken out of what the microphone hears.
+        // It is listened to for that alone, next to what `hear_computer`
+        // does with it: the two start and stop at different times.
+        let wanted = voice.echo_cancel && Microphone::HEARS_COMPUTER;
+        let mut cleaner = wanted.then(Cleaner::start).transpose().unwrap_or_else(|e| {
+            log!("{e:#}");
+            None
+        });
+        let _reference = cleaner
+            .as_ref()
+            .map(|cleaner| AbortOnDrop(tokio::spawn(follow_computer(cleaner.reference()))));
         let mut microphone = Microphone::open(&Input::microphone(&voice))?;
         log!("listening; speech to text: {}", stt.label());
         if announce {
@@ -1869,8 +2190,9 @@ impl Daemon {
 
         // Reading the microphone must never be interrupted half way through
         // a frame, so it has its own task and reports through a channel.
-        let (vad_tx, mut vad_rx) = unbounded_channel::<Result<(VadEvent, Option<Clip>)>>();
+        let (vad_tx, mut vad_rx) = unbounded_channel::<Result<Heard>>();
         let mut vad = Vad::new(&voice);
+        let mut senses = Senses::start(&voice, &self.http);
         let bar = self.overlay.clone();
         // Where the last live command ended: told to the detector, which
         // then starts afresh after it.
@@ -1883,6 +2205,10 @@ impl Daemon {
             loop {
                 match microphone.frame().await {
                     Ok(frame) => {
+                        let frame = match &mut cleaner {
+                            Some(cleaner) => cleaner.clean(frame).await,
+                            None => frame,
+                        };
                         let upto = acted.load(Ordering::Relaxed);
                         if upto > consumed {
                             consumed = upto;
@@ -1898,7 +2224,7 @@ impl Daemon {
                                 Manner::Settings
                             });
                         }
-                        let event = vad.feed(&frame);
+                        let event = senses.feed(&mut vad, &frame).await;
                         match &event {
                             Some(VadEvent::Started | VadEvent::Resumed) => speaking = true,
                             Some(VadEvent::Ended { .. } | VadEvent::Dropped) => speaking = false,
@@ -1910,12 +2236,23 @@ impl Daemon {
                         let event = event.map(|mut event| {
                             let clip = match &mut event {
                                 _ if !live => None,
-                                VadEvent::Paused(audio) | VadEvent::Ended { audio, .. } => {
+                                VadEvent::Paused(audio)
+                                | VadEvent::Going(audio)
+                                | VadEvent::Ended { audio, .. } => {
                                     Some(vad.clip(std::mem::take(audio)))
                                 }
                                 _ => Some(Clip::default()),
                             };
-                            (event, clip)
+                            let length = Length {
+                                ms: vad.spoken_ms(),
+                                voiced_ms: vad.voiced_ms(),
+                                end: vad.place(),
+                            };
+                            Heard {
+                                event,
+                                clip,
+                                length,
+                            }
                         });
                         if speaking {
                             bar.level(rms(&frame));
@@ -1941,11 +2278,15 @@ impl Daemon {
         let mut take: u64 = 0;
         // The task started on a pause, waiting to be confirmed.
         let mut speculative: Option<(u64, watch::Sender<Gate>)> = None;
-        // The utterance has ended and its transcript is still on the way.
-        let mut ended_take: Option<u64> = None;
-        // In a meeting: what was heard at a pause and was not a request,
-        // kept until the utterance turns out to have ended there.
-        let mut unsaid: Option<String> = None;
+        // What was said to its end and whose transcript is still on the way.
+        // More than one when the user speaks again before the first is made
+        // out: each is heard, none is replaced by the next.
+        let mut awaiting: Vec<Utterance> = Vec::new();
+        // What was made of the utterance at its last pause, when that started
+        // nothing.
+        let mut settled: Option<Settled> = None;
+        // How long the utterance in progress is.
+        let mut length = Length::default();
 
         let send_to_stt = |take: u64, audio: Vec<i16>| {
             let (stt, voice, stt_tx) = (stt.clone(), voice.clone(), stt_tx.clone());
@@ -1960,25 +2301,57 @@ impl Daemon {
         };
 
         // Live commands: the stretches they are looked for in, and what was
-        // made of each: where it ended, how long the voice was in it, when
-        // it was handed over, the words.
+        // made of each.
         let mut takes = Takes::default();
-        // A request that was said while live commands were on, and how long
-        // the voice was in it: heard whole, it may be one after all.
-        let mut second_look: Option<(u64, u64)> = None;
-        let (live_tx, mut live_rx) = unbounded_channel::<(u64, u64, Instant, Result<String>)>();
+        let (live_tx, mut live_rx) = unbounded_channel::<LookedThrough>();
+        // Something of the utterance in progress was a live command, and the
+        // log has that already.
+        let (mut acted, mut told) = (false, false);
+        let look_through = |clip: Clip, going: bool| {
+            let live = self.ctx.live();
+            let (stt, voice, live_tx) = (stt.clone(), voice.clone(), live_tx.clone());
+            tokio::spawn(async move {
+                let started = Instant::now();
+                let (length, done) = (Length::of(&clip), clip.done);
+                let (stt, voice, audio) = (&stt, &voice, &clip.audio);
+                let ask = |words: Option<String>| async move {
+                    let how = How {
+                        words: words.as_deref(),
+                        ..How::plain(Side::Microphone)
+                    };
+                    stt.transcribe(voice, audio.clone(), how).await
+                };
+                // The words to expect go along with every look.
+                let result = match live {
+                    Some(live) => live::transcript(&live, length.voiced_ms, ask).await,
+                    None => ask(None).await.map(|text| (text, None)),
+                };
+                let _ = live_tx.send(LookedThrough {
+                    length,
+                    done,
+                    going,
+                    started,
+                    result,
+                });
+            });
+        };
 
         loop {
             tokio::select! {
                 event = vad_rx.recv() => {
-                    let Some(event) = event else { bail!("the microphone reader stopped") };
-                    let (event, clip) = event?;
+                    let Some(heard) = event else { bail!("the microphone reader stopped") };
+                    let Heard { event, clip, length: now } = heard?;
+                    length = now;
                     if let Some(clip) = clip {
                         match event {
                             VadEvent::Started | VadEvent::Resumed => {
+                                if event == VadEvent::Started {
+                                    (acted, told) = (false, false);
+                                }
                                 self.speaking.store(true, Ordering::Relaxed);
                                 self.overlay.scene(Scene::Listening);
                             }
+                            VadEvent::Going(_) => takes.going(clip),
                             VadEvent::Paused(_) => takes.paused(clip),
                             VadEvent::Ended { .. } => {
                                 self.speaking.store(false, Ordering::Relaxed);
@@ -1986,6 +2359,11 @@ impl Daemon {
                             }
                             VadEvent::Dropped => {
                                 self.speaking.store(false, Ordering::Relaxed);
+                                takes.dropped();
+                                if !told {
+                                    tell(length.ms, if acted { Fate::Live } else { Fate::Short });
+                                }
+                                (acted, told) = (false, false);
                                 self.rest_bar();
                             }
                         }
@@ -1999,8 +2377,11 @@ impl Daemon {
                                 self.overlay.scene(Scene::Listening);
                             }
                         }
+                        // Only with live commands on.
+                        VadEvent::Going(_) => {}
                         VadEvent::Paused(audio) => {
                             take += 1;
+                            settled = None;
                             send_to_stt(take, audio);
                             if !self.captioning() {
                                 self.overlay.scene(Scene::Transcribing);
@@ -2009,7 +2390,7 @@ impl Daemon {
                         VadEvent::Resumed => {
                             // The user is still talking: the guess is void.
                             take += 1;
-                            unsaid = None;
+                            settled = None;
                             if let Some((generation, gate)) = speculative.take() {
                                 let _ = gate.send(Gate::Abort);
                                 self.stop_generation(generation).await;
@@ -2023,212 +2404,333 @@ impl Daemon {
                             self.speaking.store(false, Ordering::Relaxed);
                             if changed_since_pause {
                                 take += 1;
-                                unsaid = None;
+                                settled = None;
                                 send_to_stt(take, audio);
-                                ended_take = Some(take);
+                                awaiting.push(Utterance { take, length, live: None });
                                 if !self.captioning() {
                                     self.overlay.scene(Scene::Transcribing);
                                 }
                             } else if let Some((_, gate)) = speculative.take() {
                                 // The guess was right: let it act.
                                 let _ = gate.send(Gate::Go);
-                            } else if let Some(text) = unsaid.take() {
-                                // It ended where it paused, and it was talk.
-                                self.on_heard(Who::Mic, &text);
+                                tell(length.ms, Fate::Sent);
                             } else {
-                                // The pause's transcript has not arrived yet.
-                                ended_take = Some(take);
+                                // It ended where it paused.
+                                match settled.take() {
+                                    Some(Settled::Fate(fate)) => tell(length.ms, fate),
+                                    Some(Settled::Told) => {}
+                                    Some(Settled::Talk(text)) => {
+                                        self.on_heard(Who::Mic, &text);
+                                        tell(length.ms, Fate::Written);
+                                    }
+                                    Some(Settled::Request(text)) => {
+                                        let fate = self.take_request(text).await;
+                                        tell(length.ms, fate);
+                                    }
+                                    // The pause's transcript has not arrived
+                                    // yet.
+                                    None => awaiting.push(Utterance { take, length, live: None }),
+                                }
                             }
                         }
                         VadEvent::Dropped => {
                             self.speaking.store(false, Ordering::Relaxed);
+                            tell(length.ms, Fate::Short);
                             self.rest_bar();
                         }
                     } }
                 }
-                Some((end, voiced_ms, started, result)) = live_rx.recv() => {
-                    let acted = match result {
-                        Ok(text) => self.on_live(&text, voiced_ms, started).await,
+                Some(looked) = live_rx.recv() => {
+                    let LookedThrough { length: of, done, going, started, result } = looked;
+                    let said = match result {
+                        Ok((text, again)) => self.made_out(&text, of.voiced_ms, again),
                         Err(e) => {
                             log!("speech to text failed on a live command: {e:#}");
-                            false
+                            None
                         }
                     };
-                    takes.tried(acted.then_some(end));
-                    if acted {
-                        taken.store(end, Ordering::Relaxed);
-                        self.speaking.store(false, Ordering::Relaxed);
+                    if going && said == Some(Said::TooMany) {
+                        // Not to be believed with the expected words nor
+                        // without: this much of the sound is thrown away, or
+                        // a longer look would find time for all of them.
+                        takes.tried(Some(of.end));
+                        taken.fetch_max(of.end, Ordering::Relaxed);
+                        told = true;
+                        tell(of.ms, thrown_away(&done));
+                    } else if going {
+                        // "Stop" counts at a pause only: it may be the start
+                        // of "stop the music".
+                        let commands = match said {
+                            Some(Said::Commands(commands)) => commands,
+                            _ => Vec::new(),
+                        };
+                        let fresh = takes.fresh(&commands);
+                        let did = self.act_on(&commands[fresh], started).await;
+                        if did > 0 {
+                            (acted, told) = (true, false);
+                        }
+                        if let Some(upto) = takes.looked(of.end, &commands, did) {
+                            taken.fetch_max(upto, Ordering::Relaxed);
+                            (acted, told) = (true, true);
+                            tell(of.ms, Fate::Live);
+                        }
+                    } else {
+                        let fate = self.on_live(said, &done, started).await;
+                        takes.tried(fate.is_some().then_some(of.end));
+                        if let Some(fate) = fate {
+                            taken.fetch_max(of.end, Ordering::Relaxed);
+                            self.speaking.store(false, Ordering::Relaxed);
+                            (acted, told) = (true, true);
+                            tell(of.ms, fate);
+                        }
                     }
                 }
                 Some((of_take, started, result)) = stt_rx.recv() => {
-                    if of_take != take {
+                    let ended = awaiting
+                        .iter()
+                        .position(|said| said.take == of_take)
+                        .map(|at| awaiting.remove(at));
+                    if ended.is_none() && of_take != take {
+                        // The user went on speaking: more than this was said.
                         continue;
                     }
-                    let confirmed = ended_take == Some(of_take);
-                    if confirmed {
-                        ended_take = None;
-                    }
-                    let text = match result {
-                        Ok(text) => text,
-                        Err(e) => {
-                            let text = format!("{e:#}");
-                            log!("speech to text failed: {text}");
-                            if !self.overlay.say(
-                                Scene::Error,
-                                Caption::new(format!("Speech to text failed: {text}")),
-                            ) {
-                                notify("Gesit did not understand", &text);
+                    let confirmed = ended.is_some();
+                    let of = ended.as_ref().map_or(length, |said| said.length);
+                    let outcome = 'made: {
+                        let text = match result {
+                            Ok(text) => text,
+                            Err(e) => {
+                                let text = format!("{e:#}");
+                                log!("speech to text failed: {text}");
+                                if !self.overlay.say(
+                                    Scene::Error,
+                                    Caption::new(format!("Speech to text failed: {text}")),
+                                ) {
+                                    notify("Gesit did not understand", &text);
+                                }
+                                break 'made Some(Settled::Fate(Fate::Failed));
                             }
-                            continue;
+                        };
+                        // Never the words themselves, unless debugging was
+                        // asked for: the log is not a transcript.
+                        log!("speech to text took {} ms", started.elapsed().as_millis());
+                        crate::debug!("heard: {text}");
+                        if let Some(done) = ended.and_then(|said| said.live) {
+                            let said = self.made_out(&text, of.voiced_ms, None);
+                            if let Some(fate) = self.on_live(said, &done, started).await {
+                                break 'made Some(Settled::Fate(fate));
+                            }
                         }
-                    };
-                    // Never the words themselves, unless debugging was asked
-                    // for: the log is not a transcript.
-                    log!("speech to text took {} ms", started.elapsed().as_millis());
-                    crate::debug!("heard: {text}");
-                    if let Some((_, voiced_ms)) = second_look.take_if(|(of, _)| *of == of_take)
-                        && self.on_live(&text, voiced_ms, started).await
-                    {
-                        continue;
-                    }
-                    // A risky action is waiting: yes or no answers it.
-                    let waiting = self.ctx.pending_confirm.lock().unwrap().is_some();
-                    let answer = waiting.then(|| stt::spoken_answer(&text)).flatten();
-                    let call = self.call_word();
-                    let request = stt::addressed(&text, &call)
-                        .filter(|request| agent::normalize(request).len() >= 2);
-                    // The computer's own sound, back through the
-                    // loudspeakers, is neither a request nor the user, and
-                    // a "yes" in a video allows nothing. What was said to
-                    // Gesit by name is taken at its word.
-                    if self.hears_computer()
-                        && (answer.is_some() || request.is_none() || call.is_empty())
-                        && self.is_echo(&text).await
-                    {
-                        self.rest_bar();
-                        continue;
-                    }
-                    if let Some(yes) = answer {
-                        self.answer(yes);
-                        self.refresh_tray().await;
-                        continue;
-                    }
-                    if agent::normalize(&text).len() < 2 {
-                        self.rest_bar();
-                        continue;
-                    }
-                    // Noise, or talk that was not for Gesit: the bar goes
-                    // back to what it was showing. In a meeting the talk is
-                    // what is being written down.
-                    let Some(text) = request else {
-                        if self.ctx.in_meeting.load(Ordering::Relaxed) {
-                            if confirmed {
-                                self.on_heard(Who::Mic, &text);
+                        // A risky action is waiting: yes or no answers it.
+                        let waiting = self.ctx.pending_confirm.lock().unwrap().is_some();
+                        let answer = waiting.then(|| stt::spoken_answer(&text)).flatten();
+                        let call = self.call_word();
+                        let request = stt::addressed(&text, &call)
+                            .filter(|request| agent::normalize(request).len() >= 2);
+                        // The computer's own sound, back through the
+                        // loudspeakers, is neither a request nor the user, and
+                        // a "yes" in a video allows nothing. What was said to
+                        // Gesit by name is taken at its word.
+                        if self.hears_computer()
+                            && (answer.is_some() || request.is_none() || call.is_empty())
+                            && self.is_echo(&text).await
+                        {
+                            self.rest_bar();
+                            break 'made Some(Settled::Fate(Fate::Echo));
+                        }
+                        if let Some(yes) = answer {
+                            self.answer(yes);
+                            self.refresh_tray().await;
+                            break 'made Some(Settled::Fate(Fate::Answer));
+                        }
+                        if agent::normalize(&text).len() < 2 {
+                            self.rest_bar();
+                            break 'made Some(Settled::Fate(Fate::Nothing));
+                        }
+                        // Talk that was not for Gesit: the bar goes back to
+                        // what it was showing. In a meeting the talk is what
+                        // is being written down.
+                        let Some(request) = request else {
+                            self.rest_bar();
+                            break 'made Some(if self.ctx.in_meeting.load(Ordering::Relaxed) {
+                                Settled::Talk(text)
                             } else {
-                                unsaid = Some(text);
-                            }
+                                Settled::Fate(Fate::NotCalled)
+                            });
+                        };
+                        // A command that worked in this window before is done
+                        // now, and one that says stop stops at once: neither
+                        // waits for the longer silence.
+                        if !waiting && self.recall(&request, of.voiced_ms, started).await {
+                            // As with any live command, what follows is
+                            // something new.
+                            taken.fetch_max(of.end, Ordering::Relaxed);
+                            tell(of.ms, Fate::Live);
+                            break 'made Some(Settled::Told);
                         }
-                        self.rest_bar();
-                        continue;
+                        if self.occupied() && stops(&request) {
+                            self.stop_all().await;
+                            self.overlay.hide();
+                            self.refresh_tray().await;
+                            break 'made Some(Settled::Fate(Fate::Stopped));
+                        }
+                        if confirmed {
+                            break 'made Some(Settled::Fate(self.take_request(request).await));
+                        }
+                        match self.guess(request).await {
+                            Ok(started) => {
+                                speculative = Some(started);
+                                None
+                            }
+                            Err(request) => Some(Settled::Request(request)),
+                        }
                     };
-                    self.overlay.say(Scene::Heard, Caption::new(text.as_str()));
-                    let input = TaskInput {
-                        text,
-                        attachments: Vec::new(),
-                        use_screen: true,
-                        spoken: true,
-                    };
-                    if confirmed {
-                        self.start_task(input, Gate::Go, None).await;
-                    } else {
-                        let (generation, gate) = self.start_task(input, Gate::Pending, None).await;
-                        speculative = Some((generation, gate));
+                    match outcome {
+                        outcome if !confirmed => settled = outcome,
+                        Some(Settled::Fate(fate)) => tell(of.ms, fate),
+                        Some(Settled::Talk(text)) => {
+                            self.on_heard(Who::Mic, &text);
+                            tell(of.ms, Fate::Written);
+                        }
+                        // Taken or kept above.
+                        Some(Settled::Told | Settled::Request(_)) | None => {}
                     }
                 }
             }
             match takes.next() {
-                Next::Try(clip) => {
-                    let words = self.ctx.live().map(|live| live.hint());
-                    let (stt, voice, live_tx) = (stt.clone(), voice.clone(), live_tx.clone());
-                    tokio::spawn(async move {
-                        let started = Instant::now();
-                        let how = How {
-                            words: words.as_deref(),
-                            ..How::plain(Side::Microphone)
-                        };
-                        let voiced_ms = clip.voiced_ms();
-                        let text = stt.transcribe(&voice, clip.audio, how).await;
-                        let _ = live_tx.send((clip.end, voiced_ms, started, text));
-                    });
-                }
-                // No live command, but something was said: a request.
+                Next::Try(clip) => look_through(clip, false),
+                Next::Look(clip) => look_through(clip, true),
+                // No live command, but something was said: a request. It was
+                // looked through with the words to expect already, so this
+                // time it is heard without them, as any sentence is.
                 Next::Over(Some(clip)) => {
                     take += 1;
-                    unsaid = None;
-                    second_look = Some((take, clip.voiced_ms()));
+                    settled = None;
+                    (acted, told) = (false, false);
+                    awaiting.push(Utterance {
+                        take,
+                        length: Length::of(&clip),
+                        live: Some(clip.done),
+                    });
                     send_to_stt(take, clip.audio);
-                    ended_take = Some(take);
                     self.overlay.scene(Scene::Transcribing);
                 }
-                Next::Over(None) => self.rest_bar(),
+                Next::Over(None) => {
+                    if !told {
+                        tell(length.ms, if acted { Fate::Live } else { Fate::Short });
+                    }
+                    (acted, told) = (false, false);
+                    self.rest_bar();
+                }
                 Next::Wait => {}
             }
         }
     }
 
-    /// Does at once what was said, if it was a live command. False when it
-    /// was anything else.
-    async fn on_live(&self, text: &str, voiced_ms: u64, started: Instant) -> bool {
-        let Some(live) = self.ctx.live() else {
-            return false;
-        };
+    /// What was said to somebody waiting for live commands. None when none
+    /// are on, when it was something else, or when the computer said it.
+    /// `again` is how many commands it was before it was asked for again.
+    fn made_out(&self, text: &str, voiced_ms: u64, again: Option<usize>) -> Option<Said> {
+        let live = self.ctx.live()?;
         crate::debug!("heard, with live commands on: {text}");
-        let Some(said) = live.read(text, voiced_ms) else {
-            return false;
-        };
         // The computer's own voice out of the loudspeakers. Not waited for,
         // as it is for a request: that would be too late for a game.
-        if self.hears_computer() && self.ctx.heard.lock().unwrap().is_echo(text) {
-            return false;
+        let read = live
+            .read_counted(text, voiced_ms)
+            .filter(|_| !(self.hears_computer() && self.ctx.heard.lock().unwrap().is_echo(text)));
+        let (taken, heard) = match &read {
+            Some((Said::Commands(commands), heard)) => (commands.len(), *heard),
+            Some((Said::TooMany, heard)) => (0, *heard),
+            Some((Said::Stop, _)) => (1, 1),
+            None => (0, 0),
+        };
+        if again.is_some() || taken < heard {
+            let heard = again.unwrap_or(heard);
+            log!("{}", doubted_line(heard, voiced_ms, again.is_some(), taken));
         }
-        let commands = match said {
+        read.map(|(said, _)| said)
+    }
+
+    /// Does at once what was said, if it was a live command, also while a
+    /// request runs. Those in `done` were carried out while the user was
+    /// still speaking. None when it was anything else.
+    async fn on_live(&self, said: Option<Said>, done: &[String], started: Instant) -> Option<Fate> {
+        match said? {
             Said::Stop => {
                 self.ctx.set_live(None);
+                if self.occupied() {
+                    self.stop_all().await;
+                }
                 self.ctx.let_go().await;
                 self.overlay
                     .say(Scene::Hint, Caption::new("Live commands are off."));
-                return true;
+                Some(Fate::LiveOff)
             }
-            Said::Commands(commands) => commands,
-        };
-        let mut done: Vec<String> = Vec::new();
-        for (word, action) in &commands {
+            Said::Commands(commands) => {
+                let rest = &commands[after_done(done, &commands)..];
+                let acted = rest.is_empty() || self.act_on(rest, started).await > 0;
+                acted.then_some(Fate::Live)
+            }
+            // No request either: the model is not to make sense of it.
+            Said::TooMany => {
+                self.rest_bar();
+                Some(thrown_away(done))
+            }
+        }
+    }
+
+    /// Carries out live commands, one after the other. Returns how many are
+    /// done with. One that needs a yes first is not, nor what follows it.
+    async fn act_on(&self, commands: &[(String, Action)], started: Instant) -> usize {
+        let mut done: Vec<&str> = Vec::new();
+        for (word, action) in commands {
             if !done.is_empty() {
                 // Two presses in one frame of a game would count as one.
                 tokio::time::sleep(Duration::from_millis(40)).await;
             }
             match agent::act_live(&self.ctx, action).await {
-                Ok(true) => done.push(word.clone()),
-                // It needs a yes first: the model takes it from here,
-                // unless part of it has been done already.
+                Ok(true) => done.push(word),
                 Ok(false) => break,
                 Err(e) => {
                     let text = format!("{e:#}");
                     log!("a live command failed: {text}");
                     self.overlay.say(Scene::Error, Caption::new(text.as_str()));
-                    return true;
+                    return commands.len();
                 }
             }
         }
-        if done.is_empty() {
+        if !done.is_empty() {
+            log!(
+                "{} live command(s), {} ms after it was said",
+                done.len(),
+                started.elapsed().as_millis()
+            );
+            self.overlay.say(Scene::Hint, Caption::new(done.join(", ")));
+        }
+        done.len()
+    }
+
+    /// Does a short command at once when it belongs to live commands that
+    /// were used in the window in front before, and turns those on again.
+    async fn recall(&self, text: &str, voiced_ms: u64, started: Instant) -> bool {
+        if self.ctx.in_meeting.load(Ordering::Relaxed)
+            || agent::normalize(text).split(' ').count() > prepared::MOST_WORDS
+            || self.ctx.live().is_some()
+            || !self.ctx.shelf.lock().unwrap().knows(text, voiced_ms)
+        {
             return false;
         }
-        log!(
-            "{} live command(s), {} ms after the pause",
-            done.len(),
-            started.elapsed().as_millis()
-        );
-        self.overlay.say(Scene::Hint, Caption::new(done.join(", ")));
+        let Some(front) = crate::front::front().await else {
+            return false;
+        };
+        let found = self.ctx.shelf.lock().unwrap().find(text, voiced_ms, &front);
+        let Some((live, commands)) = found else {
+            return false;
+        };
+        if self.act_on(&commands, started).await == 0 {
+            return false;
+        }
+        self.ctx.set_live(Some(live));
         true
     }
 
@@ -2315,7 +2817,7 @@ impl Daemon {
             }
             Request::Stop => {
                 self.ctx.set_live(None);
-                self.stop().await;
+                self.stop_all().await;
                 self.overlay.hide();
                 self.refresh_tray().await;
                 Reply::Done("stopped".into())
@@ -2515,6 +3017,16 @@ impl Daemon {
     }
 }
 
+/// A spoken request, as a task.
+fn spoken(text: String) -> TaskInput {
+    TaskInput {
+        text,
+        attachments: Vec::new(),
+        use_screen: true,
+        spoken: true,
+    }
+}
+
 /// How the screen is shared, for the log and the status.
 fn shared_as(desktop: &Desktop) -> String {
     let (width, height) = desktop.image();
@@ -2577,7 +3089,73 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[cfg(test)]
 mod tests {
-    use super::{screen_list, spoken_outcome};
+    use super::{
+        Fate, MOST_WAITING, doubted_line, heard_line, keep_waiting, screen_list, spoken_outcome,
+        stops,
+    };
+
+    #[test]
+    fn the_log_says_how_long_and_what_became_of_it() {
+        assert_eq!(heard_line(1234, Fate::Live), "heard 1.2 s: live command");
+        assert_eq!(
+            doubted_line(8, 1100, true, 2),
+            "8 words heard in 1.1 s: asked again without the expected words, taken as 2"
+        );
+        // One word echoed is not asked again.
+        assert_eq!(
+            doubted_line(8, 1400, false, 1),
+            "8 words heard in 1.4 s: taken as 1"
+        );
+        assert_eq!(
+            heard_line(800, Fate::Sent),
+            "heard 0.8 s: sent to the model"
+        );
+        assert_eq!(heard_line(40, Fate::Short), "heard 0.0 s: too short");
+        assert_eq!(
+            heard_line(1100, Fate::Waiting),
+            "heard 1.1 s: waiting behind the running request"
+        );
+    }
+
+    #[test]
+    fn the_oldest_of_too_many_waiting_requests_makes_room() {
+        let mut waiting = std::collections::VecDeque::new();
+        for n in 0..MOST_WAITING {
+            assert_eq!(keep_waiting(&mut waiting, n.to_string()), None);
+        }
+        assert_eq!(
+            keep_waiting(&mut waiting, "new".into()).as_deref(),
+            Some("0")
+        );
+        assert_eq!(waiting.len(), MOST_WAITING);
+        assert_eq!(waiting.back().map(String::as_str), Some("new"));
+    }
+
+    #[test]
+    fn only_a_plain_stop_stops_the_running_request() {
+        for text in [
+            "Stop.",
+            "stop it",
+            "Cancel that, please",
+            "never mind",
+            "Batalkan",
+            "berhenti dulu dong",
+            "stop, stop!",
+        ] {
+            assert!(stops(text), "{text}");
+        }
+        for text in [
+            "stop the music",
+            "cancel my meeting",
+            "batalkan pesanan",
+            "don't stop",
+            "never mind the door",
+            "right",
+            "",
+        ] {
+            assert!(!stops(text), "{text}");
+        }
+    }
 
     #[test]
     fn the_screens_are_listed_with_the_one_in_use() {

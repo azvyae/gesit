@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::frames::Zone;
 use crate::pad::Wish;
@@ -26,7 +26,7 @@ const LONGEST_TURN: f64 = 5_000.0;
 /// Between two steps of a turn.
 pub const TURN_PAUSE: Duration = Duration::from_millis(4);
 
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Button {
     Left,
@@ -34,7 +34,7 @@ pub enum Button {
     Middle,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Action {
     Click {
@@ -166,6 +166,13 @@ pub enum Action {
     Live {
         #[serde(default)]
         words: std::collections::BTreeMap<String, crate::live::Does>,
+        /// The application or game they are for, so that they can be used
+        /// again when it is next in front.
+        #[serde(default, rename = "for")]
+        app: Option<String>,
+        /// The user did not ask for them: the model expects them.
+        #[serde(default)]
+        prepared: bool,
     },
 }
 
@@ -185,6 +192,32 @@ impl Action {
                 | Action::Turn { .. }
                 | Action::Pad(_)
         )
+    }
+
+    /// Presses something and needs no place on the screen to do it: right
+    /// wherever the window stands, also the next time.
+    pub fn only_presses(&self) -> bool {
+        matches!(
+            self,
+            Action::Key { .. }
+                | Action::Hold { .. }
+                | Action::Release { .. }
+                | Action::Turn { .. }
+                | Action::Pad(_)
+        )
+    }
+
+    /// Presses keys that bring up something to be looked at before the next
+    /// step: the launcher, the overview, another window, a terminal.
+    pub fn opens_something(&self) -> bool {
+        let Action::Key { keys, .. } = self else {
+            return false;
+        };
+        let keys = keys.to_lowercase();
+        let parts: Vec<&str> = keys.split('+').map(str::trim).collect();
+        let has = |names: &[&str]| parts.iter().any(|part| names.contains(part));
+        has(&["super", "meta", "win", "windows", "cmd", "command"])
+            || (has(&["alt", "option"]) && has(&["tab", "t"]))
     }
 
     /// A short human description, used when asking for approval.
@@ -245,8 +278,8 @@ impl Action {
             }
             Action::Forget { text } => format!("forget \"{}\"", shorten(text, 60)),
             Action::Set { what, to } => format!("set {what} to \"{}\"", shorten(to, 40)),
-            Action::Live { words } if words.is_empty() => "end live commands".into(),
-            Action::Live { words } => match crate::live::Live::new(words) {
+            Action::Live { words, .. } if words.is_empty() => "end live commands".into(),
+            Action::Live { words, .. } => match crate::live::Live::new(words) {
                 Ok(live) => format!("act on these words at once: {}", live.describe()),
                 Err(_) => "act on words at once".into(),
             },
@@ -430,7 +463,7 @@ struct Call {
 }
 
 /// Fields that are words even when they look like a number or a flag.
-const WORDS: [&str; 6] = ["do", "text", "keys", "button", "press", "why"];
+const WORDS: [&str; 7] = ["do", "text", "keys", "button", "press", "why", "for"];
 
 /// The tag that starts at the beginning of `text`: its name, with a leading
 /// slash for a closing tag, what else stands inside the brackets, and its
@@ -926,7 +959,9 @@ mod tests {
                 "<invoke name=\"live\"><parameter name=\"words\">{\"up\":\"up\"}</parameter></invoke>"
             ),
             vec![Action::Live {
-                words: [("up".to_string(), crate::live::Does::Keys("up".into()))].into()
+                words: [("up".to_string(), crate::live::Does::Keys("up".into()))].into(),
+                app: None,
+                prepared: false,
             }]
         );
         let risky = unwrapped(
@@ -942,6 +977,47 @@ mod tests {
             ),
             vec![Action::Look]
         );
+    }
+
+    #[test]
+    fn prepared_live_commands_say_what_they_are_for() {
+        assert_eq!(
+            steps(r#"{"do":"live","words":{"up":"up"},"for":"2048","prepared":true}"#),
+            vec![Action::Live {
+                words: [("up".to_string(), crate::live::Does::Keys("up".into()))].into(),
+                app: Some("2048".into()),
+                prepared: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_press_is_told_from_what_needs_a_place_or_a_look() {
+        let one = |line: &str| steps(line).remove(0);
+        for line in [
+            r#"{"do":"key","keys":"right"}"#,
+            r#"{"do":"hold","keys":"w"}"#,
+            r#"{"do":"release"}"#,
+            r#"{"do":"turn","dx":240,"dy":0}"#,
+        ] {
+            assert!(one(line).only_presses(), "{line}");
+            assert!(!one(line).opens_something(), "{line}");
+        }
+        for line in [
+            r#"{"do":"click","x":1,"y":2}"#,
+            r#"{"do":"type","text":"a"}"#,
+            r#"{"do":"look"}"#,
+        ] {
+            assert!(!one(line).only_presses(), "{line}");
+        }
+        for keys in ["super", "Super+d", "alt+tab", "ctrl+alt+t", "cmd+space"] {
+            let line = format!(r#"{{"do":"key","keys":"{keys}"}}"#);
+            assert!(one(&line).opens_something(), "{keys}");
+        }
+        for keys in ["ctrl+t", "alt+left", "t", "tab"] {
+            let line = format!(r#"{{"do":"key","keys":"{keys}"}}"#);
+            assert!(!one(&line).opens_something(), "{keys}");
+        }
     }
 
     #[test]

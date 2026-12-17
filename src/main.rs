@@ -41,14 +41,17 @@ pub(crate) use debug;
 
 mod actions;
 mod agent;
+mod cohere;
 mod config;
 mod context;
+mod crisp;
 mod daemon;
 #[cfg(target_os = "linux")]
 mod desktop;
 #[cfg(not(target_os = "linux"))]
 #[path = "desktop_native.rs"]
 mod desktop;
+mod echo;
 mod edit;
 mod frames;
 mod front;
@@ -70,6 +73,7 @@ mod overlay;
 mod pad;
 mod parakeet;
 mod pipe;
+mod prepared;
 mod private;
 mod prompt;
 mod providers;
@@ -77,11 +81,13 @@ mod qwen;
 #[cfg(any(not(target_os = "linux"), test))]
 mod resample;
 mod risk;
+mod sense;
 mod session;
 mod setup;
 mod sidecar;
 mod stt;
 mod tray;
+mod update;
 mod voice;
 mod wishes;
 
@@ -137,20 +143,28 @@ Usage:
   gesit status              show what Gesit is doing
   gesit daemon              run in the foreground (normally started for you)
   gesit quit                stop the daemon
-  gesit setup [--autostart | --no-autostart] [--qwen | --qwen-1.7b | --parakeet]
+  gesit setup [--autostart | --no-autostart]
+              [--qwen | --qwen-1.7b | --parakeet | --cohere | --cohere-2b]
                             write a config, add Gesit to the application menu and
                             fetch the speech model; the flags turn starting at
                             login on or off; --qwen downloads Qwen3-ASR 0.6B
                             (1 GB), --qwen-1.7b the larger model (2.5 GB),
-                            --parakeet downloads Parakeet (English, 450 MB), and
-                            makes it the speech engine
+                            --parakeet downloads Parakeet (English, 450 MB),
+                            --cohere Cohere Transcribe Nano (14 languages, not
+                            Indonesian, 550 MB), --cohere-2b its larger model
+                            (1.5 GB), and makes it the speech engine
   gesit setup --pad         say what the game controller needs on this computer
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
                             the desktop ask again which ones to share
   gesit doctor              check that everything Gesit needs is here
+  gesit update              look whether there is a newer Gesit, and newer
+                            versions of the AI apps on this computer; it says
+                            so and installs nothing. Gesit never looks by itself
   gesit transcribe <file.wav>   hear a 16 kHz mono WAV as the microphone would be
                             heard, and print each request with its timing;
-                            --words up,down looks for live commands instead
+                            --words up,down looks for live commands instead;
+                            --detector level|neural and --smart-turn try the
+                            two models of the voice settings on it
 ";
 
 /// What the command line asked for.
@@ -184,6 +198,8 @@ enum Command {
     /// Plays the on-screen bar's moments on the real screen.
     OverlayDemo,
     Doctor,
+    /// Looks for newer versions, and only says what it found.
+    Update,
     /// The tool an agent reaches the desktop with, for one request.
     Hands {
         token: String,
@@ -192,6 +208,10 @@ enum Command {
         file: String,
         /// Live commands to look for in it.
         words: Option<String>,
+        /// Instead of the one in the settings.
+        detector: Option<config::Detector>,
+        /// Also when the settings have it off.
+        smart_turn: bool,
     },
     Send {
         request: Request,
@@ -275,26 +295,54 @@ fn parse_args(args: &[String]) -> Result<Command> {
                     "--qwen" => engine = Some(setup::Download::Qwen(config::QwenSize::Small)),
                     "--qwen-1.7b" => engine = Some(setup::Download::Qwen(config::QwenSize::Large)),
                     "--parakeet" => engine = Some(setup::Download::Parakeet),
+                    "--cohere" => engine = Some(setup::Download::Cohere(config::CohereSize::Nano)),
+                    "--cohere-2b" => {
+                        engine = Some(setup::Download::Cohere(config::CohereSize::Large));
+                    }
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --qwen, --qwen-1.7b or --parakeet, or --pad by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart, --qwen, --qwen-1.7b, --parakeet, --cohere or --cohere-2b, or --pad by itself, not \"{other}\""
                     ),
                 }
             }
             Ok(Command::Setup { autostart, engine })
         }
         "doctor" => Ok(Command::Doctor),
-        "transcribe" => Ok(Command::Transcribe {
-            file: rest.first().context("transcribe needs a WAV file")?.clone(),
-            words: match rest.get(1).map(String::as_str) {
-                None => None,
-                Some("--words") => Some(
-                    rest.get(2)
-                        .context("--words needs words, with commas between them")?
-                        .clone(),
-                ),
-                Some(other) => bail!("transcribe does not know \"{other}\""),
-            },
-        }),
+        "update" if rest.is_empty() => Ok(Command::Update),
+        "update" => bail!("update takes nothing: it only looks, and installs nothing"),
+        "transcribe" => {
+            let mut rest = rest.iter();
+            let file = rest.next().context("transcribe needs a WAV file")?.clone();
+            let (mut words, mut detector, mut smart_turn) = (None, None, false);
+            while let Some(flag) = rest.next() {
+                match flag.as_str() {
+                    "--words" => {
+                        words = Some(
+                            rest.next()
+                                .context("--words needs words, with commas between them")?
+                                .clone(),
+                        );
+                    }
+                    "--detector" => {
+                        detector = Some(match rest.next().map(String::as_str) {
+                            Some("level") => config::Detector::Level,
+                            Some("neural") => config::Detector::Neural,
+                            _ => bail!("--detector takes level or neural"),
+                        });
+                    }
+                    "--smart-turn" => smart_turn = true,
+                    other => bail!("transcribe does not know \"{other}\""),
+                }
+            }
+            if words.is_some() && (detector.is_some() || smart_turn) {
+                bail!("--words goes by itself: live commands have their own pauses");
+            }
+            Ok(Command::Transcribe {
+                file,
+                words,
+                detector,
+                smart_turn,
+            })
+        }
         "screens" => match rest {
             [] => send(Request::Screens { reshare: false }),
             [flag] if flag == "--reshare" => send(Request::Screens { reshare: true }),
@@ -403,16 +451,24 @@ fn launch(background: bool) -> Result<()> {
 /// Checks voice without a microphone: runs a recording through the same
 /// speech detection and speech to text the microphone goes through, and
 /// prints each request it would have heard, with how long the text took.
-fn transcribe(file: &str, words: Option<&str>) -> Result<()> {
-    use voice::{FRAME, SAMPLE_RATE, Vad, VadEvent};
+fn transcribe(
+    file: &str,
+    words: Option<&str>,
+    detector: Option<config::Detector>,
+    smart_turn: bool,
+) -> Result<()> {
+    use voice::{SAMPLE_RATE, Vad};
 
     let config = config::Config::load()?;
     let fast = config.voice.pace == config::Pace::Fast;
-    let voice = config.voice;
+    let mut voice = config.voice;
+    voice.detector = detector.unwrap_or(voice.detector);
+    voice.smart_turn |= smart_turn;
     let bytes = std::fs::read(file).with_context(|| format!("could not read {file}"))?;
     let mut samples = voice::parse_wav(&bytes)?;
-    // Enough silence for the last utterance to count as finished.
-    samples.resize(samples.len() + 2 * SAMPLE_RATE as usize, 0);
+    // Enough silence for the last utterance to count as finished, also when
+    // Smart Turn has more of it waited for.
+    samples.resize(samples.len() + 4 * SAMPLE_RATE as usize, 0);
     if let Some(words) = words {
         return live_words(&voice, &samples, words);
     }
@@ -420,52 +476,70 @@ fn transcribe(file: &str, words: Option<&str>) -> Result<()> {
     if fast {
         vad.set_manner(voice::Manner::Fast);
     }
-    let utterances: Vec<Vec<i16>> = samples
-        .as_chunks::<FRAME>()
-        .0
-        .iter()
-        .filter_map(|frame| match vad.feed(frame) {
-            Some(VadEvent::Ended { audio, .. }) => Some(audio),
-            _ => None,
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let http = providers::http_client()?;
+    // A model that does not work ends this, where the microphone would go
+    // on without it: it is the models that are being tried.
+    let neural = voice.detector == config::Detector::Neural;
+    let mut hearer = neural
+        .then(|| sense::open_hearer(&runtime.block_on(sense::fetch(&http, &sense::HEARER))?))
+        .transpose()?;
+    let mut turn = voice
+        .smart_turn
+        .then(|| {
+            let turn = sense::Turn::open(&runtime.block_on(sense::fetch(&http, &sense::TURN))?)?;
+            anyhow::Ok(move |audio: &[i16]| turn.finished(audio))
         })
-        .collect();
+        .transpose()?;
+    if voice.smart_turn && !voice.speculate {
+        eprintln!("voice.speculate is off: without its short pause Smart Turn is never asked");
+    }
+    let utterances = sense::cut(
+        &mut vad,
+        &samples,
+        hearer.as_mut().map(|model| model as sense::Ask),
+        turn.as_mut().map(|model| model as sense::Ask),
+        |line| eprintln!("{line}"),
+    )?;
     if utterances.is_empty() {
+        if neural {
+            bail!("no voice found in {file}");
+        }
         bail!("no speech found in {file} (voice.threshold decides what counts as speech)");
     }
 
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()?
-        .block_on(async {
-            let http = providers::http_client()?;
-            let loading = Instant::now();
-            let engine = stt::Stt::open(&voice, &http, false, |_| {
-                eprintln!("Downloading the speech model, once...");
-            })
-            .await?;
-            eprintln!(
-                "speech to text: {}, ready after {} ms",
-                engine.label(),
-                loading.elapsed().as_millis()
-            );
-            let how = stt::How {
-                fast,
-                ..stt::How::plain(stt::Side::Microphone)
-            };
-            for (number, audio) in utterances.into_iter().enumerate() {
-                let seconds = audio.len() as f64 / SAMPLE_RATE as f64;
-                let started = Instant::now();
-                let text = engine.transcribe(&voice, audio, how).await?;
-                eprintln!(
-                    "utterance {}: {seconds:.1} s of audio, text after {} ms",
-                    number + 1,
-                    started.elapsed().as_millis()
-                );
-                println!("{text}");
-            }
-            Ok(())
+    runtime.block_on(async {
+        let loading = Instant::now();
+        let engine = stt::Stt::open(&voice, &http, false, |_| {
+            eprintln!("Downloading the speech model, once...");
         })
+        .await?;
+        eprintln!(
+            "speech to text: {}, ready after {} ms",
+            engine.label(),
+            loading.elapsed().as_millis()
+        );
+        let how = stt::How {
+            fast,
+            ..stt::How::plain(stt::Side::Microphone)
+        };
+        for (number, said) in utterances.into_iter().enumerate() {
+            let (from, to) = (sense::seconds(said.from), sense::seconds(said.to));
+            let started = Instant::now();
+            let text = engine.transcribe(&voice, said.audio, how).await?;
+            eprintln!(
+                "utterance {}: {:.1} s of audio, {from:.2} to {to:.2} s, text after {} ms",
+                number + 1,
+                to - from,
+                started.elapsed().as_millis()
+            );
+            println!("{text}");
+        }
+        Ok(())
+    })
 }
 
 /// The same for live commands: prints each word that would have been acted
@@ -479,11 +553,6 @@ fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()>
         .map(|word| (word.trim().to_string(), Does::Keys("space".into())))
         .collect();
     let live = Live::new(&words)?;
-    let hint = live.hint();
-    let how = stt::How {
-        words: Some(&hint),
-        ..stt::How::plain(stt::Side::Microphone)
-    };
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -503,7 +572,20 @@ fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()>
                 let at =
                     clip.voiced.last().copied().unwrap_or(clip.end) as f64 / SAMPLE_RATE as f64;
                 let started = Instant::now();
-                let text = engine.transcribe(voice, clip.audio, how).await?;
+                let (text, again) = live::transcript(&live, voiced, |words| {
+                    let (engine, audio) = (&engine, clip.audio.clone());
+                    async move {
+                        let how = stt::How {
+                            words: words.as_deref(),
+                            ..stt::How::plain(stt::Side::Microphone)
+                        };
+                        engine.transcribe(voice, audio, how).await
+                    }
+                })
+                .await?;
+                if let Some(heard) = again {
+                    println!("{at:.2} {heard} words, asked again without the expected ones");
+                }
                 let took = started.elapsed().as_millis();
                 match live.read(&text, voiced) {
                     Some(Said::Commands(hits)) => {
@@ -512,6 +594,10 @@ fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()>
                         println!("{at:.2} {} ({took} ms)", hits.join(" "));
                     }
                     Some(Said::Stop) => println!("{at:.2} stop ({took} ms)"),
+                    Some(Said::TooMany) => {
+                        vad.consume(clip.end);
+                        println!("{at:.2} - too many words, none taken ({took} ms)");
+                    }
                     None => println!("{at:.2} - heard \"{text}\" ({took} ms)"),
                 }
             }
@@ -651,13 +737,23 @@ fn run(command: Command) -> Result<ExitCode> {
             );
             overlay::demo(edge, theme)?;
         }
-        Command::Transcribe { file, words } => transcribe(&file, words.as_deref())?,
+        Command::Transcribe {
+            file,
+            words,
+            detector,
+            smart_turn,
+        } => transcribe(&file, words.as_deref(), detector, smart_turn)?,
         Command::Hands { token } => hands::serve(&token)?,
         Command::Doctor => {
-            if !setup::doctor() {
+            let all_required = setup::doctor();
+            if let Ok(config) = config::Config::load() {
+                sense::doctor(&config.voice);
+            }
+            if !all_required {
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Update => update::command()?,
         Command::Daemon => {
             // Two workers: the daemon waits on I/O almost all the time.
             tokio::runtime::Builder::new_multi_thread()
@@ -825,9 +921,27 @@ mod tests {
                 engine: Some(setup::Download::Qwen(config::QwenSize::Large))
             }
         );
+        for (flag, size) in [
+            ("--cohere", config::CohereSize::Nano),
+            ("--cohere-2b", config::CohereSize::Large),
+        ] {
+            assert_eq!(
+                parse_args(&args(&format!("setup {flag}"))).unwrap(),
+                Command::Setup {
+                    autostart: None,
+                    engine: Some(setup::Download::Cohere(size))
+                }
+            );
+        }
         assert!(parse_args(&args("setup --everything")).is_err());
         assert_eq!(parse_args(&args("setup --pad")).unwrap(), Command::SetupPad);
         assert!(parse_args(&args("setup --pad --qwen")).is_err());
+    }
+
+    #[test]
+    fn looking_for_updates_takes_nothing() {
+        assert_eq!(parse_args(&args("update")).unwrap(), Command::Update);
+        assert!(parse_args(&args("update --install")).is_err());
     }
 
     #[test]
@@ -852,6 +966,8 @@ mod tests {
             Command::Transcribe {
                 file: "speech.wav".into(),
                 words: None,
+                detector: None,
+                smart_turn: false,
             }
         );
         assert_eq!(
@@ -859,8 +975,24 @@ mod tests {
             Command::Transcribe {
                 file: "speech.wav".into(),
                 words: Some("up,down".into()),
+                detector: None,
+                smart_turn: false,
             }
         );
+        assert_eq!(
+            parse_args(&args(
+                "transcribe speech.wav --smart-turn --detector neural"
+            ))
+            .unwrap(),
+            Command::Transcribe {
+                file: "speech.wav".into(),
+                words: None,
+                detector: Some(config::Detector::Neural),
+                smart_turn: true,
+            }
+        );
+        assert!(parse_args(&args("transcribe speech.wav --detector ears")).is_err());
+        assert!(parse_args(&args("transcribe speech.wav --words up --smart-turn")).is_err());
         assert!(parse_args(&args("transcribe")).is_err());
     }
 

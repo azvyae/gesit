@@ -71,6 +71,17 @@ impl OpenAi {
         }
     }
 
+    /// What the service says about its models. A key that is named and not
+    /// set is an error before anything is asked.
+    pub async fn models(&self) -> Result<Value> {
+        let mut request = self.http.get(self.url("models"));
+        if let Some(key) = self.key()? {
+            super::guard_key(&self.base_url)?;
+            request = request.bearer_auth(key);
+        }
+        super::model_list(request).await
+    }
+
     pub async fn prewarm(&self) {
         let _ = self.http.get(self.url("models")).send().await;
     }
