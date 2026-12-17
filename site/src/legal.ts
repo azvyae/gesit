@@ -59,8 +59,8 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "Kalau kamu pilih Gesit Cloud",
                     p: [
                         "Gesit Cloud itu layanan berbayar yang terpisah dan mati sampai kamu sendiri yang nyambungin. Sebelum disambungin, aplikasinya nunjukin dulu apa aja yang bakal dikirim dan nunggu kamu setuju.",
-                        "Sesudah itu, yang tertulis di bagian sebelumnya dikirim ke Gesit Cloud, lalu ke penyedia AI-nya. Gambar layar ikut kalau tugasnya perlu lihat layar. Suaramu sendiri tetap diubah jadi teks di komputermu. Waktu nyambungin, nama komputer dan sistemnya ikut dikirim.",
-                        "Komputermu nyimpen satu token buat tanda sambungannya, di file yang cuma bisa dibaca penggunamu. Akun, pembelian, dan lama penyimpanan data di sana diatur dokumen Gesit Cloud sendiri.",
+                        "Sesudah itu, yang tertulis di bagian sebelumnya dikirim ke Gesit Cloud, lalu ke penyedia AI-nya. Gambar layar ikut kalau tugasnya perlu lihat layar. Server Gesit Cloud nggak nyimpen isi kiriman itu. Suaramu sendiri tetap diubah jadi teks di komputermu. Waktu nyambungin, nama komputer dan sistemnya ikut dikirim.",
+                        "Komputermu nyimpen satu kunci akses buat sambungannya, di file yang cuma bisa dibaca penggunamu. Akun, pembelian, dan lama penyimpanan data di sana diatur dokumen Gesit Cloud sendiri.",
                     ],
                     links: [
                         {
@@ -161,7 +161,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Di folder Documents sampai kamu hapus",
                             ],
                             [
-                                "Kunci API dan token Gesit Cloud",
+                                "Kunci API dan kunci akses Gesit Cloud",
                                 "Komputermu",
                                 "Nyambung ke penyedia yang kamu atur",
                                 "Di file pengaturan sampai kamu hapus",
@@ -172,7 +172,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data di Gesit Cloud",
                     p: [
-                        "Kalau kamu milih Gesit Cloud, data yang di tabel tadi tertulis diolah AI pilihanmu dikirim ke server Gesit Cloud, lalu ke penyedia AI-nya. Gesit Cloud juga nyimpen akun, komputer yang tersambung, pembelian, dan sisa kreditmu.",
+                        "Kalau kamu milih Gesit Cloud, data yang di tabel tadi tertulis diolah AI pilihanmu dikirim ke server Gesit Cloud, lalu ke penyedia AI-nya. Server Gesit Cloud nggak nyimpen isinya. Yang disimpan di sana antara lain akun, komputer yang tersambung, pembelian, catatan pemakaian, dan kredit tersisa.",
                         "Rinciannya, termasuk berapa lama disimpan dan siapa aja penyedianya, ada di dokumen Gesit Cloud.",
                     ],
                     links: [
@@ -247,7 +247,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Pengamannya",
                     p: [
-                        "File pengaturan dan ingatan cuma bisa dibaca penggunamu. Kunci API dan token Gesit Cloud cuma dikirim lewat koneksi terenkripsi, kecuali ke komputer atau jaringanmu sendiri.",
+                        "File pengaturan dan ingatan cuma bisa dibaca penggunamu. Kunci API dan kunci akses Gesit Cloud cuma dikirim lewat koneksi terenkripsi, kecuali ke komputer atau jaringanmu sendiri.",
                         "File yang kelihatan berisi password atau kunci privat nggak dibaca. Langkah berisiko berhenti dan nunggu jawabanmu.",
                         "Nggak ada pengaman yang sempurna. Tutup dulu jendela yang rahasia sebelum minta tolong, karena gambar layarnya ikut dikirim.",
                     ],
@@ -287,7 +287,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Aplikasi gratis dan Gesit Cloud",
                     p: [
-                        "Aplikasinya gratis, kodenya terbuka, dan jalan tanpa akun. Gesit Cloud itu layanan berbayar yang terpisah buat yang nggak mau nyiapin AI sendiri. Kamu perlu akun di sana, beli kredit dengan sekali bayar, dan nggak ada langganan atau perpanjangan. Kodenya nggak termasuk yang dirilis dengan lisensi MIT.",
+                        "Aplikasinya gratis, kodenya terbuka, dan jalan tanpa akun. Gesit Cloud itu layanan berbayar yang terpisah buat yang nggak mau nyiapin AI sendiri. Kamu perlu akun di sana, beli kredit dengan sekali bayar, dan nggak ada langganan atau perpanjangan. Kreditnya nggak hangus. Kodenya nggak termasuk yang dirilis dengan lisensi MIT.",
+                        "Gesit Cloud buat yang umurnya minimal 18 tahun dan nggak ditawarin di Wilayah Ekonomi Eropa, Inggris Raya, dan Swiss. Aplikasi gratisnya bisa dipakai di mana aja.",
+                        "Pembelian kredit bisa dibatalin dalam 14 hari, dan harga kredit yang belum dipakai balik tanpa potongan. Tagihan yang salah atau pembelian yang nggak berfungsi dikembaliin penuh kapan aja.",
                         "Pembelian, kredit, dan pengembalian uang diatur dokumen Gesit Cloud. Kalau isinya beda dengan halaman ini soal Gesit Cloud, dokumen itu yang berlaku.",
                     ],
                     links: [
@@ -369,8 +371,8 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "If you choose Gesit Cloud",
                     p: [
                         "Gesit Cloud is a separate paid service, and it stays off until you connect it yourself. Before that, the app shows what will be sent and waits for you to agree.",
-                        "From then on, what the section above lists goes to Gesit Cloud and then to its AI provider. A picture of the screen goes along when the task has to see it. Your voice itself is still turned into text on your computer. Connecting also sends the computer's name and system.",
-                        "Your computer keeps one token for this connection, in a file that only your user can read. The account, purchases and how long data is kept there are covered by the documents of Gesit Cloud.",
+                        "From then on, what the section above lists goes to Gesit Cloud and then to its AI provider. A picture of the screen goes along when the task has to see it. The Gesit Cloud server does not store this content. Your voice itself is still turned into text on your computer. Connecting also sends the computer's name and system.",
+                        "Your computer keeps one access key for this connection, in a file that only your user can read. The account, purchases and how long data is kept there are covered by the documents of Gesit Cloud.",
                     ],
                     links: [
                         {
@@ -471,7 +473,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "In your Documents folder until you delete them",
                             ],
                             [
-                                "API keys and the Gesit Cloud token",
+                                "API keys and the Gesit Cloud access key",
                                 "Your computer",
                                 "Reaching the provider you set up",
                                 "In the settings files until you delete them",
@@ -482,7 +484,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data in Gesit Cloud",
                     p: [
-                        "If you choose Gesit Cloud, the data that the table above says is processed on the AI you pick goes to the Gesit Cloud server and then to its AI provider. Gesit Cloud also keeps your account, the computers you linked, your purchases and the credits you have left.",
+                        "If you choose Gesit Cloud, the data that the table above says is processed on the AI you pick goes to the Gesit Cloud server and then to its AI provider. The Gesit Cloud server does not store that content. What it does store includes your account, the computers you linked, your purchases, a record of usage and your credits left.",
                         "The details, such as how long it is kept and which providers are involved, are in the documents of Gesit Cloud.",
                     ],
                     links: [
@@ -557,7 +559,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "How it is protected",
                     p: [
-                        "Settings and memory can be read by your user only. API keys and the Gesit Cloud token are sent over encrypted connections, except to your own computer or network.",
+                        "Settings and memory can be read by your user only. API keys and the Gesit Cloud access key are sent over encrypted connections, except to your own computer or network.",
                         "Files that appear to hold passwords or private keys are not read. Risky steps stop and wait for your answer.",
                         "No protection is perfect. Close confidential windows before you ask for help, because the picture of the screen is sent along.",
                     ],
@@ -597,7 +599,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "The free app and Gesit Cloud",
                     p: [
-                        "The app is free, its code is open and it runs without an account. Gesit Cloud is a separate paid service for people who do not want to set up an AI. It needs an account, you buy credits with one payment, and there is no subscription or renewal. Its code is not part of what is released under the MIT license.",
+                        "The app is free, its code is open and it runs without an account. Gesit Cloud is a separate paid service for people who do not want to set up an AI. It needs an account, you buy credits with one payment, and there is no subscription or renewal. Credits do not expire. Its code is not part of what is released under the MIT license.",
+                        "Gesit Cloud is for people aged 18 and over, and it is not offered in the European Economic Area, the United Kingdom and Switzerland. The free app works everywhere.",
+                        "You can cancel a purchase of credits within 14 days and get the price of the unused credits back, without a fee. A wrong charge or a purchase that did not work is refunded in full at any time.",
                         "Purchases, credits and refunds are covered by the documents of Gesit Cloud. Where they differ from this page about Gesit Cloud, they apply.",
                     ],
                     links: [
