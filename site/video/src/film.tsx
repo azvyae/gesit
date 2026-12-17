@@ -12,6 +12,7 @@ import {
 import { icons } from "../../src/icons";
 import { director } from "./director";
 import { Host } from "./host";
+import { duck, type Part } from "./mix";
 import { fps, type Name, scenes, seconds, type Tongue, words } from "./script";
 
 // Blue and amber: the film sits on green pages and must stand out from them.
@@ -107,7 +108,7 @@ export const Win = ({
     children,
     style,
 }: {
-    title: string;
+    title: ReactNode;
     children?: ReactNode;
     style?: CSSProperties;
 }) => (
@@ -220,43 +221,119 @@ export const Centre = ({
 interface Scene {
     tongue: Tongue;
     length: number;
+    /** The frames at which words of the line are said (`cues` in script.ts). */
+    hits: readonly number[];
 }
 
-/** A dozen clicks: every press opens another window. */
-const Pain = ({ tongue, length }: Scene) => {
+/** A line of a chat: the user's at the right, the AI's at the left. */
+export const Bubble = ({
+    children,
+    frame,
+    at,
+    mine = false,
+    size = 40,
+}: {
+    children: ReactNode;
+    frame: number;
+    at: number;
+    mine?: boolean;
+    size?: number;
+}) =>
+    frame < at ? null : (
+        <div
+            style={{
+                background: mine ? held : mint,
+                borderRadius: 26,
+                fontSize: size,
+                fontWeight: 600,
+                justifySelf: mine ? "end" : "start",
+                lineHeight: 1.25,
+                padding: "20px 30px",
+                transform: `translateY(${(1 - land(frame, at, true)) * 50}px)`,
+                width: "fit-content",
+            }}
+        >
+            {children}
+        </div>
+    );
+
+/** The AI explains, and the clicking is left to the user: every press opens another window. */
+const Pain = ({ tongue, length, hits: [but = 0] }: Scene) => {
     const frame = useCurrentFrame();
     const w = words[tongue];
-    const first = 16;
-    const step = (length - first - 22) / w.windows.length;
-    const moments = w.windows.map((_, n) => Math.round(first + n * step));
+    const first = but - 16;
+    const gap = (length - first - 14) / w.windows.length;
+    const moments = w.windows.map((_, n) => Math.round(first + n * gap));
     const spot = (n: number) => ({
-        x: 150 + ((n * 397) % 1010),
-        y: 120 + ((n * 211) % 520),
+        x: 1130 + ((n * 173) % 340),
+        y: 70 + ((n * 211) % 560),
     });
     const count = moments.filter((at) => frame >= at).length;
     const to = Math.min(count, w.windows.length - 1);
     const from = Math.max(0, to - 1);
-    const start = count === 0 ? 0 : (moments[count - 1] ?? 0);
+    const start = count === 0 ? first - 22 : (moments[count - 1] ?? 0);
     const end = moments[to] ?? length;
-    const x = between(frame, start + 2, end - 2, spot(from).x, spot(to).x);
-    const y = between(frame, start + 2, end - 2, spot(from).y, spot(to).y);
+    const here = count === 0 ? { x: 700, y: 800 } : spot(from);
+    const x = between(frame, start + 1, end - 2, here.x, spot(to).x);
+    const y = between(frame, start + 1, end - 2, here.y, spot(to).y);
+    const told = 26;
+    const each = (first - told) / w.chat.steps.length;
     return (
         <AbsoluteFill style={{ background: ink }}>
+            <Win
+                style={{
+                    height: 900,
+                    left: 290,
+                    position: "absolute",
+                    top: 90,
+                    width: 800,
+                }}
+                title={w.chat.app}
+            >
+                <div style={{ display: "grid", gap: 34, padding: 36 }}>
+                    <Bubble at={0} frame={frame} mine>
+                        {w.chat.how}
+                    </Bubble>
+                    <Bubble at={told - 8} frame={frame} size={44}>
+                        {w.chat.steps.map((step, n) => {
+                            const at = Math.round(told + n * each);
+                            return (
+                                <div
+                                    key={step}
+                                    style={{
+                                        display: "flex",
+                                        gap: 22,
+                                        opacity: interpolate(
+                                            frame,
+                                            [at, at + 5],
+                                            [0, 1],
+                                            clamp,
+                                        ),
+                                        padding: "16px 0",
+                                    }}
+                                >
+                                    <b style={{ color: court }}>{n + 1}.</b>
+                                    {step}
+                                </div>
+                            );
+                        })}
+                    </Bubble>
+                </div>
+            </Win>
             {w.windows.map((title, n) => {
                 const at = moments[n] ?? 0;
                 if (frame < at) return null;
-                const grown = land(frame, at);
                 return (
                     <Win
-                        key={title}
+                        key={at}
                         style={{
                             border: `5px solid ${ink}`,
-                            height: 300,
+                            height: 280,
                             left: spot(n).x - 60,
                             position: "absolute",
                             top: spot(n).y - 40,
-                            transform: `scale(${0.6 + grown * 0.4})`,
-                            width: 520,
+                            transform: `scale(${0.6 + land(frame, at) * 0.4})`,
+                            width: 480,
                         }}
                         title={title}
                     >
@@ -266,7 +343,7 @@ const Pain = ({ tongue, length }: Scene) => {
                                     key={wide}
                                     style={{
                                         background:
-                                            wide === 64 ? held : "#cfe6dc",
+                                            wide === 64 ? held : "#cfdcf3",
                                         borderRadius: 8,
                                         height: 28,
                                         width: `${wide}%`,
@@ -277,34 +354,38 @@ const Pain = ({ tongue, length }: Scene) => {
                     </Win>
                 );
             })}
-            <Hand press={pressed(frame, moments)} x={x + 120} y={y + 90} />
-            <div
-                style={{
-                    ...heavy,
-                    alignItems: "baseline",
-                    background: held,
-                    bottom: 70,
-                    color: ink,
-                    display: "flex",
-                    fontSize: 72,
-                    gap: 22,
-                    padding: "18px 40px 22px",
-                    position: "absolute",
-                    right: 80,
-                    transform: `scale(${1 + pressed(frame, moments) * 0.05})`,
-                    transformOrigin: "100% 100%",
-                }}
-            >
-                <span
+            {frame >= first - 22 ? (
+                <Hand press={pressed(frame, moments)} x={x + 120} y={y + 90} />
+            ) : null}
+            {count > 0 ? (
+                <div
                     style={{
-                        fontSize: 130,
-                        fontVariantNumeric: "tabular-nums",
+                        ...heavy,
+                        alignItems: "baseline",
+                        background: held,
+                        bottom: 60,
+                        color: ink,
+                        display: "flex",
+                        fontSize: 72,
+                        gap: 22,
+                        padding: "18px 40px 22px",
+                        position: "absolute",
+                        right: 60,
+                        transform: `scale(${1 + pressed(frame, moments) * 0.05})`,
+                        transformOrigin: "100% 100%",
                     }}
                 >
-                    {count}
-                </span>
-                {w.clicks}
-            </div>
+                    <span
+                        style={{
+                            fontSize: 130,
+                            fontVariantNumeric: "tabular-nums",
+                        }}
+                    >
+                        {count}
+                    </span>
+                    {w.clicks}
+                </div>
+            ) : null}
         </AbsoluteFill>
     );
 };
@@ -330,111 +411,368 @@ export const Mark = ({ size, frame }: { size: number; frame: number }) => (
     </svg>
 );
 
-const Named = ({ tongue, length }: Scene) => {
+/** Hands, eyes and ears, drawn in strokes on a 24 grid. */
+const senses = [
+    () => (
+        <path
+            d="M8 12V5.5a1.7 1.7 0 0 1 3.4 0V11m0-1V3.7a1.7 1.7 0 0 1 3.4 0V11m0-5.3a1.7 1.7 0 0 1 3.4 0V15a7 7 0 0 1-7 7c-3 0-4.7-1.2-6.2-3.700L2.8 14.500a1.7 1.7 0 0 1 2.9-1.800L8 15.500V12"
+            key="hand"
+        />
+    ),
+    () => (
+        <g key="eye">
+            <path d="M1.5 12S5.3 5 12 5s10.5 7 10.5 7-3.8 7-10.5 7S1.5 12 1.5 12z" />
+            <circle cx="12" cy="12" fill={ink} r="3" />
+        </g>
+    ),
+    () => (
+        <path
+            d="M6 9a6 6 0 0 1 12 0c0 4.5-4 5-4 8.500a3.5 3.5 0 0 1-6.5 1.800M9.5 9.500a2.5 2.5 0 0 1 5 0c0 1.8-2 2-2 3.8"
+            key="ear"
+        />
+    ),
+];
+
+const Named = ({ tongue, hits }: Scene) => {
     const frame = useCurrentFrame();
-    const second = Math.round(length * 0.64);
     return (
-        <Centre style={{ background: court, gap: 40 }}>
+        <Centre style={{ background: court, gap: 90, paddingLeft: 190 }}>
             <div
                 style={{
                     alignItems: "center",
                     display: "flex",
-                    gap: 60,
+                    gap: 50,
                     transform: `translateY(${(1 - land(frame, 4)) * 160}px)`,
                 }}
             >
-                <Mark frame={frame} size={300} />
-                <span style={{ ...heavy, fontSize: 270 }}>Gesit</span>
+                <Mark frame={frame} size={270} />
+                <span style={{ ...heavy, fontSize: 250 }}>Gesit</span>
             </div>
-            <div
-                style={{
-                    ...heavy,
-                    color: held,
-                    fontSize: 92,
-                    opacity: frame >= second ? 1 : 0,
-                    transform: `translateY(${(1 - land(frame, second)) * 70}px)`,
-                }}
-            >
-                {words[tongue].say}
+            <div style={{ display: "flex", gap: 40 }}>
+                {words[tongue].gets.map((name, n) => {
+                    const at = hits[n] ?? 0;
+                    return (
+                        <div
+                            key={name}
+                            style={{
+                                ...heavy,
+                                alignItems: "center",
+                                background: held,
+                                borderRadius: 26,
+                                color: ink,
+                                display: "flex",
+                                fontSize: 66,
+                                gap: 24,
+                                opacity: frame >= at ? 1 : 0,
+                                padding: "34px 44px",
+                                transform: `translateY(${(1 - land(frame, at)) * 120}px)`,
+                            }}
+                        >
+                            <svg
+                                aria-hidden="true"
+                                fill="none"
+                                height={96}
+                                stroke={ink}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth={2}
+                                viewBox="0 0 24 24"
+                            >
+                                {senses[n]?.()}
+                            </svg>
+                            {name}
+                        </div>
+                    );
+                })}
             </div>
         </Centre>
     );
 };
 
-const Said = ({ tongue, length }: Scene) => {
+/** The order goes in where the user already talks to an AI. */
+const Said = ({ tongue, hits: [type = 0, say = 0, like = 0] }: Scene) => {
     const frame = useCurrentFrame();
-    const text = words[tongue].said;
-    const bars = Array.from({ length: 41 }, (_, n) => {
-        const near = 1 - Math.abs(n - 20) / 24;
-        const talk = interpolate(
-            frame,
-            [4, 10, length - 18, length - 8],
-            [0.1, 1, 1, 0.1],
-            clamp,
-        );
-        const wave = Math.abs(
-            Math.sin(frame / 2.7 + n * 1.7) * Math.cos(frame / 5 + n * 0.6),
-        );
-        return { height: 18 + wave * near * talk * 270, id: n };
-    });
+    const w = words[tongue].chat;
+    const sent = like - 2;
+    const typed = Math.round(
+        interpolate(frame, [type + 4, sent - 14], [0, w.order.length], clamp),
+    );
+    const live = frame >= say && frame < sent;
+    const answer = sent + 24;
     return (
-        <Centre style={{ background: court, gap: 90 }}>
-            <div
+        <AbsoluteFill style={{ background: court }}>
+            <Win
                 style={{
-                    alignItems: "center",
-                    display: "flex",
-                    gap: 16,
-                    height: 300,
+                    height: 900,
+                    left: 290,
+                    position: "absolute",
+                    top: 90,
+                    transform: `translateY(${(1 - land(frame, 2, true)) * 120}px)`,
+                    width: 1510,
                 }}
+                title={w.app}
             >
-                {bars.map(({ height, id }) => (
+                <i
+                    style={{
+                        background: "#eef5ff",
+                        bottom: 0,
+                        left: 0,
+                        position: "absolute",
+                        top: 74,
+                        width: 300,
+                    }}
+                />
+                {[180, 220, 150, 200].map((wide, n) => (
                     <i
-                        key={id}
+                        key={wide}
                         style={{
-                            background: mint,
-                            borderRadius: 20,
-                            height,
-                            width: 18,
+                            background: n === 0 ? held : "#c9d8f2",
+                            borderRadius: 8,
+                            height: 26,
+                            left: 40,
+                            position: "absolute",
+                            top: 130 + n * 70,
+                            width: wide,
                         }}
                     />
                 ))}
-            </div>
-            <Pill
-                each={(length - 34) / text.split(" ").length}
-                frame={frame}
-                start={8}
-                style={{
-                    fontSize: 60,
-                    transform: `translateY(${(1 - land(frame, 2)) * 260}px)`,
-                }}
-                text={text}
-            />
-        </Centre>
+                <div
+                    style={{
+                        display: "grid",
+                        gap: 40,
+                        left: 350,
+                        position: "absolute",
+                        right: 50,
+                        top: 150,
+                    }}
+                >
+                    <Bubble at={sent} frame={frame} mine size={50}>
+                        {w.order}
+                    </Bubble>
+                    <Bubble at={answer} frame={frame} size={50}>
+                        {frame < answer + 16
+                            ? ".".repeat(1 + (Math.floor(frame / 4) % 3))
+                            : w.done}
+                    </Bubble>
+                </div>
+                <div
+                    style={{
+                        alignItems: "center",
+                        border: `6px solid ${live ? held : court}`,
+                        borderRadius: 30,
+                        bottom: 44,
+                        display: "flex",
+                        fontSize: 48,
+                        fontWeight: 600,
+                        height: 150,
+                        left: 350,
+                        padding: "0 26px 0 40px",
+                        position: "absolute",
+                        right: 50,
+                        whiteSpace: "nowrap",
+                    }}
+                >
+                    {frame < sent && typed > 0 ? (
+                        <span>{w.order.slice(0, typed)}</span>
+                    ) : (
+                        <span style={{ opacity: 0.45 }}>{w.box}</span>
+                    )}
+                    {frame < sent ? (
+                        <i
+                            style={{
+                                background: ink,
+                                height: 58,
+                                marginLeft: 6,
+                                opacity: frame % 16 < 10 ? 1 : 0,
+                                width: 5,
+                            }}
+                        />
+                    ) : null}
+                    <span
+                        style={{
+                            alignItems: "center",
+                            background: live ? held : mint,
+                            borderRadius: 99,
+                            display: "flex",
+                            gap: 8,
+                            height: 98,
+                            justifyContent: "center",
+                            marginLeft: "auto",
+                            transform: `scale(${live ? 1 + Math.sin(frame / 3) * 0.05 : 1})`,
+                            width: 98,
+                        }}
+                    >
+                        {[0, 1, 2, 3].map((n) => (
+                            <i
+                                key={n}
+                                style={{
+                                    background: ink,
+                                    borderRadius: 9,
+                                    height: live
+                                        ? 16 +
+                                          Math.abs(
+                                              Math.sin(frame / 2.7 + n * 1.7),
+                                          ) *
+                                              38
+                                        : [18, 40, 30, 14][n],
+                                    width: 9,
+                                }}
+                            />
+                        ))}
+                    </span>
+                </div>
+            </Win>
+        </AbsoluteFill>
     );
 };
 
-const keys = "789+456-123x0.C=".split("");
-const Work = ({ tongue, length }: Scene) => {
+const people = [
+    ["Ana", "ana@example.com", "Bandung"],
+    ["Budi", "budi@example.com", "Solo"],
+    ["Citra", "citra@example.com", "Medan"],
+    ["Dewi", "dewi@example.com", "Malang"],
+] as const;
+const person = people[1];
+
+/** A web page with a form, in the browser's tab group for Gesit. `filled` says how much of each field is there. */
+const Form = ({
+    tongue,
+    filled,
+    lit,
+    sending = false,
+    group = 1,
+    style,
+}: {
+    tongue: Tongue;
+    filled: readonly number[];
+    lit?: number;
+    sending?: boolean;
+    group?: number;
+    style: CSSProperties;
+}) => {
+    const w = words[tongue].form;
+    return (
+        <div
+            style={{
+                background: line,
+                borderRadius: 22,
+                color: ink,
+                overflow: "hidden",
+                position: "absolute",
+                ...style,
+            }}
+        >
+            <div
+                style={{
+                    alignItems: "end",
+                    background: mint,
+                    display: "flex",
+                    fontSize: 32,
+                    fontWeight: 650,
+                    gap: 14,
+                    height: 86,
+                    padding: "0 26px",
+                }}
+            >
+                <span
+                    style={{
+                        background: held,
+                        borderRadius: 12,
+                        marginBottom: 12,
+                        padding: "8px 20px",
+                        transform: `scale(${group})`,
+                    }}
+                >
+                    Agent
+                </span>
+                <span
+                    style={{
+                        background: line,
+                        borderRadius: "16px 16px 0 0",
+                        borderTop: `7px solid ${held}`,
+                        padding: "13px 28px",
+                    }}
+                >
+                    {w.tab}
+                </span>
+            </div>
+            <div style={{ display: "grid", gap: 20, padding: "32px 44px" }}>
+                {w.fields.map((name, n) => (
+                    <div key={name} style={{ fontSize: 32, fontWeight: 600 }}>
+                        {name}
+                        <div
+                            style={{
+                                border: `5px solid ${lit === n ? held : "#b9c8e6"}`,
+                                borderRadius: 12,
+                                fontSize: 42,
+                                height: 78,
+                                lineHeight: "66px",
+                                marginTop: 8,
+                                padding: "0 22px",
+                            }}
+                        >
+                            {person[n]?.slice(0, filled[n])}
+                        </div>
+                    </div>
+                ))}
+                <span
+                    style={{
+                        background: sending ? held : court,
+                        borderRadius: 12,
+                        color: sending ? ink : line,
+                        fontSize: 40,
+                        fontWeight: 650,
+                        padding: "18px 54px",
+                        width: "fit-content",
+                    }}
+                >
+                    {w.send}
+                </span>
+            </div>
+        </div>
+    );
+};
+
+/** A row of the sheet goes into the form, by itself. */
+const Work = ({
+    tongue,
+    length,
+    hits: [looks = 0, clicks = 0, types = 0, browser = 0],
+}: Scene) => {
     const frame = useCurrentFrame();
     const w = words[tongue];
-    const open = Math.round(length * 0.24);
-    const typing = Math.round(length * 0.42);
-    const answer = Math.round(length * 0.75);
-    const typed = "128+64".split("");
-    const gap = (answer - typing - 16) / typed.length;
-    const at = (n: number) => typing + n * gap;
-    const shown = typed.filter((_, n) => frame >= at(n)).join("");
-    const done = frame >= answer;
-    const win = { left: 660, top: 90, width: 600 };
+    const step = (length - 20 - clicks) / 3;
+    const at = [0, 1, 2].map((n) => Math.round(clicks + n * step));
+    const now = at.filter((start) => frame >= start).length - 1;
+    const acts = frame >= looks;
+    const filled = at.map((start, n) =>
+        Math.round(
+            interpolate(
+                frame,
+                [
+                    n === 0 ? Math.min(types, start + 10) : start + 4,
+                    start + step - 8,
+                ],
+                [0, person[n]?.length ?? 0],
+                clamp,
+            ),
+        ),
+    );
+    const spot = (n: number) => ({ x: 1480, y: 258 + n * 137 });
+    const last = now < 0 ? { x: 560, y: 560 } : spot(Math.max(0, now));
+    const next = spot(Math.min(2, now + 1));
+    const until = at[now + 1] ?? length * 2;
+    const x = between(frame, until - 12, until - 1, last.x, next.x);
+    const y = between(frame, until - 12, until - 1, last.y, next.y);
     return (
         <AbsoluteFill style={{ background: ink }}>
             <div
                 style={{
-                    border: `10px solid ${mint}`,
-                    inset: 40,
+                    border: `10px solid ${held}`,
+                    inset: 24,
                     opacity: interpolate(
                         frame,
-                        [6, 12, open - 4, open + 4],
+                        [looks, looks + 5, clicks - 4, clicks + 4],
                         [0, 1, 1, 0],
                         clamp,
                     ),
@@ -443,287 +781,354 @@ const Work = ({ tongue, length }: Scene) => {
             />
             <Win
                 style={{
-                    ...win,
-                    opacity: frame >= open ? 1 : 0,
+                    left: 270,
                     position: "absolute",
-                    transform: `scale(${0.6 + land(frame, open) * 0.4})`,
+                    top: 90,
+                    width: 780,
                 }}
-                title={w.app}
+                title={w.form.sheet}
             >
                 <div
                     style={{
-                        ...heavy,
-                        background: done ? held : "transparent",
-                        fontSize: 112,
-                        fontVariantNumeric: "tabular-nums",
-                        letterSpacing: 0,
-                        padding: "28px 36px",
-                        textAlign: "right",
-                        transform: `scale(${done ? 0.92 + land(frame, answer) * 0.08 : 1})`,
-                        transformOrigin: "100% 50%",
-                    }}
-                >
-                    {done ? "192" : shown || "0"}
-                </div>
-                <div
-                    style={{
                         display: "grid",
-                        gap: 14,
-                        gridTemplateColumns: "repeat(4, 1fr)",
-                        padding: 30,
+                        fontSize: 32,
+                        gridTemplateColumns: "150px 1fr 170px",
                     }}
                 >
-                    {keys.map((key) => {
-                        const lit =
-                            typed.some(
-                                (name, n) =>
-                                    name === key &&
-                                    frame >= at(n) &&
-                                    frame < at(n) + 6,
-                            ) ||
-                            (key === "=" &&
-                                frame >= answer - 2 &&
-                                frame < answer + 8);
-                        return (
-                            <b
-                                key={key}
+                    {[w.form.fields, ...people].flatMap((row, r) =>
+                        row.map((cell, c) => (
+                            <span
+                                key={cell}
                                 style={{
-                                    background: lit
-                                        ? held
-                                        : key === "="
-                                          ? court
-                                          : deep,
-                                    borderRadius: 12,
-                                    color: lit ? ink : line,
-                                    fontFamily: display,
-                                    fontSize: 44,
-                                    padding: "22px 0",
-                                    textAlign: "center",
+                                    background:
+                                        r === 0
+                                            ? "#eef5ff"
+                                            : r === 2 && acts
+                                              ? c === now
+                                                  ? held
+                                                  : "#ffe6b5"
+                                              : line,
+                                    borderBottom: "3px solid #d5e0f3",
+                                    borderRight: "3px solid #d5e0f3",
+                                    fontWeight: r === 0 ? 700 : 500,
+                                    padding: "24px 20px",
                                 }}
                             >
-                                {key}
-                            </b>
-                        );
-                    })}
+                                {cell}
+                            </span>
+                        )),
+                    )}
                 </div>
             </Win>
-            <Hand
-                press={pressed(frame, [answer])}
-                x={between(frame, open, answer - 6, 300, 1180)}
-                y={between(frame, open, answer - 6, 700, 720)}
+            <Form
+                filled={filled}
+                group={
+                    1 +
+                    interpolate(
+                        frame,
+                        [browser - 2, browser + 4, browser + 16],
+                        [0, 0.22, 0],
+                        clamp,
+                    )
+                }
+                lit={now}
+                style={{ left: 1100, top: 90, width: 760 }}
+                tongue={tongue}
             />
-            <Centre style={{ justifyContent: "flex-end", paddingBottom: 60 }}>
-                <Pill each={0} frame={frame} start={-20} text={w.said} />
-            </Centre>
+            <Hand press={pressed(frame, at)} x={x} y={y} />
+            <div
+                style={{
+                    bottom: 60,
+                    display: "flex",
+                    gap: 40,
+                    left: 270,
+                    position: "absolute",
+                    right: 60,
+                }}
+            >
+                {w.thinks.map((name, n) => {
+                    const on = n === 0 || acts;
+                    return (
+                        <div
+                            key={name}
+                            style={{
+                                ...heavy,
+                                alignItems: "center",
+                                background: n === 0 ? sky : held,
+                                borderRadius: 26,
+                                color: ink,
+                                display: "flex",
+                                flex: 1,
+                                fontSize: 54,
+                                gap: 28,
+                                height: 160,
+                                justifyContent: "center",
+                                opacity: on ? 1 : 0.2,
+                                transform: `scale(${on ? 0.9 + land(frame, n === 0 ? 6 : looks) * 0.1 : 0.9})`,
+                                whiteSpace: "nowrap",
+                            }}
+                        >
+                            {name}
+                            {n === 0 ? (
+                                <span style={{ display: "flex", gap: 10 }}>
+                                    {[0, 1, 2].map((d) => (
+                                        <i
+                                            key={d}
+                                            style={{
+                                                background: ink,
+                                                borderRadius: 99,
+                                                height: 18,
+                                                transform: `translateY(${Math.sin(frame / 3 - d) * 8}px)`,
+                                                width: 18,
+                                            }}
+                                        />
+                                    ))}
+                                </span>
+                            ) : null}
+                        </div>
+                    );
+                })}
+            </div>
         </AbsoluteFill>
     );
 };
 
-const Asks = ({ tongue, length }: Scene) => {
+const Asks = ({
+    tongue,
+    length,
+    hits: [send = 0, pay = 0, drop = 0, stops = 0, you = 0],
+}: Scene) => {
     const frame = useCurrentFrame();
     const w = words[tongue];
-    const pick = Math.round(length * 0.22);
-    const ask = Math.round(length * 0.47);
-    const deny = Math.round(length * 0.82);
+    const pick = stops - 8;
+    const ask = stops;
+    const deny = Math.min(you + 14, length - 34);
     const done = frame >= deny;
+    const asking = frame >= ask;
     const button: CSSProperties = {
         borderRadius: 99,
         fontSize: 46,
         fontWeight: 600,
-        padding: "22px 46px",
+        padding: "22px 0",
+        textAlign: "center",
+        width: 190,
     };
     return (
-        <AbsoluteFill style={{ background: frame >= ask ? held : ink }}>
-            <Win
+        <AbsoluteFill style={{ background: asking ? held : ink }}>
+            <Form
+                filled={[99, 99, 99]}
+                sending={frame >= pick && !done}
                 style={{
-                    left: 560,
+                    left: 330,
+                    top: 60,
+                    transform: `translateY(${(1 - land(frame, 2, true)) * 120}px)`,
+                    width: 900,
+                }}
+                tongue={tongue}
+            />
+            <div
+                style={{
+                    display: "grid",
+                    gap: 34,
+                    left: 1310,
                     position: "absolute",
                     top: 110,
-                    transform: `translateY(${(1 - land(frame, 2, true)) * 120}px)`,
-                    width: 800,
+                    width: 480,
                 }}
-                title={w.filesTitle}
             >
-                <div style={{ padding: 22 }}>
-                    {w.files.map((name, n) => (
+                {w.stops.map((name, n) => {
+                    const at = [send, pay, drop][n] ?? 0;
+                    return (
                         <div
                             key={name}
                             style={{
-                                alignItems: "center",
-                                background:
-                                    n === 0 && frame >= pick
-                                        ? done
-                                            ? mint
-                                            : held
-                                        : "transparent",
-                                borderRadius: 12,
-                                display: "flex",
-                                fontSize: 44,
-                                gap: 28,
-                                padding: "20px 26px",
+                                ...heavy,
+                                background: asking ? ink : line,
+                                borderRadius: 24,
+                                color: asking ? line : ink,
+                                fontSize: 70,
+                                opacity: frame >= at ? 1 : 0,
+                                padding: "34px 44px 40px",
+                                transform: `scale(${0.6 + land(frame, at) * 0.4})`,
+                                transformOrigin: "0 50%",
                             }}
                         >
-                            <i
-                                style={{
-                                    background: court,
-                                    borderRadius: 7,
-                                    height: 42,
-                                    width: 52,
-                                }}
-                            />
                             {name}
                         </div>
-                    ))}
-                </div>
-            </Win>
-            <Centre style={{ justifyContent: "flex-end", paddingBottom: 110 }}>
-                <div
+                    );
+                })}
+            </div>
+            <div
+                style={{
+                    alignItems: "center",
+                    background: "#1c1a17",
+                    border: `7px solid ${done ? mint : ink}`,
+                    borderRadius: 110,
+                    bottom: 70,
+                    display: "flex",
+                    fontSize: 50,
+                    gap: 34,
+                    height: 180,
+                    left: 330,
+                    padding: "0 44px",
+                    position: "absolute",
+                    transform: `translateY(${(1 - land(frame, ask)) * 420}px)`,
+                    whiteSpace: "nowrap",
+                    width: 1400,
+                }}
+            >
+                <i
                     style={{
-                        alignItems: "center",
-                        background: "#1c1a17",
-                        border: `7px solid ${done ? mint : frame >= ask ? ink : held}`,
-                        borderRadius: 110,
-                        display: "flex",
-                        fontSize: 50,
-                        gap: 34,
-                        minHeight: 160,
-                        padding: "24px 40px",
-                        transform: `translateY(${(1 - land(frame, ask)) * 420}px)`,
+                        background: done ? mint : held,
+                        borderRadius: 99,
+                        height: 48,
+                        width: 48,
                     }}
-                >
-                    <i
-                        style={{
-                            background: done ? mint : held,
-                            borderRadius: 99,
-                            height: 48,
-                            width: 48,
-                        }}
-                    />
-                    {done ? (
-                        <span style={{ paddingRight: 24 }}>{w.answer}</span>
-                    ) : (
-                        <>
-                            <span style={{ lineHeight: 1.25 }}>
-                                {w.ask}
-                                <br />
-                                <small style={{ fontSize: 36, opacity: 0.8 }}>
-                                    {w.hint}
-                                </small>
-                            </span>
-                            <span style={{ ...button, background: "#3a3a3c" }}>
-                                Deny
-                            </span>
-                            <span
-                                style={{
-                                    ...button,
-                                    background: held,
-                                    color: ink,
-                                }}
-                            >
-                                Allow
-                            </span>
-                        </>
-                    )}
-                </div>
-            </Centre>
+                />
+                {done ? (
+                    w.answer
+                ) : (
+                    <>
+                        <span style={{ lineHeight: 1.25, marginRight: "auto" }}>
+                            {w.ask}
+                            <br />
+                            <small style={{ fontSize: 36, opacity: 0.8 }}>
+                                {w.hint}
+                            </small>
+                        </span>
+                        <span style={{ ...button, background: "#3a3a3c" }}>
+                            Deny
+                        </span>
+                        <span
+                            style={{ ...button, background: held, color: ink }}
+                        >
+                            Allow
+                        </span>
+                    </>
+                )}
+            </div>
             <Hand
                 press={pressed(frame, [pick, deny])}
                 x={
                     frame < ask
-                        ? between(frame, 2, pick - 2, 300, 880)
-                        : between(
-                              frame,
-                              ask + 14,
-                              deny - 6,
-                              880,
-                              tongue === "id" ? 1215 : 1275,
-                          )
+                        ? between(frame, drop - 6, pick - 2, 1000, 500)
+                        : between(frame, ask + 12, deny - 5, 500, 1380)
                 }
                 y={
                     frame < ask
-                        ? between(frame, 2, pick - 2, 800, 250)
-                        : between(frame, ask + 14, deny - 6, 250, 890)
+                        ? between(frame, drop - 6, pick - 2, 420, 645)
+                        : between(frame, ask + 12, deny - 5, 645, 925)
                 }
             />
         </AbsoluteFill>
     );
 };
 
-const Own = ({ tongue, length }: Scene) => {
+/** What somebody says in a meeting, and the same in plain words on a small panel that stays on top. */
+const Assist = ({ tongue, hits: [meet = 0, plain = 0, reply = 0] }: Scene) => {
     const frame = useCurrentFrame();
-    const w = words[tongue];
-    const send = Math.round(length * 0.5);
-    const turn = Math.round((length - send - 18) / 3);
-    const at = (n: number) => send + n * turn;
-    const picked = [2, 1, 0].find((n) => frame >= at(n) + 10) ?? -1;
-    const current = Math.max(0, Math.min(2, Math.floor((frame - send) / turn)));
-    const fly = frame - at(current);
-    const title: CSSProperties = { ...heavy, fontSize: 64, marginBottom: 50 };
+    const w = words[tongue].assist;
+    const heard = meet + 14;
+    const opens = heard + 18;
+    const label: CSSProperties = {
+        color: sky,
+        fontSize: 32,
+        fontWeight: 650,
+        marginBottom: 12,
+    };
+    const part = (at: number): CSSProperties => ({
+        fontSize: 45,
+        fontWeight: 600,
+        lineHeight: 1.25,
+        opacity: interpolate(frame, [at, at + 6], [0, 1], clamp),
+        transform: `translateY(${(1 - land(frame, at, true)) * 40}px)`,
+    });
     return (
-        <AbsoluteFill style={{ background: ink }}>
-            <AbsoluteFill
+        <AbsoluteFill style={{ background: court }}>
+            <Win
                 style={{
                     background: deep,
-                    borderRight: `10px dashed ${line}`,
-                    padding: "170px 90px 0 170px",
-                    width: 960,
+                    color: line,
+                    height: 920,
+                    left: 280,
+                    position: "absolute",
+                    top: 80,
+                    width: 1560,
                 }}
+                title={<span style={{ color: ink }}>{w.meeting}</span>}
             >
-                <div style={title}>{w.here}</div>
                 <div
                     style={{
-                        alignItems: "center",
-                        display: "flex",
-                        gap: 14,
-                        height: 230,
+                        display: "grid",
+                        gap: 24,
+                        gridTemplateColumns: "390px 390px",
+                        padding: 32,
                     }}
                 >
-                    {Array.from({ length: 22 }, (_, n) => n).map((n) => {
-                        const talk = interpolate(
-                            frame,
-                            [4, 10, send * 0.7, send * 0.9],
-                            [0.1, 1, 1, 0.08],
-                            clamp,
-                        );
-                        const wave = Math.abs(
-                            Math.sin(frame / 2.7 + n * 1.9) *
-                                Math.cos(frame / 5 + n),
-                        );
+                    {[sky, held, "#ffffff", "#7f95e8"].map((fill, n) => {
+                        const talks = n === 0 && frame >= heard - 6;
                         return (
-                            <i
-                                key={n}
+                            <div
+                                key={fill}
                                 style={{
-                                    background: mint,
+                                    alignItems: "center",
+                                    background: ink,
+                                    border: `7px solid ${talks ? held : ink}`,
                                     borderRadius: 20,
-                                    flex: 1,
-                                    height: 16 + wave * talk * 214,
+                                    display: "grid",
+                                    height: 262,
+                                    justifyItems: "center",
+                                    overflow: "hidden",
                                 }}
-                            />
+                            >
+                                <svg
+                                    aria-hidden="true"
+                                    height={200}
+                                    style={{
+                                        alignSelf: "end",
+                                        transform: `translateY(${talks ? Math.abs(Math.sin(frame / 3)) * -7 : 0}px)`,
+                                    }}
+                                    viewBox="0 0 100 100"
+                                >
+                                    <circle
+                                        cx="50"
+                                        cy="32"
+                                        fill={fill}
+                                        r="24"
+                                    />
+                                    <path
+                                        d="M8 100a42 38 0 0 1 84 0z"
+                                        fill={fill}
+                                    />
+                                </svg>
+                            </div>
                         );
                     })}
                 </div>
                 <div
                     style={{
-                        background: line,
-                        borderRadius: 12,
-                        color: ink,
-                        fontSize: 56,
-                        fontWeight: 650,
-                        marginTop: 50,
-                        padding: "34px 40px",
+                        background: "#0b0f29",
+                        bottom: 28,
+                        fontSize: 44,
+                        fontWeight: 600,
+                        left: 32,
+                        lineHeight: 1.25,
+                        opacity: frame >= heard ? 1 : 0,
+                        padding: "22px 30px",
+                        position: "absolute",
+                        width: 804,
                     }}
                 >
-                    {w.typed.split(" ").map((word, n) => (
+                    <span style={{ color: held }}>{w.speaker}</span>
+                    <br />
+                    {w.heard.split(" ").map((word, n) => (
                         <span
-                            key={word}
+                            key={`${word}-${w.heard.length - n}`}
                             style={{
                                 opacity: interpolate(
                                     frame,
-                                    [
-                                        send * 0.35 + n * 7,
-                                        send * 0.35 + n * 7 + 5,
-                                    ],
-                                    [0.1, 1],
+                                    [heard + n * 3, heard + n * 3 + 4],
+                                    [0, 1],
                                     clamp,
                                 ),
                             }}
@@ -732,53 +1137,66 @@ const Own = ({ tongue, length }: Scene) => {
                         </span>
                     ))}
                 </div>
-            </AbsoluteFill>
+            </Win>
             <div
                 style={{
-                    left: 1110,
+                    background: "#14151c",
+                    border: `6px solid ${held}`,
+                    borderRadius: 34,
+                    boxShadow: "0 30px 60px rgb(0 0 0 / 45%)",
+                    height: 700,
+                    left: 1170,
+                    opacity: frame >= opens ? 1 : 0,
+                    padding: "36px 40px",
                     position: "absolute",
-                    top: 170,
-                    width: 700,
+                    top: 190,
+                    transform: `translateX(${(1 - land(frame, opens, true)) * 500}px)`,
+                    width: 690,
                 }}
             >
-                <div style={title}>{w.there}</div>
-                {w.models.map((name, n) => (
-                    <div
-                        key={name}
+                <div
+                    style={{
+                        alignItems: "center",
+                        display: "flex",
+                        gap: 18,
+                        marginBottom: 40,
+                    }}
+                >
+                    <Mark frame={frame} size={70} />
+                    <span style={{ ...heavy, fontSize: 50 }}>Assist</span>
+                    <span
                         style={{
-                            background: picked === n ? sky : "transparent",
-                            border: `6px solid ${picked === n ? sky : line}`,
-                            borderRadius: 12,
-                            color: picked === n ? ink : line,
-                            fontSize: 52,
-                            fontWeight: 600,
-                            marginBottom: 34,
-                            padding: "32px 38px",
-                            transform: `scale(${picked === n ? 0.94 + land(frame, at(n) + 10) * 0.06 : 1})`,
+                            fontSize: 28,
+                            marginLeft: "auto",
+                            opacity: 0.75,
                         }}
                     >
-                        {name}
+                        {w.on}
+                    </span>
+                </div>
+                <div style={part(plain)}>
+                    <div style={label}>{w.plainly}</div>
+                    {w.plain}
+                </div>
+                <div style={{ ...part(reply), marginTop: 44 }}>
+                    <div style={label}>{w.say}</div>
+                    <div
+                        style={{
+                            background: held,
+                            borderRadius: 20,
+                            color: ink,
+                            padding: "22px 28px",
+                        }}
+                    >
+                        {w.reply}
                     </div>
-                ))}
+                </div>
             </div>
-            {frame >= send && fly < 11 ? (
-                <i
-                    style={{
-                        background: held,
-                        borderRadius: 10,
-                        height: 56,
-                        left: between(fly, 0, 10, 820, 1090),
-                        position: "absolute",
-                        top: between(fly, 0, 10, 680, 398 + current * 177),
-                        width: 78,
-                    }}
-                />
-            ) : null}
         </AbsoluteFill>
     );
 };
 
-const End = ({ tongue, length }: Scene) => {
+const End = ({ tongue, hits: [free = 0, ...named] }: Scene) => {
     const frame = useCurrentFrame();
     const systems = [
         ["Windows", ".exe", icons.windows],
@@ -794,7 +1212,7 @@ const End = ({ tongue, length }: Scene) => {
                     alignItems: "center",
                     display: "flex",
                     gap: 40,
-                    transform: `translateY(${(1 - land(frame, Math.round(length * 0.35), true)) * 330}px)`,
+                    transform: `translateY(${(1 - land(frame, (named[0] ?? 0) - 10, true)) * 330}px)`,
                 }}
             >
                 <Mark frame={frame} size={170} />
@@ -805,7 +1223,7 @@ const End = ({ tongue, length }: Scene) => {
                         color: held,
                         fontSize: 56,
                         marginLeft: "auto",
-                        transform: `scale(${land(frame, Math.round(length * 0.14))})`,
+                        transform: `scale(${land(frame, free)})`,
                         transformOrigin: "100% 50%",
                         whiteSpace: "nowrap",
                     }}
@@ -830,7 +1248,7 @@ const End = ({ tongue, length }: Scene) => {
                             color: ink,
                             height: 560,
                             padding: "64px 42px",
-                            transform: `translateY(${(1 - land(frame, Math.round(length * 0.38) + n * 14)) * 900}px)`,
+                            transform: `translateY(${(1 - land(frame, (named[n] ?? 0) - 4)) * 900}px)`,
                         }}
                     >
                         <svg
@@ -862,9 +1280,9 @@ const End = ({ tongue, length }: Scene) => {
 
 const pictures: Record<Name, (scene: Scene) => ReactNode> = {
     asks: Asks,
+    assist: Assist,
     end: End,
     name: Named,
-    own: Own,
     pain: Pain,
     said: Said,
     work: Work,
@@ -914,9 +1332,55 @@ export const Room = ({ wall = sky, floor = "#5fb9ee" }) => (
     </AbsoluteFill>
 );
 
-export const Film = ({ tongue }: { tongue: Tongue }) => {
-    const frame = useCurrentFrame();
+const Sounds = ({ tongue, part }: { tongue: Tongue; part?: Part }) => {
     const total = Math.round(seconds(tongue) * fps);
+    const said = scenes(tongue).map(({ from, name, to, voice }) => ({
+        at: Math.round(voice * fps),
+        from: Math.round(from * fps),
+        length: Math.round((to - from) * fps),
+        name,
+    }));
+    const spoken = (frame: number) =>
+        said.some(({ at, length }) => frame >= at && frame < at + length);
+    return (
+        <>
+            {part === "music"
+                ? null
+                : said.map(({ at, from, length, name }) => (
+                      <Sequence durationInFrames={length} from={at} key={name}>
+                          <Audio
+                              src={staticFile(`voice-${tongue}.mp3`)}
+                              startFrom={from}
+                          />
+                      </Sequence>
+                  ))}
+            {part === "voice" ? null : (
+                <Audio
+                    src={staticFile("music.mp3")}
+                    volume={(frame) =>
+                        duck(frame, spoken, 0.175, 0.3) *
+                        interpolate(
+                            frame,
+                            [0, 8, total - 34, total - 1],
+                            [0, 1, 1, 0],
+                            clamp,
+                        )
+                    }
+                />
+            )}
+        </>
+    );
+};
+
+export const Film = ({ tongue, part }: { tongue: Tongue; part?: Part }) =>
+    part ? (
+        <Sounds part={part} tongue={tongue} />
+    ) : (
+        <Pictures tongue={tongue} />
+    );
+
+const Pictures = ({ tongue }: { tongue: Tongue }) => {
+    const frame = useCurrentFrame();
     const all = scenes(tongue);
     const { look, near } = director(tongue, frame);
     const last = all.at(-1)?.start ?? 0;
@@ -968,7 +1432,11 @@ export const Film = ({ tongue }: { tongue: Tongue }) => {
                                 key={scene.name}
                             >
                                 <Enter skip={n === 0}>
-                                    <Picture length={length} tongue={tongue} />
+                                    <Picture
+                                        hits={scene.hits}
+                                        length={length}
+                                        tongue={tongue}
+                                    />
                                 </Enter>
                             </Sequence>
                         );
@@ -978,29 +1446,7 @@ export const Film = ({ tongue }: { tongue: Tongue }) => {
             <div style={{ left: -160, position: "absolute", top: 0 }}>
                 <Host height={1080} look={look} near={near} width={960} />
             </div>
-            {all.map((scene) => (
-                <Sequence
-                    durationInFrames={Math.round((scene.to - scene.from) * fps)}
-                    from={Math.round(scene.voice * fps)}
-                    key={`voice-${scene.name}`}
-                >
-                    <Audio
-                        src={staticFile(`voice-${tongue}.mp3`)}
-                        startFrom={Math.round(scene.from * fps)}
-                    />
-                </Sequence>
-            ))}
-            <Audio
-                src={staticFile("music.mp3")}
-                volume={(frame) =>
-                    interpolate(
-                        frame,
-                        [0, 12, total - 60, total - 25, total - 1],
-                        [0, 0.28, 0.28, 0.5, 0],
-                        clamp,
-                    )
-                }
-            />
+            <Sounds tongue={tongue} />
             <div
                 style={{
                     bottom: 26,

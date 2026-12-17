@@ -122,6 +122,6 @@ export const moved: Readonly<Record<string, string>> = {
 /** The demo videos live in the R2 bucket `gesit-web`, served by `worker.ts`. A changed video gets a new name because browsers keep it. */
 export const media = "/media";
 export const video: Record<Locale, { file: string; uploaded: string }> = {
-    en: { file: "gesit-demo-en-4.mp4", uploaded: "2026-12-16" },
-    id: { file: "gesit-demo-id-4.mp4", uploaded: "2026-12-16" },
+    en: { file: "gesit-demo-en-5.mp4", uploaded: "2026-12-18" },
+    id: { file: "gesit-demo-id-5.mp4", uploaded: "2026-12-18" },
 };
