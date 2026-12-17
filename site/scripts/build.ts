@@ -7,7 +7,14 @@ import { legalKeys, legalPath } from "../src/legal";
 import { renderLegal } from "../src/legal-page";
 import { type HeroDownloads, renderHome, renderNotFound } from "../src/page";
 import type { Assets } from "../src/shell";
-import { guidePath, home, type Locale, locales, origin } from "../src/site";
+import {
+    guidePath,
+    home,
+    type Locale,
+    locales,
+    moved,
+    origin,
+} from "../src/site";
 import { scenes } from "../video/src/script";
 import { svelte, writer } from "./svelte";
 
@@ -62,6 +69,11 @@ Allow: /
 Sitemap: ${origin}/sitemap.xml
 Sitemap: ${origin}/en/sitemap.xml
 `;
+
+/** Cloudflare answers these before it looks for a file. */
+const redirects = `${Object.entries(moved)
+    .map(([from, to]) => `${from} ${to} 301`)
+    .join("\n")}\n`;
 
 const headers = `/*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
@@ -119,6 +131,7 @@ export const build = async (out = join(root, "build")) => {
     const writeDownloads = await writer<HeroDownloads>("Downloads");
     const pages: Record<string, string> = {
         _headers: headers,
+        _redirects: redirects,
         "robots.txt": robots,
     };
     for (const locale of locales) {
