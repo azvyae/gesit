@@ -1,5 +1,5 @@
-//! Gesit Cloud, the paid way to run Gesit: linking this computer to an
-//! account, and `gesit cloud`. The link is made in the browser. Gesit shows a
+//! Gesit Cloud, the paid extra that makes quick decisions: linking this
+//! computer to an account, and `gesit cloud`. The link is made in the browser. Gesit shows a
 //! short code, the user signs in there and approves, and this computer gets a
 //! token of its own. Nothing here is used until the user asks for it, and
 //! Gesit never sees a password or a card.
@@ -18,12 +18,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::actions::shorten;
-use crate::config::{self, Config};
+use crate::config::{self, Config, RouterKind};
+use crate::edit::{self, Change};
 use crate::providers::cloud::{self, Me};
 
 /// What the user agrees to before anything is sent. Shown by the command and
-/// the settings window, word for word.
-pub const NOTICE: &str = "When you use Gesit Cloud, the text of what you say or type is sent over the internet to Gesit Cloud and its AI provider. So is what a request needs besides it: a screenshot when the task has to see your screen, the titles of your windows, the names of your applications and home folders, what Gesit remembers about you, your earlier requests and the steps of the running task, other words Gesit heard in the last minutes, and files it reads for you. The server of Gesit Cloud passes this on and does not store it. With captions or meeting help on, that includes the text of what others say. Your voice itself stays on this computer. Linking also sends this computer's name and system.";
+/// the settings window, word for word. A change of what is sent changes this
+/// text and [`NOTICE_VERSION`], so that everybody is asked again.
+pub const NOTICE: &str = "While Gesit Cloud is on, this is sent over the internet to Gesit Cloud and from there to Cloudflare, each time you say something to Gesit: the recording of what you said, its text where Gesit has it already, the title of the window in front, your last request and what came of it, the commands at hand, and a short note from what Gesit remembers about this computer and that application. If you also let it look at the screen, a picture of your screen goes along. All of it serves one quick decision, what is to be done with what you said, and none of it is kept there. Thinking and writing are done by your own AI, as always. Linking also sends this computer's name and system. Without Gesit Cloud the recording never leaves this computer, unless you chose a speech service yourself.";
+/// Which text of [`NOTICE`] this is.
+const NOTICE_VERSION: u32 = 2;
 /// Who may use it, and where. Shown beside [`NOTICE`].
 pub const OFFERED: &str = "You have to be at least 18 years old. Gesit Cloud is not offered in the European Economic Area, the United Kingdom and Switzerland. With your own AI, Gesit works everywhere.";
 
@@ -54,6 +58,32 @@ pub fn token_in(file: &Path) -> Option<String> {
     let token = std::fs::read_to_string(file).ok()?;
     let token = token.trim();
     (!token.is_empty()).then(|| token.to_string())
+}
+
+/// Where it is kept which [`NOTICE`] the user agreed to.
+pub fn agreed_path() -> PathBuf {
+    config::config_home().join("gesit/cloud-agreed")
+}
+
+/// The user agreed to the notice as it is now. One who linked this computer
+/// under an older one has to be asked again.
+pub fn has_agreed() -> bool {
+    agreed_in(&agreed_path())
+}
+
+fn agreed_in(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|version| version.trim().parse() == Ok(NOTICE_VERSION))
+}
+
+/// Remembers that the user agreed to [`NOTICE`].
+pub fn agree() -> Result<()> {
+    keep(&agreed_path(), &NOTICE_VERSION.to_string())
+}
+
+/// Forgets the link and the consent it needed. False when there was no link.
+pub fn disconnect() -> Result<bool> {
+    forget(&agreed_path())?;
+    forget(&token_path())
 }
 
 /// This computer was linked and has not been told to forget it.
@@ -277,11 +307,11 @@ pub fn grouped(number: u64) -> String {
     out
 }
 
-/// How many requests the credits are good for, as far as that is known.
+/// How many decisions the credits are good for, as far as that is known.
 pub fn requests_left(me: &Me) -> String {
     match me.approx_requests {
-        Some(requests) => format!("About {} requests left.", grouped(requests)),
-        None => "How many requests that is depends on what you ask for.".to_string(),
+        Some(requests) => format!("About {} decisions left.", grouped(requests)),
+        None => "How many decisions that is depends on how much you say at once.".to_string(),
     }
 }
 
@@ -299,6 +329,10 @@ fn connect(config: &Config) -> Result<()> {
             "linking needs your consent: run `gesit cloud connect` in a terminal, or use the Model page of the settings"
         );
     }
+    if is_linked() && has_agreed() {
+        println!("This computer is linked to Gesit Cloud already.");
+        return turn_on();
+    }
     println!("{NOTICE}\n\n{OFFERED}\n");
     print!("Do you agree? [y/N] ");
     std::io::stdout().flush()?;
@@ -307,6 +341,10 @@ fn connect(config: &Config) -> Result<()> {
     if !matches!(answer.trim(), "y" | "Y" | "yes") {
         println!("Nothing was sent and nothing was linked.");
         return Ok(());
+    }
+    agree()?;
+    if is_linked() {
+        return turn_on();
     }
     let http = crate::providers::http_client()?;
     let outcome = runtime()?.block_on(link(
@@ -325,14 +363,22 @@ fn connect(config: &Config) -> Result<()> {
         },
     ))?;
     println!("{}", outcome.said());
-    if outcome == Outcome::Linked && !config.uses_cloud() {
-        println!("To use it, choose Gesit Cloud on the Model page of the settings.");
-    }
     if outcome == Outcome::Linked {
-        Ok(())
+        turn_on()
     } else {
         bail!("not linked")
     }
+}
+
+/// Has Gesit Cloud make the quick decisions from now on.
+fn turn_on() -> Result<()> {
+    if !Config::load()?.uses_cloud() {
+        edit::save(&[(&["router", "kind"], Change::Text("remote".into()))])?;
+    }
+    println!(
+        "It makes the quick decisions once Gesit is opened again. Your own AI keeps doing the thinking and writing."
+    );
+    Ok(())
 }
 
 fn status(config: &Config) -> Result<()> {
@@ -344,7 +390,13 @@ fn status(config: &Config) -> Result<()> {
     if me.paused {
         println!("Gesit Cloud is paused for the moment.");
     }
-    let used = if config.uses_cloud() { "yes" } else { "no" };
+    let used = match (config.uses_cloud(), has_agreed()) {
+        (false, _) => "no",
+        (true, true) => "yes",
+        (true, false) => {
+            "not yet: what is sent has changed, so `gesit cloud connect` asks whether you agree"
+        }
+    };
     println!("in use: {used}");
     Ok(())
 }
@@ -356,7 +408,7 @@ pub fn command(wanted: Wanted) -> Result<()> {
         Wanted::Connect => connect(&config),
         Wanted::Status => status(&config),
         Wanted::Disconnect => {
-            if forget(&token_path())? {
+            if disconnect()? {
                 println!(
                     "This computer has forgotten its access key. To end its access for good, remove it on {}",
                     devices_url(&config)
@@ -364,10 +416,8 @@ pub fn command(wanted: Wanted) -> Result<()> {
             } else {
                 println!("This computer is not linked to Gesit Cloud.");
             }
-            if config.uses_cloud() {
-                println!(
-                    "Gesit Cloud is still the AI in your settings: choose your own on the Model page."
-                );
+            if config.router.kind == RouterKind::Remote {
+                edit::save(&[(&["router", "kind"], Change::Text("off".into()))])?;
             }
             Ok(())
         }
@@ -541,13 +591,29 @@ mod tests {
     #[test]
     fn the_notice_says_what_leaves_and_what_stays() {
         for needed in [
-            "what you say",
-            "screenshot",
-            "AI provider",
-            "voice itself stays",
+            "recording of what you said",
+            "window in front",
+            "last request",
+            "commands at hand",
+            "remembers",
+            "picture of your screen",
+            "Cloudflare",
+            "none of it is kept",
+            "never leaves this computer",
         ] {
             assert!(NOTICE.contains(needed), "{needed}");
         }
+    }
+
+    #[test]
+    fn who_agreed_to_an_older_notice_is_asked_again() {
+        let file = scratch("agreed");
+        // Linked before there was a version: only the token is there.
+        assert!(!agreed_in(&file));
+        keep(&file, "1").unwrap();
+        assert!(!agreed_in(&file));
+        keep(&file, &NOTICE_VERSION.to_string()).unwrap();
+        assert!(agreed_in(&file));
     }
 
     #[test]

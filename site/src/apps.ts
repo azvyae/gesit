@@ -1,7 +1,7 @@
-/** The AI apps Gesit works with: where to get each, how to connect one, and who it all belongs to. Names are plain text here; only the joke bar has logos. */
+/** The AI apps that can use Gesit: where to get each, how to connect one, and what stays with its maker. Names are plain text here; only the joke bar has logos. */
 import { icon } from "./icons";
 import { escapeHtml, inline } from "./shell";
-import { type Copy, repo } from "./site";
+import { type Copy, further, guidePath, type Locale, repo } from "./site";
 
 /** Addresses of the makers' own install pages, the same ones the program offers (`../src/providers/harness.rs`). */
 export const known = [
@@ -46,7 +46,10 @@ const sponsors = [
     { logo: "amazon", name: "Amazon" },
 ] as const;
 
-export const apps = (c: Copy) => `<section class="apps" id="apps">
+export const apps = (
+    locale: Locale,
+    c: Copy,
+) => `<section class="apps" id="apps">
 <div class="wrap">
 <div class="apps-head">
 <h2>${escapeHtml(c.apps_h2)}</h2>
@@ -78,6 +81,7 @@ ${([1, 2, 3] as const).map((n) => `<li>${inline(c[`apps_safe_${n}`])}</li>`).joi
 </ul>
 </div>
 </div>
+<p class="actions"><a class="plain" href="${guidePath(locale, further[locale].app)}">${escapeHtml(c.apps_link)}</a></p>
 <p class="note">${escapeHtml(c.apps_more)} <a href="${repo}#models">${escapeHtml(c.apps_more_link)}</a>.</p>
 </div>
 </section>`;

@@ -28,7 +28,8 @@ use crate::config::{
 };
 use crate::edit::{self, Change};
 use crate::ipc::{ListenMode, Reply, Request, State};
-use crate::memory::Memory;
+use crate::memory::device::Device;
+use crate::memory::{Keep, Memory, Store};
 use crate::overlay::{Badge, Mood};
 use crate::providers::cloud::{Cloud, Me};
 use crate::providers::{catalog, harness};
@@ -187,7 +188,7 @@ impl Page {
         match self {
             Page::General => "General",
             Page::Voice => "Voice",
-            Page::Hearing => "Meetings",
+            Page::Hearing => "Assist",
             Page::Memory => "Memory",
             Page::Model => "Model",
             Page::Safety => "Safety",
@@ -677,9 +678,8 @@ fn describe(provider: &ProviderConfig) -> String {
         ProviderConfig::Openai {
             base_url, model, ..
         } => format!("An OpenAI-compatible service at {base_url}, with {model}."),
-        ProviderConfig::GesitCloud { .. } => {
-            "Gesit Cloud, a hosted AI that uses your credits.".to_string()
-        }
+        // Read from an old config and gone again before anybody sees it.
+        ProviderConfig::GesitCloud {} => String::new(),
         ProviderConfig::Command { command } => format!(
             "Runs {} for every step, which is the slowest way.",
             command.first().map_or("a command", String::as_str)
@@ -846,9 +846,7 @@ fn provider_entries(config: &Config, seen: &[catalog::Seen]) -> Vec<(Choice, Ent
     let away: Vec<&catalog::Seen> = seen.iter().filter(|seen| !seen.installed).collect();
     for (name, provider) in &config.providers {
         let missing = away.iter().any(|seen| seen.app.is(provider));
-        // Gesit Cloud is chosen above this list, not in it.
-        let hosted = matches!(provider, ProviderConfig::GesitCloud { .. });
-        if listed.contains(&name.as_str()) || missing || hosted {
+        if listed.contains(&name.as_str()) || missing {
             continue;
         }
         let (title, note) = match provider {
@@ -997,43 +995,22 @@ fn model_of(provider: &ProviderConfig) -> (&str, bool) {
         ProviderConfig::ClaudeCode { model, .. } | ProviderConfig::Harness { model, .. } => {
             (model.as_deref().unwrap_or_default(), true)
         }
-        ProviderConfig::GesitCloud { .. } | ProviderConfig::Command { .. } => ("", true),
+        ProviderConfig::GesitCloud {} | ProviderConfig::Command { .. } => ("", true),
     }
 }
 
-/// The name the window gives Gesit Cloud in the settings file.
-const CLOUD_NAME: &str = "gesit-cloud";
-
-/// The provider in the settings that is Gesit Cloud.
-fn cloud_table(config: &Config) -> Option<&str> {
-    config
-        .providers
-        .iter()
-        .find(|(_, provider)| matches!(provider, ProviderConfig::GesitCloud { .. }))
-        .map(|(name, _)| name.as_str())
-}
-
-/// The AI of the user's own to go back to from Gesit Cloud: the one that was
-/// in use before it, or any other that is in the settings.
-fn own_provider(config: &Config) -> Option<&str> {
-    let own = |name: &str| {
-        config
-            .providers
-            .get(name)
-            .is_some_and(|provider| !matches!(provider, ProviderConfig::GesitCloud { .. }))
+/// What Gesit Cloud did since Gesit started. Credits are left out while it
+/// does not say what a decision cost.
+fn used_in_words(asked: u64, used: u64) -> String {
+    let decisions = match asked {
+        1 => "1 decision".to_string(),
+        _ => format!("{} decisions", link::grouped(asked)),
     };
-    config
-        .cloud
-        .before
-        .as_deref()
-        .filter(|name| own(name))
-        .or_else(|| {
-            config
-                .providers
-                .keys()
-                .map(String::as_str)
-                .find(|name| own(name))
-        })
+    match used {
+        0 => decisions,
+        1 => format!("{decisions}, 1 credit"),
+        _ => format!("{decisions}, {} credits", link::grouped(used)),
+    }
 }
 
 /// The text fields and sliders: what is being typed, before it is saved.
@@ -1128,6 +1105,22 @@ fn load_config() -> Result<Config, String> {
     Config::load().map_err(|e| format!("{e:#}"))
 }
 
+/// The same, and what the user is to know of a config that had Gesit Cloud
+/// think, which is put in order on the way.
+fn load_settled() -> (Result<Config, String>, Option<String>) {
+    let config = load_config();
+    let told = config.as_ref().ok().map(setup::settle_hosted);
+    match told {
+        Some(Ok(Some(text))) => (load_config(), Some(text)),
+        Some(Err(e)) => (config, Some(sentence(&format!("{e:#}")))),
+        _ => (config, None),
+    }
+}
+
+fn store() -> Store {
+    Store::at(crate::memory::path())
+}
+
 fn open_path(path: &Path) -> Result<()> {
     crate::os::open(path).with_context(|| format!("could not open {}", path.display()))
 }
@@ -1188,11 +1181,13 @@ struct Window {
     asked_apps: bool,
     /// The same for what is left at Gesit Cloud.
     asked_account: bool,
-    /// Gesit Cloud's part of the Model page is shown although it is not in
-    /// use: it was pressed, and this computer has to be linked first.
+    /// Gesit Cloud was switched on, and this computer has to be linked first
+    /// or the user has to agree.
     cloud_open: bool,
     /// This computer has a token for it.
     linked: bool,
+    /// The user agreed to what is sent, as it is now.
+    agreed: bool,
     /// Calls off the link that is being made.
     stop_linking: Arc<AtomicBool>,
     /// For each [`Slot`].
@@ -1209,8 +1204,11 @@ struct Window {
     pictures: Option<Pictures>,
     /// The microphones the system has, as they were when last looked for.
     microphones: Vec<crate::voice::Source>,
-    /// What Gesit remembers, as the file says now.
+    /// What Gesit remembers, as the files say now: of the user, of this
+    /// computer and of the applications.
     memory: Memory,
+    device: Device,
+    pages: Vec<crate::memory::Page>,
 }
 
 impl Window {
@@ -1252,7 +1250,7 @@ impl Window {
             });
         }
 
-        let config = load_config();
+        let (config, notice) = load_settled();
         let form = config.as_ref().map(Form::of).unwrap_or_default();
         let engine = config
             .as_ref()
@@ -1270,7 +1268,7 @@ impl Window {
             replaced,
             wants_close: false,
             left: false,
-            notice: None,
+            notice,
             reload_at: None,
             focused: false,
             asked_checks: false,
@@ -1278,6 +1276,7 @@ impl Window {
             asked_account: false,
             cloud_open: false,
             linked: link::is_linked(),
+            agreed: link::has_agreed(),
             stop_linking: Default::default(),
             typing: [Typing::No; 2],
             copied: None,
@@ -1290,6 +1289,8 @@ impl Window {
             pictures: None,
             microphones: crate::mic::sources(),
             memory: Memory::load(),
+            device: store().device(),
+            pages: store().pages(),
         }
     }
 
@@ -1366,9 +1367,10 @@ impl Window {
         }
         self.autostart = setup::autostart_on();
         self.microphones = crate::mic::sources();
-        self.memory = Memory::load();
+        self.reread_memory();
         // Credits may have been bought in the browser meanwhile.
         self.linked = link::is_linked();
+        self.agreed = link::has_agreed();
         self.asked_account = false;
         // What could not be read may work now: a key was added, or an app
         // signed in. And an app may have been installed meanwhile.
@@ -1389,16 +1391,22 @@ impl Window {
     /// Changes what Gesit remembers. The next request reads the file, so
     /// nothing has to start again.
     fn remember(&mut self, change: impl FnOnce(&mut Memory)) {
-        match crate::memory::change(&crate::memory::path(), change) {
-            Ok(()) => self.notice = None,
-            Err(e) => {
-                self.notice = Some(format!(
-                    "That was not saved. {}",
-                    sentence(&format!("{e:#}"))
-                ))
-            }
-        }
+        self.remembered_as(crate::memory::change(&crate::memory::path(), change));
+    }
+
+    /// Says when something could not be kept, and shows what is kept now.
+    fn remembered_as<T>(&mut self, result: Result<T>) {
+        self.notice = result.err().map(|e| {
+            let why = sentence(&format!("{e:#}"));
+            format!("That was not saved. {why}")
+        });
+        self.reread_memory();
+    }
+
+    fn reread_memory(&mut self) {
         self.memory = Memory::load();
+        self.device = store().device();
+        self.pages = store().pages();
     }
 
     /// Writes changes to the settings file. `restart` is for settings the
@@ -2095,8 +2103,8 @@ impl Window {
         widgets::page(
             ui,
             &theme,
-            "Meetings",
-            "Among people Gesit follows the talk and helps you in it: what to answer, how to say it, what code to write.",
+            "Assist",
+            "Help beside you while you talk with people or work on code: what to answer, what was just said in plain words, what to write.",
         );
         ui.add_space(14.0);
         let state = shared.state.as_ref();
@@ -2105,14 +2113,11 @@ impl Window {
         let call = call_word(config).to_string();
         widgets::group(ui, &theme, |g| {
             let note = match (mode, state) {
-                (Mode::Meeting, Some(state)) => format!(
-                    "Meeting: what is said is being written to {}, and the panel shows what you can answer. Say \u{201c}{call}\u{201d} first to have Gesit do something.",
+                (Mode::Assist, Some(state)) => format!(
+                    "Assist: what is said is being written to {}, and the panel shows what helps. Say \u{201c}{call}\u{201d} first to have Gesit do something.",
                     state.meeting_file,
                 ),
-                (Mode::Coding, _) => format!(
-                    "Coding: Gesit follows the talk and your screen, and the panel shows the code to write. Say \u{201c}{call}\u{201d} first to have it do something."
-                ),
-                _ => "Assistant: what you say gets done. Meeting: Gesit writes down what is said and helps you answer; the notes are written into Documents/Gesit when you leave the mode. Coding: it shows the code to write for what is asked or on your screen.".to_string(),
+                _ => "Requests: what you say gets done. Assist: Gesit follows the talk and your screen and helps in a panel. What is said is written down, with notes into Documents/Gesit when you turn it off.".to_string(),
             };
             g.row("Mode", &note, |ui| {
                 ui.add_enabled_ui(running, |ui| {
@@ -2127,7 +2132,7 @@ impl Window {
             });
             g.row(
                 "The panel",
-                "A small window that stays above the others, with the help of the mode you are in and a field to type into. It shrinks to a dot. It is an ordinary window: a shared screen shows it too.",
+                "A small window with the help and a field to type into. Tell it there what you are busy with, or give it a file or a folder to read. It shrinks to a dot. It is an ordinary window: a shared screen shows it too.",
                 |ui| {
                     ui.add_enabled_ui(running, |ui| {
                         if widgets::button(ui, &theme, Kind::Plain, "Open the panel").clicked() {
@@ -2136,12 +2141,25 @@ impl Window {
                     });
                 },
             );
+            g.row(
+                "Keep the panel on top",
+                "It stays above the other windows, where the desktop allows that. Off: it is a window like any other.",
+                |ui| {
+                    let mut on = config.hearing.panel_on_top;
+                    if widgets::toggle(ui, &theme, &mut on, "Keep the panel on top").changed() {
+                        self.send(Job::Tell(Request::Hear {
+                            control: Control::PanelOnTop(on),
+                        }));
+                        self.save(&[(&["hearing", "panel_on_top"], Change::Flag(on))], false);
+                    }
+                },
+            );
         });
 
-        widgets::section(ui, &theme, "Help in a meeting");
+        widgets::section(ui, &theme, "What it helps with");
         widgets::group(ui, &theme, |g| {
             g.row(
-                "The meeting's language",
+                "The language you talk in",
                 "What you can say is worded in it, whatever language you say or type it in.",
                 |ui| {
                     if widgets::field(ui, &mut self.form.meeting_language, "English", 200.0)
@@ -2163,12 +2181,12 @@ impl Window {
                 },
             );
             g.row(
-                "Replies",
-                "Suggest: when you are asked something, the panel shows what you can answer, and what you say yourself is worded too. Only mine: it words what you say or type and suggests nothing. Off: it only writes down.",
+                "Help by itself",
+                "On: the panel shows what fits as the talk goes: an answer when you are asked something, code when there is a problem to solve, and what you say yourself in the language above. Only mine: it words what you say. Off: it only writes down. The buttons in the panel always work.",
                 |ui| {
                     let mut replies = config.hearing.reply;
                     let kinds = [
-                        (Replies::Suggest, "Suggest"),
+                        (Replies::Suggest, "On"),
                         (Replies::Translate, "Only mine"),
                         (Replies::Off, "Off"),
                     ];
@@ -2185,7 +2203,7 @@ impl Window {
             );
             g.row(
                 "Show the conversation",
-                "The panel shows what is said as it is said. Off: only the help. It is written to the meeting's file either way.",
+                "The panel shows what is said as it is said. Off: only the help. It is written to the file either way.",
                 |ui| {
                     let mut on = config.hearing.transcript;
                     if widgets::toggle(ui, &theme, &mut on, "Show the conversation").changed() {
@@ -2226,7 +2244,7 @@ impl Window {
             );
             g.row(
                 "Translate into",
-                "A language, such as Indonesian: captions are shown in it, the original underneath, and in a meeting you are told in it what a suggested reply means. Each line goes to your quick model.",
+                "A language, such as Indonesian: captions are shown in it, the original underneath, and with Assist on you are told in it what a suggested reply means and what was just said. Each line goes to your quick model.",
                 |ui| {
                     if widgets::field(ui, &mut self.form.translate, "No translation", 200.0)
                         .lost_focus()
@@ -2253,7 +2271,7 @@ impl Window {
         widgets::group(ui, &theme, |g| {
             g.row(
                 "Learn by itself",
-                "Lets it write down what helps next time: your name, what you prefer, words it misheard. Never passwords.",
+                "Lets it write down what helps next time: your name, what you prefer, words it misheard, how an application is used and what you asked for there. Never passwords.",
                 |ui| {
                     let mut on = config.memory.learn;
                     if widgets::toggle(ui, &theme, &mut on, "Learn by itself").changed() {
@@ -2303,9 +2321,10 @@ impl Window {
                     typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                 if entered && !self.form.fact.trim().is_empty() {
                     let fact = std::mem::take(&mut self.form.fact);
-                    self.remember(|memory| {
-                        memory.remember(&fact);
-                    });
+                    self.remembered_as(store().remember(&Keep {
+                        text: &fact,
+                        ..Keep::default()
+                    }));
                 }
             });
         });
@@ -2316,6 +2335,7 @@ impl Window {
                 }
             });
         }
+        self.of_the_computer(ui, &theme);
 
         widgets::section(ui, &theme, "Names and terms you say");
         let words = self.memory.words.clone();
@@ -2351,6 +2371,62 @@ impl Window {
                     memory.words.remove(index);
                 }
             });
+        }
+    }
+
+    /// What is remembered of this computer and of each application: files of
+    /// their own, which open in the user's editor.
+    fn of_the_computer(&mut self, ui: &mut Ui, theme: &Theme) {
+        widgets::section(ui, theme, "This computer and its applications");
+        let (mut open, mut forget) = (None, None);
+        widgets::group(ui, theme, |g| {
+            let known = self.device.line();
+            g.row(
+                "This computer",
+                if known.is_empty() {
+                    "Gesit writes down its screens and its system when it runs."
+                } else {
+                    &known
+                },
+                |ui| {
+                    if !known.is_empty()
+                        && widgets::button(ui, theme, Kind::Plain, "Open").clicked()
+                    {
+                        open = Some(store().device_file());
+                    }
+                },
+            );
+            if self.pages.is_empty() {
+                g.fact(
+                    "No application yet",
+                    "What Gesit learns about one, and what it did there, is kept in a file for each.",
+                    |_| {},
+                );
+            }
+            for page in &self.pages {
+                let app = &page.app;
+                let mut note = app.counts();
+                if !app.about.is_empty() {
+                    note = format!("{} ({note})", app.about);
+                }
+                g.row(&app.name, &note, |ui| {
+                    if widgets::button(ui, theme, Kind::Plain, "Forget").clicked() {
+                        forget = Some(page.file.clone());
+                    }
+                    if widgets::button(ui, theme, Kind::Plain, "Open").clicked() {
+                        open = Some(page.file.clone());
+                    }
+                });
+            }
+        });
+        if let Some(file) = open
+            && let Err(e) = open_path(&file)
+        {
+            self.notice = Some(sentence(&format!("{e:#}")));
+        }
+        if let Some(file) = forget {
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            self.remembered_as(store().forget_app(&name));
         }
     }
 
@@ -2539,16 +2615,6 @@ impl Window {
             self.asked_apps = true;
             self.send(Job::Apps);
         }
-        if self.whose_ai(ui, config, shared) {
-            return;
-        }
-        if config.uses_cloud() || self.cloud_open {
-            self.cloud(ui, config, shared);
-        }
-        if config.uses_cloud() {
-            self.quick_model(ui, config);
-            return;
-        }
         if self.provider(ui, config, shared) {
             // What is below is about the one that was left.
             return;
@@ -2621,6 +2687,8 @@ impl Window {
         }
 
         self.quick_model(ui, config);
+        self.quick_decisions(ui, config, shared);
+        self.other_apps(ui);
 
         ui.add_space(16.0);
         widgets::group(ui, &theme, |g| {
@@ -2638,10 +2706,41 @@ impl Window {
         });
     }
 
-    /// The two ways to run Gesit. True when the other one was taken into use.
-    fn whose_ai(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) -> bool {
+    /// How an AI app of the user's own gets to work through Gesit.
+    fn other_apps(&mut self, ui: &mut Ui) {
         let theme = self.theme.clone();
-        let hosted = config.uses_cloud();
+        widgets::section(ui, &theme, "Use Gesit from your AI app");
+        let mut copy = None;
+        widgets::group(ui, &theme, |g| {
+            g.fact(
+                "Your AI app thinks, Gesit works the computer",
+                "Register Gesit in the app you already use. It can then see the screen, use your applications and ask you things. Gesit still asks you before anything risky, and has to be open.",
+                |_| {},
+            );
+            for app in crate::connect::known_apps() {
+                let note = format!("{}\n{}", app.about, app.copy);
+                g.fact(app.name, &note, |ui| {
+                    let label = if self.copied == Some(app.key) {
+                        "Copied"
+                    } else {
+                        "Copy"
+                    };
+                    if widgets::button(ui, &theme, Kind::Plain, label).clicked() {
+                        copy = Some((app.key, app.copy.clone()));
+                    }
+                });
+            }
+        });
+        if let Some((key, text)) = copy {
+            ui.ctx().copy_text(text);
+            self.copied = Some(key);
+        }
+    }
+
+    /// The quick decisions of Gesit Cloud: a switch, and what goes with it.
+    fn quick_decisions(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
+        let theme = self.theme.clone();
+        let on = config.uses_cloud();
         // The browser has answered.
         let answered = shared
             .linking
@@ -2650,85 +2749,55 @@ impl Window {
         if let Some((linked, said)) = answered {
             self.shared.lock().unwrap().linking = None;
             self.linked = link::is_linked();
+            self.agreed = link::has_agreed();
             self.asked_account = false;
-            if linked && !hosted {
-                self.use_cloud(config);
-                return true;
+            if linked {
+                self.decide_in_cloud(true);
             }
             self.notice = (!linked).then_some(said);
+            return;
         }
-        widgets::section(ui, &theme, "Two ways to run Gesit");
-        let (mut own, mut cloud) = (false, false);
+        widgets::section(ui, &theme, "Quick decisions");
+        let mut wanted = on || self.cloud_open;
+        let mut pressed = false;
         widgets::group(ui, &theme, |g| {
-            let tag = |on: bool| on.then_some(("In use", theme.accent));
-            own = g
-                .choice(
-                    !hosted,
-                    true,
-                    "Your own AI, free",
-                    "An AI app, a key or a local model you already have. Gesit asks for no account and no money.",
-                    tag(!hosted),
-                )
-                .clicked();
-            cloud = g
-                .choice(
-                    hosted,
-                    true,
-                    "Gesit Cloud, pay once",
-                    "Nothing to set up: sign in, buy credits once and start. No subscription. Everything that is free stays free.",
-                    tag(hosted),
-                )
-                .clicked();
+            g.row(
+                "Let Gesit Cloud decide first",
+                "It hears what you say while your computer still turns it into text, and names a command you can say or passes it on. The thinking and the writing stay with your own AI above. It uses credits, and it is optional.",
+                |ui| {
+                    pressed = widgets::toggle(
+                        ui,
+                        &theme,
+                        &mut wanted,
+                        "Let Gesit Cloud decide first",
+                    )
+                    .changed();
+                },
+            );
         });
-        if cloud && !hosted {
-            if self.linked {
-                self.use_cloud(config);
-                return true;
-            }
-            self.cloud_open = true;
-        }
-        if own {
+        if pressed && !wanted {
             self.stop_link();
             self.cloud_open = false;
-            if hosted {
-                self.use_own(config);
-                return true;
+            if on {
+                self.decide_in_cloud(false);
             }
+            return;
         }
-        false
+        if pressed && self.linked && self.agreed {
+            self.decide_in_cloud(true);
+            return;
+        }
+        self.cloud_open |= pressed;
+        if wanted {
+            ui.add_space(12.0);
+            self.cloud(ui, config, shared);
+        }
     }
 
-    /// Takes Gesit Cloud into use, and keeps what was in use for later.
-    fn use_cloud(&mut self, config: &Config) {
+    fn decide_in_cloud(&mut self, on: bool) {
         self.cloud_open = false;
-        let name = match cloud_table(config) {
-            Some(name) => name.to_string(),
-            None => free_name(config, CLOUD_NAME),
-        };
-        self.save(
-            &[
-                (&["cloud", "before"], Change::Text(config.provider.clone())),
-                (
-                    &["providers", name.as_str(), "kind"],
-                    Change::Text("gesit-cloud".into()),
-                ),
-                (&["provider"], Change::Text(name.clone())),
-            ],
-            true,
-        );
-    }
-
-    /// Goes back to the user's own AI.
-    fn use_own(&mut self, config: &Config) {
-        self.typing = [Typing::No; 2];
-        match own_provider(config) {
-            Some(name) => self.set(&["provider"], Change::Text(name.to_string())),
-            // There never was one: the first that can be added.
-            None => {
-                let (name, rows) = Api::Claude.table();
-                self.add_provider(&free_name(config, name), &rows);
-            }
-        }
+        let kind = if on { "remote" } else { "off" };
+        self.set(&["router", "kind"], Change::Text(kind.into()));
     }
 
     fn stop_link(&mut self) {
@@ -2745,8 +2814,7 @@ impl Window {
     /// Gesit Cloud: linking this computer, and what is left once it is.
     fn cloud(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let theme = self.theme.clone();
-        widgets::section(ui, &theme, "Gesit Cloud");
-        if !self.linked {
+        if !self.linked || !self.agreed {
             match &shared.linking {
                 Some(linking) => self.waiting_for_browser(ui, linking),
                 None => self.before_linking(ui, config),
@@ -2781,23 +2849,32 @@ impl Window {
                 &theme,
                 Tone::Warn,
                 "Your credits have run out",
-                "Buy more below, or choose Your own AI above. What is free keeps working.",
+                "Your own AI decides now, so nothing stops. Buy credits below to have quick decisions again.",
             );
             ui.add_space(12.0);
         }
         let (mut buy, mut forget) = (false, false);
+        let mut looks = None;
         widgets::group(ui, &theme, |g| {
+            g.row(
+                "Let it look at the screen",
+                "Sends a small picture of the screen along with what you say, so it can tell what you mean by \u{201c}this\u{201d}. Off, it only knows the title of the window in front.",
+                |ui| {
+                    let mut on = config.router.screen;
+                    if widgets::toggle(ui, &theme, &mut on, "Let it look at the screen").changed()
+                    {
+                        looks = Some(on);
+                    }
+                },
+            );
             g.row("Credits left", &note, |ui| {
                 widgets::remark(ui, theme.text, &left);
             });
-            g.row(
-                "Used this session",
-                "Since Gesit was started. An answer that was stopped halfway may be missing here.",
-                |ui| {
-                    let used = state.map_or(0, |state| state.cloud_used);
-                    widgets::remark(ui, theme.text, &link::grouped(used));
-                },
-            );
+            g.row("Used this session", "Since Gesit was started.", |ui| {
+                let (asked, used) =
+                    state.map_or((0, 0), |state| (state.cloud_asked, state.cloud_used));
+                widgets::remark(ui, theme.text, &used_in_words(asked, used));
+            });
             g.row(
                 "Buy credits",
                 "Opens the website. You pay once, nothing renews and credits do not expire. Within 14 days you can cancel and get the price of unused credits back. Not offered in the European Economic Area, the United Kingdom and Switzerland.",
@@ -2808,23 +2885,24 @@ impl Window {
             );
             g.row(
                 "This computer",
-                "Linked to your account. Disconnecting forgets the link here and goes back to your own AI. To end its access for good, remove it on the website too.",
+                "Linked to your account. Disconnecting forgets the link here, and your own AI decides alone. To end its access for good, remove it on the website too.",
                 |ui| {
                     forget = widgets::button(ui, &theme, Kind::Plain, "Disconnect").clicked();
                 },
             );
         });
+        if let Some(on) = looks {
+            self.set(&["router", "screen"], Change::Flag(on));
+        }
         if buy {
             self.open_page(&link::pricing_url(config));
         }
         if forget {
-            match link::forget(&link::token_path()) {
+            match link::disconnect() {
                 Ok(_) => {
-                    self.linked = false;
+                    (self.linked, self.agreed) = (false, false);
                     self.shared.lock().unwrap().account = None;
-                    if config.uses_cloud() {
-                        self.use_own(config);
-                    }
+                    self.decide_in_cloud(false);
                 }
                 Err(e) => self.notice = Some(sentence(&format!("{e:#}"))),
             }
@@ -2843,6 +2921,20 @@ impl Window {
             link::NOTICE,
         );
         ui.add_space(12.0);
+        if self.linked {
+            // Linked under an older notice: there is nothing left to do but
+            // to agree again.
+            if widgets::button(ui, &theme, Kind::Primary, "Agree").clicked() {
+                match link::agree() {
+                    Ok(()) => {
+                        self.agreed = true;
+                        self.decide_in_cloud(true);
+                    }
+                    Err(e) => self.notice = Some(sentence(&format!("{e:#}"))),
+                }
+            }
+            return;
+        }
         widgets::callout(
             ui,
             &theme,
@@ -2854,6 +2946,10 @@ impl Window {
         ui.horizontal(|ui| {
             let agree = widgets::button(ui, &theme, Kind::Primary, "Agree and connect");
             if agree.clicked() {
+                if let Err(e) = link::agree() {
+                    self.notice = Some(sentence(&format!("{e:#}")));
+                    return;
+                }
                 self.notice = None;
                 self.stop_linking = Default::default();
                 self.shared.lock().unwrap().linking = Some(Linking::default());
@@ -3044,7 +3140,7 @@ impl Window {
         widgets::group(ui, &theme, |g| {
             let same = quick.is_none();
             let tag = same.then_some(("In use", theme.accent));
-            let note = "Captions, what to say in a meeting and the notes are worded by the model above. Fine when that one answers fast.";
+            let note = "Captions, what Assist shows and the notes are worded by the model above. Fine when that one answers fast.";
             if g.choice(same, true, "The same model", note, tag).clicked() && !same {
                 picked = Some(None);
             }
@@ -3786,29 +3882,25 @@ mod tests {
     }
 
     #[test]
-    fn gesit_cloud_is_no_entry_of_the_users_own_list_and_leads_back() {
+    fn gesit_cloud_is_no_way_to_think_any_more() {
         let hosted = "[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n";
-        let own = config(&format!("{CLAUDE}{hosted}"));
-        assert!(!own.uses_cloud());
-        assert_eq!(cloud_table(&own), Some("gesit-cloud"));
-        let entries = provider_entries(&own, &apps(&["Claude Code"]));
-        let cloud = Choice::Table("gesit-cloud".into());
-        assert!(!entries.iter().any(|(choice, _)| *choice == cloud));
-
-        let back = |text: &str| own_provider(&config(text)).map(str::to_string);
-        let both = format!(
-            "provider = \"gesit-cloud\"\n{hosted}[providers.a]\nkind = \"claude-code\"\n[providers.z]\nkind = \"claude-code\"\n"
-        );
-        assert_eq!(back(&both).as_deref(), Some("a"));
-        let known = format!("{both}[cloud]\nbefore = \"z\"\n");
-        assert_eq!(back(&known).as_deref(), Some("z"));
-        // What it names is gone, or is Gesit Cloud itself.
-        for gone in ["b", "gesit-cloud"] {
-            let text = format!("{both}[cloud]\nbefore = \"{gone}\"\n");
-            assert_eq!(back(&text).as_deref(), Some("a"));
+        for text in [
+            format!("{CLAUDE}{hosted}"),
+            format!("provider = \"gesit-cloud\"\n{hosted}[providers.a]\nkind = \"claude-code\"\n"),
+        ] {
+            let config = config(&text);
+            let entries = provider_entries(&config, &apps(&["Claude Code"]));
+            let cloud = Choice::Table("gesit-cloud".into());
+            assert!(!entries.iter().any(|(choice, _)| *choice == cloud));
+            assert!(entries.iter().any(|(_, entry)| entry.selected));
         }
-        let alone = format!("provider = \"gesit-cloud\"\n{hosted}");
-        assert_eq!(back(&alone), None);
+    }
+
+    #[test]
+    fn what_was_used_says_no_credits_where_they_are_not_known() {
+        assert_eq!(used_in_words(0, 0), "0 decisions");
+        assert_eq!(used_in_words(1, 1), "1 decision, 1 credit");
+        assert_eq!(used_in_words(1200, 0), "1,200 decisions");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "gesit"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.91"
 description = "A fast, model-agnostic desktop agent: say or type what you want, it sees the screen and acts"
@@ -33,7 +33,7 @@ rustfft = "6"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "signal", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-std", "io-util", "process", "sync", "time", "signal", "fs"] }
 toml = "1"
 toml_edit = "0.25"
 # Runs the two small models that tell a voice from a noise and a finished

@@ -20,6 +20,7 @@ import {
     type Copy,
     cloud,
     copy,
+    further,
     guidePath,
     home,
     kofi,
@@ -100,12 +101,15 @@ ${files
 <p class="note">${inline(c[`dl_${key}_note`])}</p>
 </article>`;
 
-/** One of the four promises: what hurts, the way out, and a picture of it. */
+const readOn = (locale: Locale, slug: string, text: string) =>
+    `<p class="actions"><a class="plain" href="${guidePath(locale, slug)}">${escapeHtml(text)}</a></p>`;
+
+/** One of the five promises: what hurts, the way out, and a picture of it. */
 const feature = (
     c: Copy,
-    n: 1 | 2 | 3 | 4,
-    kind: "chore" | "ask" | "local" | "game",
-    extra = "",
+    n: 1 | 2 | 3 | 4 | 5,
+    kind: "chore" | "ask" | "local" | "browser" | "assist",
+    { extra = "", more = "" } = {},
 ) => `<section class="feature f${n}" id="feature-${n}">
 <div class="wrap">
 <div class="tell">
@@ -117,17 +121,12 @@ const feature = (
 <p>${inline(c[`f${n}_way1`])}</p>
 <p>${inline(c[`f${n}_way2`])}</p>
 </div>
+${more}
 </div>
 ${demo(kind, c)}
 ${extra}
 </div>
 </section>`;
-
-/** The guide that goes further into using the computer by voice alone. */
-const handsFree: Record<Locale, string> = {
-    en: "hands-free-computer",
-    id: "pakai-laptop-tanpa-mouse",
-};
 
 const purposes = (
     locale: Locale,
@@ -137,7 +136,16 @@ const purposes = (
 <dl>
 ${([1, 2, 3] as const).map((n) => `<div><dt>${escapeHtml(c[`for_${n}_t`])}</dt><dd>${inline(c[`for_${n}_p`])}</dd></div>`).join("\n")}
 </dl>
-<p class="actions"><a class="plain" href="${guidePath(locale, handsFree[locale])}">${escapeHtml(c.for_link)}</a></p>
+${readOn(locale, further[locale].handsFree, c.for_link)}
+</section>`;
+
+const memory = (c: Copy) => `<section class="needs lined" id="memory">
+<div class="wrap">
+<h2>${escapeHtml(c.mem_h2)}</h2>
+<dl>
+${([1, 2, 3] as const).map((n) => `<div><dt>${escapeHtml(c[`mem_${n}_t`])}</dt><dd>${inline(c[`mem_${n}_p`])}</dd></div>`).join("\n")}
+</dl>
+</div>
 </section>`;
 
 /** Two smaller promises side by side, each with its picture. */
@@ -158,7 +166,7 @@ ${demo(kind, c)}
 </div>
 </section>`;
 
-/** What Gesit costs: nothing, or credits for who wants the AI set up. */
+/** What Gesit costs: nothing, or credits for who wants the quick decisions too. */
 const payQuestions = (locale: Locale, c: Copy) =>
     ([9, 10, 11, 12] as const).map((n) => ({
         a: c[`faq_${n}_a`],
@@ -188,9 +196,9 @@ ${list([c.pay_free_1, c.pay_free_2, c.pay_free_3, c.pay_free_4])}
 <p class="actions"><a class="button" href="#download">${escapeHtml(c.hero_cta_dl)}</a></p>
 </div>
 <div>
-<h3>${escapeHtml(c.pay_cloud_t)}</h3>
-<ul class="price">
-${packs[locale].map((price) => `<li>${escapeHtml(price)}</li>`).join("\n")}
+<h3>${escapeHtml(c.pay_cloud_t)} <small>${escapeHtml(c.pay_soon)}</small></h3>
+<ul class="packs">
+${packs[locale].map(({ holds, price }) => `<li><b>${escapeHtml(price)}</b>${holds.map((line) => `<span>${escapeHtml(line)}</span>`).join("")}</li>`).join("\n")}
 </ul>
 <ul>
 ${list([c.pay_cloud_1, c.pay_cloud_2, c.pay_cloud_3, c.pay_cloud_4])}
@@ -201,8 +209,12 @@ ${list([c.pay_cloud_1, c.pay_cloud_2, c.pay_cloud_3, c.pay_cloud_4])}
 </div>
 <p class="note">${escapeHtml(c.pay_note)}</p>
 <div class="pair">
-<div>${demo("start", c)}</div>
-<div>${demo("pay", c)}</div>
+<div>
+<h3>${escapeHtml(c.dec_t)}</h3>
+<p>${inline(c.dec_p1)}</p>
+<p>${inline(c.dec_p2)}</p>
+</div>
+<div>${demo("decide", c)}</div>
 </div>
 <div class="answers-list">
 ${questions(payQuestions(locale, c))}
@@ -222,7 +234,7 @@ export const renderHome = (
         [c.needs_2_t, c.needs_2_p],
         [c.needs_3_t, c.needs_3_p],
     ] as const;
-    const faq = ([1, 8, 7, 2, 3, 4, 5, 6] as const).map((n) => ({
+    const faq = ([1, 13, 7, 2, 8, 3, 4, 5, 6] as const).map((n) => ({
         a: c[`faq_${n}_a`],
         q: c[`faq_${n}_q`],
     }));
@@ -271,7 +283,7 @@ ${top(locale, c, "")}
 <a class="plain" href="#video">${escapeHtml(c.hero_cta_video)}</a></p>
 <p class="small">${escapeHtml(c.hero_note)}</p>
 </div>
-${demo("say", c)}
+${demo("order", c)}
 </section>
 ${joke(c)}
 <section class="pain">
@@ -299,23 +311,22 @@ ${joke(c)}
 ${purposes(locale, c)}
 <div id="features">
 ${feature(c, 1, "chore")}
-${feature(
-    c,
-    2,
-    "ask",
-    `<figure class="real">
+${feature(c, 2, "ask", {
+    extra: `<figure class="real">
 <img src="${assets["img/bar.webp"]}" width="900" height="350" alt="${escapeHtml(c.ask_alt)}" loading="lazy">
 <figcaption>${escapeHtml(c.ask_caption)}</figcaption>
 </figure>
 <ul class="controls">
 ${list([c.ctl_1, c.ctl_2, c.ctl_3])}
 </ul>`,
-)}
+})}
 ${feature(c, 3, "local")}
-${feature(c, 4, "game")}
+${feature(c, 4, "browser", { more: readOn(locale, further[locale].browser, c.f4_link) })}
+${feature(c, 5, "assist", { more: readOn(locale, further[locale].assist, c.f5_link) })}
 ${pair(c)}
+${memory(c)}
 </div>
-${apps(c)}
+${apps(locale, c)}
 ${pricing(locale, c)}
 <section class="use wrap" id="use">
 <h2>${escapeHtml(c.use_h2)}</h2>
@@ -350,13 +361,13 @@ ${([1, 2, 3, 4, 5, 6, 7] as const).map((n) => square(c, n)).join("\n")}
 <div class="half stay">
 <h3>${escapeHtml(c.stay_h3)}</h3>
 <ul>
-${list([c.stay_1, c.stay_2, c.stay_3, c.stay_4])}
+${list([c.stay_1, c.stay_2, c.stay_3, c.stay_4, c.stay_5])}
 </ul>
 </div>
 <div class="half leave">
 <h3>${escapeHtml(c.leave_h3)}</h3>
 <ul>
-${list([c.leave_1, c.leave_2, c.leave_3, c.leave_4, c.leave_5])}
+${list([c.leave_1, c.leave_2, c.leave_3, c.leave_4, c.leave_5, c.leave_6])}
 </ul>
 <p>${inline(c.leave_note)}</p>
 </div>
@@ -389,13 +400,13 @@ ${downloads.map((system) => download(c, system)).join("\n")}
 <div class="ran">
 <h3>${escapeHtml(c.ran_h3)}</h3>
 <ul>
-${list([c.ran_1, c.ran_2, c.ran_3, c.ran_4])}
+${list([c.ran_1, c.ran_2, c.ran_3, c.ran_4, c.ran_5])}
 </ul>
 </div>
 <div class="not">
 <h3>${escapeHtml(c.not_h3)}</h3>
 <ul>
-${list([c.not_1, c.not_2, c.not_3, c.not_5, c.not_4])}
+${list([c.not_6, c.not_8, c.not_7, c.not_5, c.not_2, c.not_9, c.not_1, c.not_3, c.not_4])}
 </ul>
 </div>
 </div>

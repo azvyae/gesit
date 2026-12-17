@@ -9,10 +9,12 @@ import { legal, legalKeys, legalPath } from "../src/legal";
 import {
     cloud,
     copy,
+    further,
     guidePath,
     home,
     type Locale,
     locales,
+    moved,
     origin,
     packs,
 } from "../src/site";
@@ -69,55 +71,34 @@ describe.each([...locales])("page in %s", (locale) => {
         ]);
     });
 
-    test("plays along in a game, with a labelled picture of it", async () => {
-        const c = copy[locale];
+    test("the sections lead to their guides", async () => {
         const html = await page(locale);
-        const block = html.match(
-            /<section class="feature f4" id="feature-4">.+?<\/section>/s,
-        )?.[0];
-        for (const slot of ["h2", "p1", "p2", "way1", "way2"] as const) {
-            expect(c[`f4_${slot}`].length, slot).toBeGreaterThan(20);
-            expect(block).toContain(c[`f4_${slot}`]);
-        }
-        expect(block).toContain(`<figure class="demo" data-demo="game"`);
-        expect(block).toContain(
-            `<figcaption><span>${c.demo_note}.</span> ${c.demo_game_alt}</figcaption>`,
-        );
-        expect(block).toContain(`</i>${c.demo_game_app}</p>`);
-        const heard = block
-            ?.match(/data-words>(.+?)<\/span><\/p>/)?.[1]
-            ?.replace(/<[^>]+>/g, "");
-        expect(heard).toBe(c.demo_game_say);
-    });
-
-    test("the board without a script shows how the game stands at the end", async () => {
-        const html = await page(locale);
-        const board = html.match(/<div class="board">(.+?)<\/div>/s)?.[1] ?? "";
-        const taken = new Map(
-            [...board.matchAll(/data-at="(\w\d)">(<svg class="(\w+)")?/g)].map(
-                (m) => [m[1], m[3]],
-            ),
-        );
-        expect(taken.size).toBe(64);
-        // Every piece the animation moves stands where its move ends, and left the square it came from.
-        for (const [from, to, side] of [
-            ["e7", "e5", "dark"],
-            ["g1", "f3", "pale"],
-            ["b8", "c6", "dark"],
-            ["f1", "b5", "pale"],
-        ]) {
-            expect(taken.get(from), from).toBeUndefined();
-            expect(taken.get(to), to).toBe(side);
-        }
+        for (const [section, slug] of [
+            ["for", further[locale].handsFree],
+            ["feature-4", further[locale].browser],
+            ["feature-5", further[locale].assist],
+            ["apps", further[locale].app],
+        ])
+            expect(
+                html.match(
+                    new RegExp(`id="${section}">.+?</section>`, "s"),
+                )?.[0],
+                section,
+            ).toContain(`href="${guidePath(locale, slug ?? "")}"`);
     });
 
     test("says what both ways cost and where credits are bought", async () => {
         const html = await page(locale);
         const block =
             html.match(/<section class="pricing".+?<\/section>/s)?.[0] ?? "";
-        const shown = block.match(/<ul class="price">.+?<\/ul>/s)?.[0] ?? "";
+        const shown = block.match(/<ul class="packs">.+?<\/ul>/s)?.[0] ?? "";
         expect(shown.match(/<li>/g)).toHaveLength(packs[locale].length);
-        for (const price of packs[locale]) expect(shown).toContain(price);
+        for (const { holds, price } of packs[locale])
+            for (const text of [price, ...holds]) expect(shown).toContain(text);
+        // It cannot be bought yet, and the price says so right beside it.
+        expect(block.split('<ul class="packs">')[0]).toContain(
+            copy[locale].pay_soon,
+        );
         const buys = [
             ...block.matchAll(/<a class="button" href="(https:[^"]+)"/g),
         ].map((m) => m[1]);
@@ -141,13 +122,13 @@ describe.each([...locales])("page in %s", (locale) => {
         ];
         expect(figures.map((m) => m[1]).toSorted()).toEqual([
             "ask",
+            "assist",
+            "browser",
             "chore",
+            "decide",
             "fast",
-            "game",
             "local",
-            "pay",
-            "say",
-            "start",
+            "order",
             "write",
         ]);
         for (const [, kind, label] of figures)
@@ -160,16 +141,6 @@ describe.each([...locales])("page in %s", (locale) => {
             for (const kind of ["privacy", "terms", "refund"] as const)
                 expect(html, key).toContain(`href="${cloud[locale][kind]}"`);
         }
-    });
-
-    test("the guide about games shows the game", async () => {
-        const slug = {
-            en: "ai-that-plays-games-with-you",
-            id: "ai-yang-bisa-main-game",
-        }[locale];
-        expect(await read(`${guidePath(locale, slug)}.html`)).toContain(
-            'data-demo="game"',
-        );
     });
 
     test("offers exactly the files a release has", async () => {
@@ -301,6 +272,24 @@ test("no two pages share a title or a description", async () => {
 test("every guide is linked from its language's home page", async () => {
     for (const [address, locale] of listed)
         expect(await page(locale)).toContain(`href="${address}"`);
+});
+
+test("addresses that are gone lead to a page that is there", async () => {
+    const lines = (await read("_redirects")).trim().split("\n");
+    expect(lines).toHaveLength(Object.keys(moved).length);
+    for (const line of lines) {
+        const [from = "", to = "", status] = line.split(" ");
+        expect(status).toBe("301");
+        expect(await Bun.file(join(out, fileOf(from))).exists()).toBe(false);
+        expect(await Bun.file(join(out, fileOf(to))).exists()).toBe(true);
+    }
+});
+
+test("no page offers Gesit for games or names an engine it lost", async () => {
+    for (const [address] of listed)
+        expect(await read(fileOf(address))).not.toMatch(
+            /\bgames?\b|\bchess\b|\bcatur\b|whisper|cohere/i,
+        );
 });
 
 test("captions run forward and stay inside the film", async () => {
