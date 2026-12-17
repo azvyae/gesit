@@ -14,9 +14,9 @@
 # Which [providers.<name>] table drives the agent.
 provider = "claude"
 
-# A second model for what has to be quick: translating captions, wording what
-# you say in a meeting, the notes. Name a [providers.<name>] table with a small,
-# fast model. Left out: the provider above does that too.
+# A second model for what has to be quick: translating captions, what Assist
+# shows you, the notes. Name a [providers.<name>] table with a small, fast
+# model. Left out: the provider above does that too.
 # quick_provider = "quick"
 
 # --- Providers: define as many as you like, pick one above. ------------------
@@ -186,34 +186,32 @@ detector = "level"
 smart_turn = false
 
 # What Gesit hears besides your requests. All off until you turn it on,
-# here, on the Meetings page, or by saying so ("show captions",
+# here, on the Assist page, or by saying so ("show captions",
 # "translate that into Indonesian", "I am in a meeting").
 #
-# Gesit has three modes, chosen in the tray, the panel, the Meetings page, with
-# `gesit mode assistant|meeting|coding` or by saying so. It always starts as
-# the assistant.
-#   assistant  what you say is a request, and gets done
-#   meeting    what is said is written down; a panel that stays on top shows
-#              what you can answer and words what you say or type in the
-#              meeting's language; Gesit acts only when called by name
-#   coding     the panel shows the code to write for what is asked or on your
-#              screen; Gesit acts only when called by name
+# Gesit does what you say. With Assist on it stays beside you while you talk with
+# people or work on code: it follows the talk and the screen and shows in a panel
+# what helps, such as what you can answer, what was just said in plain words, or
+# the code to write. What is said is written down, and Gesit acts only when
+# called by name. Turn it on in the tray, the panel, the Assist page, with `gesit
+# mode assist` or by saying so. It is always off when Gesit starts.
 [hearing]
 computer = false       # listen to what the computer plays: a call, a video.
                        # The last minutes go along with each request, so you
                        # can ask about what was said. Linux only so far
 captions = false       # show it as text on the bar, a sentence at a time
 translate = ""         # a language, such as "Indonesian": captions are shown
-                       # in it, and in a meeting you are told in it what a
-                       # suggested reply means. Each line goes to your quick
-                       # model to be translated
-meeting_language = "English"   # the language meetings are held in: what you
-                       # can say is worded in it
-reply = "suggest"      # help with answers in a meeting. "suggest": when you
-                       # are asked something, show what you can answer, and
-                       # word what you say yourself. "translate": only word
-                       # what you say or type. "off": only write down
+                       # in it, and Assist tells you in it what a suggested
+                       # reply means and what was just said. Each line goes to
+                       # your quick model to be translated
+meeting_language = "English"   # the language you talk with others in: what
+                       # you can say is worded in it
+reply = "suggest"      # what Assist shows by itself. "suggest": what fits as
+                       # the talk goes, and what you say yourself put into the
+                       # language above. "translate": only what you say.
+                       # "off": it only writes down. The buttons always work
 transcript = true      # show the conversation in the panel as it goes
+panel_on_top = true    # keep the panel above the other windows
 
 # What Gesit keeps between requests, in ~/.local/share/gesit/memory.md: a
 # text file you can read and edit.
@@ -257,7 +255,7 @@ gpu = false            # run the local one on the graphics card (Vulkan)
 # url = "https://gesit-cloud.azvya.dev"
 
 [app]
-name = "Gesit"         # what the assistant is called. In a meeting, and when
+name = "Gesit"         # what the assistant is called. With Assist on, and when
                        # no wake word is set, this is the word to call it by
 theme = "quiet"        # how the bar looks: "quiet" (plain, dark), "paper"
                        # (plain, light) or "aurora" (flowing colour, a glow)

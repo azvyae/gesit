@@ -29,19 +29,22 @@ pub enum Request {
     },
     /// The config changed: start over with it.
     Reload,
-    /// Change what is done with what is heard: captions, meeting mode.
+    /// Change what is done with what is heard: captions, Assist.
     Hear {
         control: crate::wishes::Control,
     },
     /// What the panel shows: the mode, the talk, the help on offer.
     Board,
-    /// Typed into the panel: what to say in a meeting, a question about
-    /// code, or a request.
+    /// Typed into the panel: what to say to the others, a question, or a
+    /// request.
     Tell {
         text: String,
     },
-    /// Asked for with a click: what could I say now, what do I write.
-    Help,
+    /// Asked for with a click: what helps now, or one kind of help.
+    Help {
+        #[serde(default)]
+        want: Want,
+    },
     /// Open the panel, or bring it to the front.
     Panel,
     /// Which screens Gesit can look at. `reshare` has the desktop ask the
@@ -59,6 +62,21 @@ pub enum Request {
         steps: Vec<serde_json::Value>,
     },
     Quit,
+}
+
+/// The help that is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Want {
+    /// Whatever fits what is going on.
+    #[default]
+    Best,
+    /// Words to say.
+    Reply,
+    /// What was just said, in plain words.
+    Plain,
+    /// The code for what is asked or on the screen.
+    Code,
 }
 
 /// What Gesit is doing, for the settings window.
@@ -153,7 +171,12 @@ mod tests {
             Control::Captions(false),
             Control::HearComputer(true),
             Control::Translate("Bahasa Indonesia".into()),
-            Control::Mode(crate::wishes::Mode::Coding),
+            Control::Mode(crate::wishes::Mode::Assist),
+            Control::Context {
+                about: "The weekly".into(),
+                path: "~/agenda.md".into(),
+            },
+            Control::PanelOnTop(false),
             Control::Replies(crate::config::Replies::Translate),
             Control::Transcript(false),
             Control::MeetingLanguage("English".into()),
@@ -183,6 +206,18 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"cmd":"reload"}"#).unwrap(),
             Request::Reload
+        );
+        // As the panel and scripts sent them while there were three modes.
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"cmd":"help"}"#).unwrap(),
+            Request::Help { want: Want::Best }
+        );
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"cmd":"hear","control":{"mode":"coding"}}"#)
+                .unwrap(),
+            Request::Hear {
+                control: crate::wishes::Control::Mode(crate::wishes::Mode::Assist)
+            }
         );
     }
 

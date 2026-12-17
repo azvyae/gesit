@@ -101,7 +101,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use ipc::{ListenMode, Reply, Request};
+use ipc::{ListenMode, Reply, Request, Want};
 use os::Quiet;
 use wishes::Control;
 
@@ -124,20 +124,23 @@ Usage:
       -n, --no-screen       answer without looking at or touching the screen
       -v, --verbose         show timings for every step
   gesit listen [on|off]     turn voice input on or off (toggles without argument)
-  gesit mode assistant|meeting|coding
+  gesit mode assistant|assist
                             what Gesit is there for. assistant: what you say
-                            gets done. meeting: it writes down what is said,
-                            suggests what you can answer and words what you say
-                            or type in the meeting's language, in a panel that
-                            stays on top; the notes are written when the mode
-                            is left. coding: the panel shows the code to write
-                            for what is asked or on the screen
-  gesit meeting on|off      the same as mode meeting, and back to assistant
+                            gets done. assist: it follows the talk and helps in
+                            a panel that stays on top: what you can answer, what
+                            was just said in plain words, the code to write; the
+                            notes are written when the mode is left. (meeting
+                            and coding, the two modes it was before, mean assist)
+  gesit assist [--read <path>] [<what it is about>]
+                            turn Assist on and say what you need help with: a
+                            few words, a file or a folder to read, or both
+  gesit meeting on|off      the same as mode assist, and back
   gesit panel               open the panel, or bring it to the front
-  gesit tell <text>         as if typed into the panel: what to say in a
-                            meeting, a question in coding mode, else a request
-  gesit suggest             in a meeting: what could I answer now. In coding
-                            mode: the code for what is asked or on the screen
+  gesit tell <text>         as if typed into the panel: in Assist what you want
+                            to say or a question, else a request
+  gesit suggest [reply|plain|code]
+                            in Assist: what helps now, or only what I could
+                            answer, what was just said, the code to write
   gesit captions on|off     show what the computer plays as text on the bar
   gesit translate <language> | off
                             show those captions in another language
@@ -211,6 +214,11 @@ enum Command {
     SetupRouter,
     /// Asks the local router about something said, and does nothing.
     Route(route::RouteState),
+    /// Says what the user wants help with, and turns Assist on.
+    Assist {
+        about: String,
+        path: String,
+    },
     /// Links this computer to Gesit Cloud, or says how that stands.
     Cloud(link::Wanted),
     /// Writes pictures of the on-screen bar, to look at its design.
@@ -276,7 +284,32 @@ fn parse_args(args: &[String]) -> Result<Command> {
             _ => bail!("panel-window takes --pictures <directory> or nothing"),
         },
         "panel" => send(Request::Panel),
-        "suggest" => send(Request::Help),
+        "suggest" => {
+            let want = match rest.first().map(String::as_str) {
+                None => Want::Best,
+                Some("reply") => Want::Reply,
+                Some("plain") => Want::Plain,
+                Some("code") => Want::Code,
+                Some(other) => bail!("suggest takes reply, plain or code, not \"{other}\""),
+            };
+            send(Request::Help { want })
+        }
+        "assist" => {
+            let (mut path, mut words) = (String::new(), Vec::new());
+            let mut rest = rest.iter();
+            while let Some(arg) = rest.next() {
+                if arg == "--read" {
+                    let given = rest.next().context("--read needs a file or a folder")?;
+                    path = std::path::absolute(given)?.to_string_lossy().into_owned();
+                } else {
+                    words.push(arg.as_str());
+                }
+            }
+            Ok(Command::Assist {
+                about: words.join(" "),
+                path,
+            })
+        }
         "tell" => {
             let text = rest.join(" ");
             if text.trim().is_empty() {
@@ -287,7 +320,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
         "mode" => {
             let wanted = rest.first().map(String::as_str).unwrap_or_default();
             let Some(mode) = wishes::Mode::named(wanted) else {
-                bail!("mode takes assistant, meeting or coding");
+                bail!("mode takes assistant or assist");
             };
             send(Request::Hear {
                 control: Control::Mode(mode),
@@ -835,6 +868,17 @@ fn run(command: Command) -> Result<ExitCode> {
             println!("not running");
             return Ok(ExitCode::FAILURE);
         }
+        Command::Assist { about, path } => {
+            if !(about.is_empty() && path.is_empty()) {
+                let control = Control::Context { about, path };
+                let code = converse(Request::Hear { control }, false)?;
+                if code != ExitCode::SUCCESS {
+                    return Ok(code);
+                }
+            }
+            let control = Control::Mode(wishes::Mode::Assist);
+            return converse(Request::Hear { control }, false);
+        }
         Command::Send { request, verbose } => return converse(request, verbose),
     }
     Ok(ExitCode::SUCCESS)
@@ -1135,12 +1179,24 @@ mod tests {
         assert_eq!(hear("meeting on"), Some(Control::Meeting(true)));
         assert_eq!(
             hear("mode coding"),
-            Some(Control::Mode(wishes::Mode::Coding))
+            Some(Control::Mode(wishes::Mode::Assist))
         );
         assert_eq!(
             hear("mode rapat"),
-            Some(Control::Mode(wishes::Mode::Meeting))
+            Some(Control::Mode(wishes::Mode::Assist))
         );
+        assert_eq!(
+            parse_args(&args("assist --read /tmp/agenda.md the weekly")).unwrap(),
+            Command::Assist {
+                about: "the weekly".into(),
+                path: std::path::absolute("/tmp/agenda.md")
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            }
+        );
+        assert!(parse_args(&args("assist --read")).is_err());
+        assert!(parse_args(&args("suggest loudly")).is_err());
         assert_eq!(hear("mode"), None);
         assert_eq!(hear("mode party"), None);
         assert_eq!(hear("meeting stop"), Some(Control::Meeting(false)));

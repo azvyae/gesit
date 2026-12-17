@@ -1,7 +1,7 @@
-//! The panel: a small window that stays above the others while Gesit is
-//! among people. In a meeting it shows what to say and takes what the user
-//! wants to say; in coding mode it shows the code to write. It shrinks to a
-//! dot, which a click opens again.
+//! The panel: a small window that stays above the others while Assist is on.
+//! It shows what helps: what to say, what was just said in plain words, the
+//! code to write. It takes what the user wants to say and what they are busy
+//! with. It shrinks to a dot, which a click opens again.
 //!
 //! It is an ordinary window. Whoever sees the user's screen, in a shared
 //! screen or a recording, sees the panel as well.
@@ -15,17 +15,17 @@ use anyhow::{Result, anyhow};
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
     self, Align, CornerRadius, FontFamily, FontId, Id, Key, Layout, PointerButton, Rect, RichText,
-    Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportCommand, WidgetInfo, WidgetType, pos2,
-    vec2,
+    Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportCommand, WidgetInfo, WidgetType,
+    WindowLevel, pos2, vec2,
 };
 
 use super::theme::{self, Theme};
 use super::widgets::{self, Kind};
 use crate::actions::shorten;
-use crate::config::Replies;
+use crate::config::{Config, Replies};
 use crate::edit::{self, Change};
 use crate::hearing::{Board, Card, CardKind, Said};
-use crate::ipc::{Reply, Request};
+use crate::ipc::{Reply, Request, Want};
 use crate::wishes::{Control, Mode};
 
 const WIDTH: f32 = 440.0;
@@ -46,14 +46,27 @@ const GONE_AFTER: Duration = Duration::from_secs(5);
 const COPIED: Duration = Duration::from_millis(1600);
 
 /// How large the window is for what it shows.
-fn size_for(mode: Mode, small: bool) -> Vec2 {
+fn size_for(board: &Board, small: bool) -> Vec2 {
     if small {
         return Vec2::splat(DOT);
     }
-    match mode {
+    let code = board
+        .card
+        .as_ref()
+        .is_some_and(|card| !card.code.is_empty());
+    match board.mode {
         Mode::Assistant => vec2(WIDTH, ASSISTANT_HEIGHT),
-        Mode::Meeting => vec2(WIDTH, HEIGHT),
-        Mode::Coding => vec2(CODE_WIDTH, HEIGHT),
+        Mode::Assist if code => vec2(CODE_WIDTH, HEIGHT),
+        Mode::Assist => vec2(WIDTH, HEIGHT),
+    }
+}
+
+/// Where the panel stands among the other windows.
+fn level(on_top: bool) -> WindowLevel {
+    if on_top {
+        WindowLevel::AlwaysOnTop
+    } else {
+        WindowLevel::Normal
     }
 }
 
@@ -111,16 +124,29 @@ fn work(shared: Arc<Mutex<Shared>>, requests: Receiver<Request>, ctx: egui::Cont
     }
 }
 
+/// One look of the panel, to be pictured.
+struct Sample {
+    name: &'static str,
+    board: Board,
+    small: bool,
+    /// The user is saying what they are busy with.
+    editing: bool,
+}
+
 /// Made-up boards, for pictures of the panel: how its design is looked at
 /// without a meeting.
-fn samples() -> Vec<(&'static str, Board, bool)> {
+fn samples() -> Vec<Sample> {
     let line = |mine: bool, text: &str, translated: &str| Said {
         mine,
         text: text.into(),
         translated: translated.into(),
     };
-    let meeting = Board {
-        mode: Mode::Meeting,
+    let talk = Board {
+        mode: Mode::Assist,
+        on_top: true,
+        about: "The weekly about moving the database. I own the last tables.".into(),
+        path: "~/Documents/agenda.md".into(),
+        now: "Mereka bertanya kapan tabel terakhir selesai dipindahkan.".into(),
         transcript: true,
         replies: Replies::Suggest,
         language: "English".into(),
@@ -147,8 +173,10 @@ fn samples() -> Vec<(&'static str, Board, bool)> {
         }),
         ..Board::default()
     };
-    let coding = Board {
-        mode: Mode::Coding,
+    let code = Board {
+        mode: Mode::Assist,
+        on_top: true,
+        path: "~/projects/numbers".into(),
         transcript: true,
         language: "English".into(),
         call: "Gesit".into(),
@@ -178,7 +206,8 @@ fn samples() -> Vec<(&'static str, Board, bool)> {
         ..Board::default()
     };
     let waiting = Board {
-        mode: Mode::Meeting,
+        mode: Mode::Assist,
+        on_top: true,
         transcript: true,
         replies: Replies::Suggest,
         language: "English".into(),
@@ -186,19 +215,42 @@ fn samples() -> Vec<(&'static str, Board, bool)> {
         busy: true,
         ..Board::default()
     };
+    let plain = Board {
+        card: Some(Card {
+            kind: CardKind::Plain,
+            text: "Mereka membahas pemindahan basis data. Yang ditanyakan sekarang: kapan tabel-tabel terakhir selesai dipindahkan.".into(),
+            ..Card::default()
+        }),
+        now: String::new(),
+        ..talk.clone()
+    };
+    let look = |name, board: &Board| Sample {
+        name,
+        board: board.clone(),
+        small: false,
+        editing: false,
+    };
     vec![
-        ("meeting", meeting.clone(), false),
-        ("meeting-empty", waiting, false),
-        ("coding", coding, false),
-        ("assistant", assistant, false),
-        ("dot", meeting, true),
+        look("assist", &talk),
+        look("assist-plain", &plain),
+        look("assist-code", &code),
+        look("assist-empty", &waiting),
+        Sample {
+            editing: true,
+            ..look("assist-context", &talk)
+        },
+        look("requests", &assistant),
+        Sample {
+            small: true,
+            ..look("dot", &talk)
+        },
     ]
 }
 
 /// A run that writes pictures of the panel and closes.
 struct Pictures {
     dir: PathBuf,
-    samples: Vec<(&'static str, Board, bool)>,
+    samples: Vec<Sample>,
     at: usize,
     frames: u32,
     asked: bool,
@@ -210,6 +262,10 @@ struct Panel {
     requests: Sender<Request>,
     /// What is being typed.
     typed: String,
+    /// What the user is busy with, being typed, while that is open.
+    context: Option<(String, String)>,
+    /// Whether the window was last asked to stay above the others.
+    on_top: bool,
     /// Shrunk to the dot.
     small: bool,
     /// The size the window was last asked to be.
@@ -224,7 +280,7 @@ struct Panel {
 }
 
 impl Panel {
-    fn new(cc: &eframe::CreationContext<'_>, pictures: Option<PathBuf>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, pictures: Option<PathBuf>, on_top: bool) -> Self {
         let theme = match std::env::var("GESIT_THEME").as_deref() {
             Ok("light") => Theme::light(),
             Ok("dark") => Theme::dark(),
@@ -250,6 +306,8 @@ impl Panel {
             shared,
             requests,
             typed: String::new(),
+            context: None,
+            on_top,
             small: false,
             size: None,
             placed: false,
@@ -302,7 +360,27 @@ impl Panel {
             }
         }
 
-        let want = size_for(board.mode, self.small);
+        if board.on_top != self.on_top {
+            self.on_top = board.on_top;
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level(board.on_top)));
+        }
+        // A file or a folder dropped on the panel is something to read.
+        let dropped = ctx.input(|input| {
+            let mut files = input.raw.dropped_files.iter();
+            files.find_map(|file| file.path.clone())
+        });
+        if let Some(path) = dropped
+            && board.mode == Mode::Assist
+        {
+            let (about, _) = self
+                .context
+                .take()
+                .unwrap_or_else(|| (board.about.clone(), String::new()));
+            self.context = Some((about, path.to_string_lossy().into_owned()));
+            self.small = false;
+        }
+
+        let want = size_for(board, self.small);
         if self.size != Some(want) {
             // The right edge stays where it is: the dot sits where the
             // panel's corner was.
@@ -392,9 +470,11 @@ impl Panel {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             self.entry(ui, board, notice);
             match board.mode {
-                Mode::Meeting => self.meeting(ui, board),
-                Mode::Coding => self.coding(ui, board),
-                Mode::Assistant => self.assistant(ui, board),
+                Mode::Assist => self.assist(ui, board),
+                Mode::Assistant => {
+                    let room = ui.available_height();
+                    self.card(ui, board, room);
+                }
             }
         });
     }
@@ -439,8 +519,7 @@ impl Panel {
     fn entry(&mut self, ui: &mut Ui, board: &Board, notice: &str) {
         let theme = self.theme.clone();
         let (hint, action) = match board.mode {
-            Mode::Meeting => ("Type what you want to say, in your own language", "Word it"),
-            Mode::Coding => ("Ask about the problem or the code", "Ask"),
+            Mode::Assist => ("Type what you want to say, or ask something", "Help"),
             Mode::Assistant => ("Type what you want done", "Do it"),
         };
         egui::TopBottomPanel::bottom("gesit-panel-entry")
@@ -483,20 +562,18 @@ impl Panel {
         if board.mode == Mode::Assistant {
             return;
         }
-        if board.mode == Mode::Meeting {
-            let mut replies = board.replies;
-            let kinds = [
-                (Replies::Suggest, "Suggest replies"),
-                (Replies::Translate, "Only word mine"),
-                (Replies::Off, "Off"),
-            ];
-            if widgets::segmented(ui, &theme, &mut replies, &kinds) {
-                self.set(
-                    "reply",
-                    Change::Text(replies.key().into()),
-                    Control::Replies(replies),
-                );
-            }
+        let mut replies = board.replies;
+        let kinds = [
+            (Replies::Suggest, "Help by itself"),
+            (Replies::Translate, "Only word mine"),
+            (Replies::Off, "Off"),
+        ];
+        if widgets::segmented(ui, &theme, &mut replies, &kinds) {
+            self.set(
+                "reply",
+                Change::Text(replies.key().into()),
+                Control::Replies(replies),
+            );
         }
         ui.horizontal(|ui| {
             let mut shown = board.transcript;
@@ -508,48 +585,141 @@ impl Panel {
                 );
             }
             ui.label(RichText::new("Conversation").color(theme.text));
-            if !board.call.is_empty() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    widgets::remark(
-                        ui,
-                        theme.quiet,
-                        &format!(
-                            "Say or type \u{201c}{}, \u{2026}\u{201d} to have it act",
-                            board.call
-                        ),
-                    );
-                });
+            ui.add_space(10.0);
+            let mut on_top = board.on_top;
+            if widgets::toggle(ui, &theme, &mut on_top, "Keep the panel on top").changed() {
+                self.set(
+                    "panel_on_top",
+                    Change::Flag(on_top),
+                    Control::PanelOnTop(on_top),
+                );
             }
+            ui.label(RichText::new("On top").color(theme.text));
         });
+        if !board.call.is_empty() {
+            widgets::remark(
+                ui,
+                theme.quiet,
+                &format!(
+                    "Say or type \u{201c}{}, \u{2026}\u{201d} to have Gesit do something.",
+                    board.call
+                ),
+            );
+        }
     }
 
-    fn meeting(&mut self, ui: &mut Ui, board: &Board) {
+    fn assist(&mut self, ui: &mut Ui, board: &Board) {
         let theme = self.theme.clone();
+        self.context(ui, board);
+        if !board.now.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    RichText::new("Just now")
+                        .font(FontId::new(12.5, theme::bold()))
+                        .color(theme.accent),
+                );
+                ui.label(RichText::new(&board.now).color(theme.text));
+            });
+        }
         let room = ui.available_height();
-        // What to say comes first: the talk has what is left.
-        let share = if board.transcript { 0.62 } else { 1.0 };
-        self.card(ui, board, room * share);
+        // What helps comes first: the talk has what is left. Code gets more.
+        let code = board
+            .card
+            .as_ref()
+            .is_some_and(|card| !card.code.is_empty());
+        let share = match (board.transcript, code) {
+            (false, _) => 1.0,
+            (true, true) => 0.8,
+            (true, false) => 0.62,
+        };
+        self.card(ui, board, room * share - widgets::CONTROL_HEIGHT - 8.0);
+        ui.horizontal(|ui| {
+            for (label, want) in [
+                ("What to say", Want::Reply),
+                ("Plain words", Want::Plain),
+                ("The code", Want::Code),
+            ] {
+                if widgets::button(ui, &theme, Kind::Plain, label).clicked() {
+                    self.send(Request::Help { want });
+                }
+            }
+        });
         if board.transcript {
             self.talk(ui, board, &theme);
         }
     }
 
-    fn coding(&mut self, ui: &mut Ui, board: &Board) {
+    /// What the user is busy with: a line about it, or the fields for it.
+    fn context(&mut self, ui: &mut Ui, board: &Board) {
         let theme = self.theme.clone();
-        if board.transcript {
-            egui::TopBottomPanel::bottom("gesit-panel-talk")
-                .frame(egui::Frame::NONE)
-                .show_separator_line(false)
-                .exact_height(96.0)
-                .show_inside(ui, |ui| self.talk(ui, board, &theme));
+        let Some((about, path)) = &mut self.context else {
+            let mut open = false;
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let set = !(board.about.is_empty() && board.path.is_empty());
+                    let label = if set { "Change" } else { "Tell it" };
+                    open = widgets::button(ui, &theme, Kind::Plain, label).clicked();
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        widgets::remark(ui, theme.quiet, &going_by(board));
+                    });
+                });
+            });
+            if open {
+                self.context = Some((board.about.clone(), board.path.clone()));
+            }
+            return;
+        };
+        let mut done = None;
+        egui::Frame::new()
+            .fill(theme.surface)
+            .stroke(Stroke::new(1.0_f32, theme.hairline))
+            .corner_radius(CornerRadius::same(theme::GROUP_RADIUS))
+            .inner_margin(egui::Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("What are you busy with?")
+                        .font(FontId::new(12.5, theme::bold()))
+                        .color(theme.accent),
+                );
+                widgets::lines(
+                    ui,
+                    about,
+                    "The weekly about the new website. I show the numbers.",
+                    3,
+                );
+                let width = ui.available_width() - 20.0;
+                widgets::field(
+                    ui,
+                    path,
+                    "A file or a folder to read, such as ~/agenda.md",
+                    width,
+                );
+                widgets::remark(
+                    ui,
+                    theme.quiet,
+                    "Or drop one on this panel. It goes to your own AI, with what is said.",
+                );
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &theme, Kind::Primary, "Use this").clicked() {
+                        done = Some(true);
+                    }
+                    if widgets::button(ui, &theme, Kind::Plain, "Cancel").clicked() {
+                        done = Some(false);
+                    }
+                });
+            });
+        if done == Some(true) {
+            let control = Control::Context {
+                about: about.trim().to_string(),
+                path: path.trim().to_string(),
+            };
+            self.send(Request::Hear { control });
         }
-        let room = ui.available_height();
-        self.card(ui, board, room);
-    }
-
-    fn assistant(&mut self, ui: &mut Ui, board: &Board) {
-        let room = ui.available_height();
-        self.card(ui, board, room);
+        if done.is_some() {
+            self.context = None;
+        }
     }
 
     /// The help on offer: what to say, the code to write, or what Gesit
@@ -558,10 +728,11 @@ impl Panel {
         let theme = self.theme.clone();
         let card = board.card.as_ref();
         let title = match (board.mode, card.map(|card| card.kind)) {
-            (_, Some(CardKind::Note)) => "Gesit",
-            (Mode::Meeting, _) => "Say this",
-            (Mode::Coding, _) => "Write this",
-            (Mode::Assistant, _) => "Gesit",
+            (_, Some(CardKind::Note)) | (Mode::Assistant, _) => "Gesit",
+            (Mode::Assist, Some(CardKind::Say)) => "Say this",
+            (Mode::Assist, Some(CardKind::Plain)) => "In plain words",
+            (Mode::Assist, Some(CardKind::Code)) => "Write this",
+            (Mode::Assist, None) => "Help",
         };
         let edge = if card.is_some() {
             Theme::blend(theme.hairline, theme.accent, 0.55)
@@ -609,10 +780,10 @@ impl Panel {
 
     fn card_body(&self, ui: &mut Ui, card: &Card, theme: &Theme) {
         // Large enough to read aloud from at a glance.
-        let size = if card.kind == CardKind::Say {
-            19.0
-        } else {
-            15.0
+        let size = match card.kind {
+            CardKind::Say => 19.0,
+            CardKind::Plain => 17.0,
+            CardKind::Code | CardKind::Note => 15.0,
         };
         if !card.text.is_empty() {
             ui.label(
@@ -652,9 +823,8 @@ impl Panel {
         }
         if !card.about.is_empty() {
             let lead = match card.kind {
-                CardKind::Say => "For",
-                CardKind::Code => "For",
-                CardKind::Note => "You asked",
+                CardKind::Say | CardKind::Code => "For",
+                CardKind::Plain | CardKind::Note => "You asked",
             };
             widgets::remark(
                 ui,
@@ -683,16 +853,6 @@ impl Panel {
                 if fresh {
                     ui.ctx().request_repaint_after(Duration::from_millis(200));
                 }
-            }
-            let ask = match board.mode {
-                Mode::Meeting => Some("What can I say?"),
-                Mode::Coding => Some("Solve what is on screen"),
-                Mode::Assistant => None,
-            };
-            if let Some(ask) = ask
-                && widgets::button(ui, theme, Kind::Plain, ask).clicked()
-            {
-                self.send(Request::Help);
             }
         });
     }
@@ -735,7 +895,7 @@ impl Panel {
             })
         });
         if let Some(image) = taken {
-            let name = pictures.samples[pictures.at].0;
+            let name = pictures.samples[pictures.at].name;
             let file = pictures.dir.join(format!(
                 "panel-{name}-{}.jpg",
                 if self.theme.dark { "dark" } else { "light" }
@@ -768,19 +928,26 @@ impl Panel {
 /// What the card says while there is no help on it yet.
 fn waiting(board: &Board) -> &'static str {
     match (board.mode, board.replies) {
-        (Mode::Meeting, Replies::Suggest) => {
-            "When someone asks you something, what you can answer shows here. Or type below what you want to say, in your own language."
+        (Mode::Assist, Replies::Suggest) => {
+            "What helps shows here: what you can answer, or the code to write. Or type below what you want to say, in your own language, or ask something."
         }
-        (Mode::Meeting, Replies::Translate) => {
-            "Say or type what you want to say, in your own language. It shows here in the meeting's language."
+        (Mode::Assist, Replies::Translate) => {
+            "Say or type what you want to say, in your own language. It shows here in the language of the talk."
         }
-        (Mode::Meeting, Replies::Off) => {
-            "Replies are off: Gesit only writes down what is said. Type below to have something worded all the same."
-        }
-        (Mode::Coding, _) => {
-            "When a problem is asked, or you ask for it, the code to write shows here."
+        (Mode::Assist, Replies::Off) => {
+            "Gesit only writes down what is said. The buttons below and the field still help."
         }
         (Mode::Assistant, _) => "Say or type what you want done. What Gesit answers shows here.",
+    }
+}
+
+/// What the help goes by, in one line.
+fn going_by(board: &Board) -> String {
+    match (board.about.as_str(), board.path.as_str()) {
+        ("", "") => "Say what you are busy with and the help fits better.".into(),
+        ("", path) => format!("Goes by {}", shorten(path, 40)),
+        (about, "") => format!("Goes by: {}", shorten(about, 40)),
+        (about, path) => format!("Goes by: {}, and {}", shorten(about, 22), shorten(path, 22)),
     }
 }
 
@@ -831,8 +998,14 @@ impl eframe::App for Panel {
         }
         let board = match &self.pictures {
             Some(pictures) => {
-                let (_, board, small) = &pictures.samples[pictures.at];
+                let Sample {
+                    board,
+                    small,
+                    editing,
+                    ..
+                } = &pictures.samples[pictures.at];
                 self.small = *small;
+                self.context = editing.then(|| (board.about.clone(), board.path.clone()));
                 board.clone()
             }
             None => board.unwrap_or_default(),
@@ -857,15 +1030,20 @@ impl eframe::App for Panel {
 /// Opens the panel and returns when it is closed. With `pictures`, it
 /// writes a picture of each of its looks into that directory and closes.
 pub fn run(pictures: Option<PathBuf>) -> Result<()> {
+    let on_top = Config::load().map_or(true, |config| config.hearing.panel_on_top);
+    let first = Board {
+        mode: Mode::Assist,
+        ..Board::default()
+    };
     let viewport = egui::ViewportBuilder::default()
         .with_title("Gesit panel")
         .with_app_id("gesit")
-        .with_inner_size(size_for(Mode::Meeting, false))
+        .with_inner_size(size_for(&first, false))
         .with_min_inner_size([DOT, DOT])
         .with_resizable(false)
         .with_decorations(false)
         .with_transparent(true)
-        .with_always_on_top();
+        .with_window_level(level(on_top));
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -873,7 +1051,7 @@ pub fn run(pictures: Option<PathBuf>) -> Result<()> {
     eframe::run_native(
         "gesit-panel",
         options,
-        Box::new(move |cc| Ok(Box::new(Panel::new(cc, pictures)))),
+        Box::new(move |cc| Ok(Box::new(Panel::new(cc, pictures, on_top)))),
     )
     .map_err(|e| anyhow!("could not open the panel: {e}"))
 }
@@ -884,27 +1062,123 @@ mod tests {
 
     #[test]
     fn the_panel_is_a_dot_at_rest_and_wider_for_code() {
-        assert_eq!(size_for(Mode::Meeting, true), Vec2::splat(DOT));
-        assert_eq!(size_for(Mode::Coding, true), Vec2::splat(DOT));
-        assert!(size_for(Mode::Coding, false).x > size_for(Mode::Meeting, false).x);
-        assert!(size_for(Mode::Assistant, false).y < size_for(Mode::Meeting, false).y);
+        let board = |mode, code: &str| Board {
+            mode,
+            card: Some(Card {
+                code: code.into(),
+                ..Card::default()
+            }),
+            ..Board::default()
+        };
+        let (talk, code) = (board(Mode::Assist, ""), board(Mode::Assist, "x = 1"));
+        assert_eq!(size_for(&talk, true), Vec2::splat(DOT));
+        assert_eq!(size_for(&code, true), Vec2::splat(DOT));
+        assert!(size_for(&code, false).x > size_for(&talk, false).x);
+        let requests = board(Mode::Assistant, "");
+        assert!(size_for(&requests, false).y < size_for(&talk, false).y);
+    }
+
+    #[test]
+    fn the_panel_is_on_top_unless_that_is_turned_off() {
+        assert_eq!(level(true), WindowLevel::AlwaysOnTop);
+        assert_eq!(level(false), WindowLevel::Normal);
+        assert!(
+            Config::parse(crate::config::EXAMPLE)
+                .unwrap()
+                .hearing
+                .panel_on_top
+        );
     }
 
     #[test]
     fn every_look_of_the_panel_has_a_sample_to_picture() {
         let samples = samples();
         for mode in Mode::ALL {
-            assert!(
-                samples
-                    .iter()
-                    .any(|(_, board, small)| board.mode == mode && !small),
-                "{mode:?}"
-            );
+            let shown = |sample: &Sample| sample.board.mode == mode && !sample.small;
+            assert!(samples.iter().any(shown), "{mode:?}");
         }
-        assert!(samples.iter().any(|(_, _, small)| *small));
+        let kinds = [
+            CardKind::Say,
+            CardKind::Plain,
+            CardKind::Code,
+            CardKind::Note,
+        ];
+        for kind in kinds {
+            let has = |sample: &Sample| sample.board.card.as_ref().is_some_and(|c| c.kind == kind);
+            assert!(samples.iter().any(has), "{kind:?}");
+        }
+        assert!(samples.iter().any(|sample| sample.small));
+        assert!(samples.iter().any(|sample| sample.editing));
         // No sample says nothing where a card should be.
-        for (name, board, _) in &samples {
-            assert!(!waiting(board).is_empty(), "{name}");
+        for sample in &samples {
+            assert!(!waiting(&sample.board).is_empty(), "{}", sample.name);
+            assert!(!going_by(&sample.board).is_empty(), "{}", sample.name);
+        }
+    }
+
+    /// Lays out every look without a window, and checks that no words stand
+    /// outside the panel.
+    #[test]
+    fn every_look_fits_the_panel() {
+        for theme in [Theme::dark(), Theme::light()] {
+            for sample in samples().into_iter().filter(|sample| !sample.small) {
+                let ctx = egui::Context::default();
+                theme::install(&ctx, &theme);
+                let (requests, _inbox) = channel();
+                let board = &sample.board;
+                let mut panel = Panel {
+                    theme: theme.clone(),
+                    shared: Default::default(),
+                    requests,
+                    typed: String::new(),
+                    context: sample
+                        .editing
+                        .then(|| (board.about.clone(), board.path.clone())),
+                    on_top: true,
+                    small: false,
+                    size: None,
+                    placed: false,
+                    seen_raise: 0,
+                    seen_card: None,
+                    copied: None,
+                    focus: false,
+                    pictures: None,
+                };
+                let window = Rect::from_min_size(pos2(0.0, 0.0), size_for(board, false));
+                let input = || egui::RawInput {
+                    screen_rect: Some(window),
+                    ..Default::default()
+                };
+                let mut look = || {
+                    ctx.run(input(), |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ctx, |ui| panel.draw(ui, board, ""));
+                    })
+                };
+                look();
+                let mut seen = 0;
+                for shown in look().shapes {
+                    let egui::Shape::Text(text) = &shown.shape else {
+                        continue;
+                    };
+                    let at = text.visual_bounding_rect();
+                    // What scrolls has a window of its own.
+                    let free = shown.clip_rect.contains_rect(window);
+                    seen += usize::from(free);
+                    assert!(
+                        !free || window.shrink(8.0).contains_rect(at),
+                        "{}: \u{201c}{}\u{201d} at {at:?}",
+                        sample.name,
+                        text.galley.text()
+                    );
+                }
+                assert!(
+                    seen > 2,
+                    "{}: only {seen} texts were looked at",
+                    sample.name
+                );
+            }
         }
     }
 

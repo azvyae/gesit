@@ -171,7 +171,7 @@ pub struct Ctx {
     /// What was heard lately that was not a request: what the computer
     /// played, and in a meeting what was said in the room.
     pub heard: std::sync::Mutex<crate::hearing::Transcript>,
-    /// Meeting mode is on.
+    /// Assist is on: people talk to each other.
     pub in_meeting: AtomicBool,
     /// The live commands agreed on, and when they were last of use.
     pub live: std::sync::Mutex<Option<(Arc<Live>, Instant)>>,
@@ -366,7 +366,7 @@ impl Ctx {
             text.push('\n');
             // What was just said, so "what did they mean?" has an answer.
             let room = if ctx.in_meeting.load(Ordering::Relaxed) {
-                text.push_str("A meeting is going on and you are writing it down. The user called you by name to ask this.\n");
+                text.push_str("The user is talking with people or working on something while you follow along and write down what is said. They called you by name to ask this.\n");
                 crate::hearing::MEETING_NOTE_ROOM
             } else {
                 crate::hearing::NOTE_ROOM
@@ -1422,7 +1422,7 @@ async fn beyond_the_screen(
                 None
             } else {
                 if ctx.in_meeting.load(Ordering::Relaxed) {
-                    anyhow::bail!("live commands work in assistant mode only");
+                    anyhow::bail!("live commands do not work while Assist is on");
                 }
                 let live = Live::new(words)?.prepared(*prepared);
                 if let Some(app) = app {

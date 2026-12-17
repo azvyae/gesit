@@ -21,41 +21,38 @@ pub enum Mode {
     /// What is said is a request, and Gesit does it.
     #[default]
     Assistant,
-    /// A meeting: Gesit writes down what is said and helps the user answer
-    /// in the meeting's language. It acts only when called by name.
-    Meeting,
-    /// Working on code with other people: Gesit follows the talk and the
-    /// screen and shows the code to write.
-    Coding,
+    /// Beside the user while they talk with people, work on code, or both:
+    /// Gesit follows the talk and helps in a panel. It acts only when called
+    /// by name. Until 0.3 these were two modes, whose names still work.
+    #[serde(alias = "meeting", alias = "coding")]
+    Assist,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Assistant, Mode::Meeting, Mode::Coding];
+    pub const ALL: [Mode; 2] = [Mode::Assistant, Mode::Assist];
 
     pub fn key(self) -> &'static str {
         match self {
             Mode::Assistant => "assistant",
-            Mode::Meeting => "meeting",
-            Mode::Coding => "coding",
+            Mode::Assist => "assist",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Mode::Assistant => "Assistant",
-            Mode::Meeting => "Meeting",
-            Mode::Coding => "Coding",
+            Mode::Assistant => "Requests",
+            Mode::Assist => "Assist",
         }
     }
 
     /// The mode a word names, in the words people use for them.
     pub fn named(word: &str) -> Option<Self> {
         match crate::agent::normalize(word).as_str() {
-            "assistant" | "auto" | "normal" | "asisten" | "default" | "off" => {
+            "assistant" | "requests" | "auto" | "normal" | "asisten" | "default" | "off" => {
                 Some(Mode::Assistant)
             }
-            "meeting" | "rapat" | "meet" | "call" => Some(Mode::Meeting),
-            "coding" | "code" | "interview" | "koding" | "programming" => Some(Mode::Coding),
+            "assist" | "meeting" | "rapat" | "meet" | "call" | "coding" | "code" | "interview"
+            | "koding" | "programming" => Some(Mode::Assist),
             _ => None,
         }
     }
@@ -82,6 +79,16 @@ pub enum Control {
     Transcript(bool),
     /// The language the meeting is held in.
     MeetingLanguage(String),
+    /// What the user is helped with: a few lines, and a file or a folder to
+    /// read. Empty for none.
+    Context {
+        #[serde(default)]
+        about: String,
+        #[serde(default)]
+        path: String,
+    },
+    /// Keep the panel above the other windows.
+    PanelOnTop(bool),
     /// How long Gesit waits before what was said counts as said.
     Pace(Pace),
 }
@@ -455,16 +462,15 @@ mod tests {
     fn a_mode_is_chosen_by_its_name_in_either_language() {
         assert_eq!(
             set("mode", "meeting").unwrap().effect,
-            Effect::Now(Control::Mode(Mode::Meeting))
+            Effect::Now(Control::Mode(Mode::Assist))
         );
-        assert_eq!(
-            set("mode", "Coding").unwrap().effect,
-            Effect::Now(Control::Mode(Mode::Coding))
-        );
-        assert_eq!(
-            set("mode", "rapat").unwrap().effect,
-            Effect::Now(Control::Mode(Mode::Meeting))
-        );
+        for old in ["assist", "Coding", "rapat"] {
+            assert_eq!(
+                set("mode", old).unwrap().effect,
+                Effect::Now(Control::Mode(Mode::Assist)),
+                "{old}"
+            );
+        }
         assert_eq!(
             set("mode", "auto").unwrap().effect,
             Effect::Now(Control::Mode(Mode::Assistant))
@@ -473,7 +479,11 @@ mod tests {
         assert!(set("mode", "meeting").unwrap().changes.is_empty());
         assert!(set("mode", "party").is_err());
         assert!(!Mode::Assistant.among_people());
-        assert!(Mode::Meeting.among_people() && Mode::Coding.among_people());
+        assert!(Mode::Assist.among_people());
+        // The two modes of old still go over the wire.
+        for old in ["\"meeting\"", "\"coding\"", "\"assist\""] {
+            assert_eq!(serde_json::from_str::<Mode>(old).unwrap(), Mode::Assist);
+        }
     }
 
     #[test]

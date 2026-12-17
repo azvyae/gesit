@@ -21,8 +21,8 @@ use crate::crossing::{Crossing, Step};
 use crate::desktop::Desktop;
 use crate::echo::{Cleaner, Reference};
 use crate::frames::FrameHub;
-use crate::hearing::{self, Board, Card, CardKind, Meeting, Scribe, Who};
-use crate::ipc::{ListenMode, Reply, Request, State};
+use crate::hearing::{self, Board, Card, CardKind, Help, Meeting, Scribe, Who};
+use crate::ipc::{ListenMode, Reply, Request, State, Want};
 use crate::live::{self, Clip, Next, Said, Takes, after_done};
 use crate::media;
 use crate::mic::Microphone;
@@ -398,6 +398,9 @@ pub struct Daemon {
     helping: AtomicU64,
     /// Counts the questions about code of one sitting.
     code_turn: AtomicU64,
+    /// What the user said it is about, with what the file or the folder they
+    /// named has to say. For the models that help, and nobody else.
+    about: Mutex<String>,
     /// Code is being written for what was heard, and more was heard since.
     coding: AtomicBool,
     code_again: AtomicBool,
@@ -503,6 +506,7 @@ pub async fn run() -> Result<()> {
         transcript: config.hearing.transcript,
         replies: config.hearing.reply,
         language: config.hearing.meeting_language.trim().to_string(),
+        on_top: config.hearing.panel_on_top,
         ..Board::default()
     };
     let ctx = Arc::new(Ctx {
@@ -561,6 +565,7 @@ pub async fn run() -> Result<()> {
         heard_seq: AtomicU64::new(0),
         helping: AtomicU64::new(0),
         code_turn: AtomicU64::new(0),
+        about: Mutex::new(String::new()),
         coding: AtomicBool::new(false),
         code_again: AtomicBool::new(false),
         fast: AtomicBool::new(fast),
@@ -853,11 +858,12 @@ impl Daemon {
                     format!("Captions are translated into {language}.")
                 }
             }
-            Control::Meeting(true) => self.set_mode(Mode::Meeting)?,
-            Control::Meeting(false) if self.mode() == Mode::Meeting => {
+            // As it was asked for while a meeting was a mode of its own.
+            Control::Meeting(true) => self.set_mode(Mode::Assist)?,
+            Control::Meeting(false) if self.mode() == Mode::Assist => {
                 self.set_mode(Mode::Assistant)?
             }
-            Control::Meeting(false) => "Meeting mode is not on.".to_string(),
+            Control::Meeting(false) => "Assist is not on.".to_string(),
             Control::Mode(mode) => self.set_mode(mode)?,
             Control::Replies(replies) => {
                 let mut board = self.board.lock().unwrap();
@@ -865,12 +871,14 @@ impl Daemon {
                 board.touch();
                 match replies {
                     crate::config::Replies::Suggest => {
-                        "In a meeting I suggest what you can answer, and word what you say."
+                        "In Assist I show what helps as you go, and word what you say."
                     }
                     crate::config::Replies::Translate => {
-                        "In a meeting I word what you say or type, and suggest nothing."
+                        "In Assist I word what you say or type, and help with the rest when you ask."
                     }
-                    crate::config::Replies::Off => "In a meeting I only write down what is said.",
+                    crate::config::Replies::Off => {
+                        "In Assist I write down what is said, and help only when you ask."
+                    }
                 }
                 .to_string()
             }
@@ -894,6 +902,18 @@ impl Daemon {
                 board.language = language.clone();
                 board.touch();
                 format!("Meetings are held in {language}.")
+            }
+            Control::Context { about, path } => self.set_context(about, path).await?,
+            Control::PanelOnTop(on) => {
+                let mut board = self.board.lock().unwrap();
+                board.on_top = on;
+                board.touch();
+                if on {
+                    "The panel stays above the other windows."
+                } else {
+                    "The panel is a window like any other."
+                }
+                .to_string()
             }
             Control::Pace(pace) => {
                 self.fast.store(pace == Pace::Fast, Ordering::Relaxed);
@@ -1111,10 +1131,8 @@ impl Daemon {
         if mode.among_people() {
             self.board.lock().unwrap().heard(who == Who::Mic, text);
         }
-        match mode {
-            Mode::Meeting => self.help_in_meeting(who, text),
-            Mode::Coding if who == Who::Computer => self.help_with_code(String::new(), false),
-            _ => {}
+        if mode == Mode::Assist {
+            self.help_along(who, text);
         }
         if !shows && !(translates && mode.among_people()) {
             return;
@@ -1222,14 +1240,56 @@ impl Daemon {
         }
     }
 
-    /// Meeting mode: everything said is written down as it is said, the
-    /// panel helps the user answer, and Gesit acts only when called.
-    fn start_meeting(self: &Arc<Self>) -> Result<String> {
+    /// Takes in what the user wants help with: their own words, and a file or
+    /// a folder to read. It holds until it is changed or Gesit ends, and it is
+    /// only ever set by the user, never by a model.
+    async fn set_context(&self, about: String, path: String) -> Result<String> {
+        let (about, path) = (about.trim().to_string(), path.trim().to_string());
+        let mut whole = shorten(&about, hearing::QUICK_ABOUT);
+        let mut shown = path.clone();
+        if !path.is_empty() {
+            let home = self.ctx.world.home();
+            let read = tokio::task::spawn_blocking(move || {
+                let file = crate::context::whole_path(&home, &path);
+                crate::context::about(&home, &file, hearing::CODE_ABOUT)
+                    .map(|text| (crate::context::short_path(&home, &file), text))
+            });
+            let text;
+            (shown, text) = read.await??;
+            whole = format!("{whole}\n\n{text}").trim().to_string();
+        }
+        *self.about.lock().unwrap() = whole.clone();
+        {
+            let mut board = self.board.lock().unwrap();
+            (board.about, board.path) = (about, shown.clone());
+            board.touch();
+        }
+        if self.mode() == Mode::Assist {
+            self.tell_helpers(&whole).await;
+        }
+        Ok(match (whole.is_empty(), shown.is_empty()) {
+            (true, _) => "Nothing is set to go by.".into(),
+            (_, true) => "I go by that now.".into(),
+            _ => format!("I read {shown} and go by it now."),
+        })
+    }
+
+    /// Gives the models that help what the user said it is about.
+    async fn tell_helpers(&self, about: &str) {
+        if let Ok(scribe) = self.scribe() {
+            scribe.is_about(&shorten(about, hearing::QUICK_ABOUT)).await;
+        }
+        if let Ok(coach) = self.coach() {
+            coach.is_about(&shorten(about, hearing::CODE_ABOUT)).await;
+        }
+    }
+
+    /// Assist: everything said is written down as it is said, the panel helps
+    /// with it and with the code on the screen, and Gesit acts only when
+    /// called.
+    fn start_assist(self: &Arc<Self>) -> Result<String> {
         let file = {
             let mut ears = self.ears.lock().unwrap();
-            if ears.meeting.is_some() {
-                return Ok("Meeting mode is already on.".into());
-            }
             let dir = self.ctx.world.home().join("Documents").join("Gesit");
             let meeting = Meeting::start(&dir, &crate::context::stamp())?;
             let file = meeting.file.display().to_string();
@@ -1239,59 +1299,30 @@ impl Daemon {
             ears.computer |= Microphone::HEARS_COMPUTER;
             file
         };
-        log!("meeting mode is on");
-        self.among_people(Mode::Meeting, file);
-        // The quick model is started now, so the first reply does not wait
-        // for it.
-        if let Ok(scribe) = self.scribe() {
-            tokio::spawn(async move { scribe.warm(hearing::QUICK).await });
-        }
-        let call = self.call_word();
-        let language = self.board.lock().unwrap().language.clone();
-        Ok(format!(
-            "Meeting mode is on: I write down what is said and help you answer in {language}. Say \"{call}\" first to ask me to do something."
-        ))
-    }
-
-    /// Coding mode: Gesit follows the talk and the screen, and the panel
-    /// shows the code to write. It acts only when called.
-    fn start_coding(self: &Arc<Self>) -> String {
-        self.ears.lock().unwrap().computer |= Microphone::HEARS_COMPUTER;
-        log!("coding mode is on");
-        self.among_people(Mode::Coding, String::new());
+        log!("assist is on");
+        self.among_people(Mode::Assist, file);
         self.code_turn.store(0, Ordering::Relaxed);
         self.coding.store(false, Ordering::Relaxed);
         self.code_again.store(false, Ordering::Relaxed);
+        // The quick model is started now, so the first help does not wait
+        // for it. The one for code is started when there is code to write.
         let daemon = self.clone();
         tokio::spawn(async move {
-            daemon.ensure_desktop().await;
-            if let Ok(coach) = daemon.coach() {
-                coach.warm(hearing::CODE).await;
+            let about = daemon.about.lock().unwrap().clone();
+            daemon.tell_helpers(&about).await;
+            if let Ok(scribe) = daemon.scribe() {
+                scribe.warm().await;
             }
+            daemon.ensure_desktop().await;
         });
         let call = self.call_word();
-        format!(
-            "Coding mode is on: I follow the talk and your screen and show the code to write. Say \"{call}\" first to ask me to do something."
-        )
+        Ok(format!(
+            "Assist is on: I follow the talk and your screen, show what helps, and write down what is said. Say \"{call}\" first to ask me to do something."
+        ))
     }
 
-    fn end_coding(self: &Arc<Self>) -> String {
-        {
-            let mut ears = self.ears.lock().unwrap();
-            let usual = Ears::new(&self.ctx.config.hearing);
-            ears.computer = usual.computer || ears.shows();
-        }
-        self.ctx.in_meeting.store(false, Ordering::Relaxed);
-        log!("coding mode is off");
-        if let Some(coach) = self.coach.lock().unwrap().clone() {
-            tokio::spawn(async move { coach.rest().await });
-        }
-        self.restart_if_asked();
-        "Coding mode is off.".into()
-    }
-
-    /// What every mode among people starts with: talk is no longer a
-    /// request, and the panel starts empty.
+    /// What a mode among people starts with: talk is no longer a request, and
+    /// the panel starts empty.
     fn among_people(&self, mode: Mode, file: String) {
         if self.ctx.set_live(None) {
             self.ctx.live_ended.notify_one();
@@ -1305,6 +1336,7 @@ impl Daemon {
         board.mode = mode;
         board.lines.clear();
         board.card = None;
+        board.now.clear();
         board.busy = false;
         board.trouble.clear();
         board.call = call;
@@ -1323,11 +1355,13 @@ impl Daemon {
             if mode.among_people() {
                 self.open_panel();
             }
-            return Ok(format!("{} mode is already on.", mode.label()));
+            return Ok(match mode {
+                Mode::Assist => "Assist is already on.".into(),
+                Mode::Assistant => "What you say is a request already.".into(),
+            });
         }
         let left = match old {
-            Mode::Meeting => self.end_meeting(),
-            Mode::Coding => self.end_coding(),
+            Mode::Assist => self.end_assist(),
             Mode::Assistant => String::new(),
         };
         {
@@ -1335,14 +1369,14 @@ impl Daemon {
             board.mode = Mode::Assistant;
             board.lines.clear();
             board.card = None;
+            board.now.clear();
             board.busy = false;
             board.trouble.clear();
             board.file.clear();
             board.touch();
         }
         let said = match mode {
-            Mode::Meeting => self.start_meeting()?,
-            Mode::Coding => self.start_coding(),
+            Mode::Assist => self.start_assist()?,
             Mode::Assistant => {
                 return Ok(format!("{left} What you say is a request again."));
             }
@@ -1456,21 +1490,22 @@ impl Daemon {
         }
     }
 
-    /// A line was heard in a meeting: the user's own is put into the
-    /// meeting's language, and the others' gets an answer suggested.
-    fn help_in_meeting(self: &Arc<Self>, who: Who, text: &str) {
+    /// A line was heard while Assist is on: the user's own is put into the
+    /// language the talk is held in, and the others' gets what helps with it.
+    fn help_along(self: &Arc<Self>, who: Who, text: &str) {
         let replies = self.board.lock().unwrap().replies;
         match (replies, who) {
             (crate::config::Replies::Off, _) => {}
-            (_, Who::Mic) => self.word(text.to_string(), false),
-            (crate::config::Replies::Suggest, Who::Computer) => self.suggest(false),
+            (_, Who::Mic) => self.word(text.to_string()),
+            (crate::config::Replies::Suggest, Who::Computer) => {
+                self.help(Want::Best, String::new(), false);
+            }
             (crate::config::Replies::Translate, Who::Computer) => {}
         }
     }
 
-    /// Words what the user wants to say in the meeting's language. `typed`
-    /// is on purpose: it gets its card even when it was fine as it was.
-    fn word(self: &Arc<Self>, text: String, typed: bool) {
+    /// Words what the user said in the language the talk is held in.
+    fn word(self: &Arc<Self>, text: String) {
         // Whoever is speaking now needs no answer suggested to what came
         // before.
         self.heard_seq.fetch_add(1, Ordering::Relaxed);
@@ -1482,24 +1517,20 @@ impl Daemon {
                 Ok(scribe) => scribe.say(&text, &language, &own).await,
                 Err(e) => Err(e),
             };
-            let result = result.map(|card| {
-                card.or_else(|| {
-                    typed.then(|| Card {
-                        kind: CardKind::Say,
-                        text: text.trim().to_string(),
-                        ..Card::default()
-                    })
-                })
-            });
             daemon.busy(false);
             daemon.helped(result, "");
         });
     }
 
-    /// Suggests what the user can answer to what was said last. `asked`:
-    /// the user clicked for it, so it does not wait for a pause and says
-    /// so when there is nothing to answer.
-    fn suggest(self: &Arc<Self>, asked: bool) {
+    /// Helps with what was said last, or with what the user `typed`. The quick
+    /// model says what fits; code is worked out by the one that does
+    /// everything. `asked`: it was clicked or typed, so it does not wait for a
+    /// pause and says so when there is nothing to help with.
+    fn help(self: &Arc<Self>, want: Want, typed: String, asked: bool) {
+        if want == Want::Code {
+            self.help_with_code(typed, String::new(), asked);
+            return;
+        }
         let seq = self.heard_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let daemon = self.clone();
         tokio::spawn(async move {
@@ -1507,30 +1538,61 @@ impl Daemon {
                 return;
             }
             let talk = daemon.ctx.heard.lock().unwrap().talk(hearing::TALK_ROOM);
-            if talk.is_empty() {
-                if asked {
-                    daemon.helped(Ok(None), "Nothing was said yet.");
+            if talk.is_empty() && typed.is_empty() {
+                // Nothing was said, but the screen may show something.
+                match want {
+                    Want::Best if asked => daemon.help_with_code(typed, String::new(), true),
+                    _ if asked => daemon.helped(Ok(None), "Nothing was said yet."),
+                    _ => {}
                 }
                 return;
             }
             let (language, own) = daemon.languages();
             daemon.busy(true);
             let result = match daemon.scribe() {
-                Ok(scribe) => scribe.reply(&talk, &language, &own).await,
+                Ok(scribe) => match want {
+                    Want::Reply => scribe.reply(&talk, &language, &own).await.map(only_card),
+                    Want::Plain => scribe.plain(&talk, &language, &own).await.map(only_card),
+                    Want::Best | Want::Code => scribe.help(&talk, &typed, &language, &own).await,
+                },
                 Err(e) => Err(e),
             };
             daemon.busy(false);
             // Meanwhile the talk went on, or the user spoke: an answer to
             // what is past would only be in the way.
-            if !asked && daemon.heard_seq.load(Ordering::Relaxed) != seq && result.is_ok() {
+            let late = !asked && daemon.heard_seq.load(Ordering::Relaxed) != seq;
+            if daemon.mode() != Mode::Assist || (late && result.is_ok()) {
                 return;
             }
-            let nothing = if asked {
-                "Nothing seems to need an answer from you right now."
-            } else {
-                ""
+            let Help { now, card, code } = match result {
+                Ok(help) => help,
+                Err(e) => return daemon.helped(Err(e), ""),
             };
-            daemon.helped(result, nothing);
+            if !now.is_empty() {
+                let mut board = daemon.board.lock().unwrap();
+                board.now = now;
+                board.touch();
+            }
+            let on_screen = want == Want::Best && asked && typed.is_empty();
+            if !code.is_empty() || (card.is_none() && on_screen) {
+                daemon.help_with_code(typed, code, asked);
+                return;
+            }
+            // Typed on purpose: it gets its card even when it was fine as it
+            // was.
+            let card = card.or_else(|| {
+                (!typed.is_empty()).then(|| Card {
+                    kind: CardKind::Say,
+                    text: typed,
+                    ..Card::default()
+                })
+            });
+            let nothing = match (asked, want) {
+                (false, _) => "",
+                (_, Want::Reply) => "Nothing seems to need an answer from you right now.",
+                _ => "There is nothing to help with right now.",
+            };
+            daemon.helped(Ok(card), nothing);
         });
     }
 
@@ -1548,9 +1610,10 @@ impl Daemon {
     }
 
     /// Works out the code to write from the talk, the screen and what the
-    /// user typed. Not `asked`: it follows from what was heard, waits for
-    /// a pause, and only one such answer is worked on at a time.
-    fn help_with_code(self: &Arc<Self>, question: String, asked: bool) {
+    /// user typed. `problem` is what it was made out to be, for the card. Not
+    /// `asked`: it follows from what was heard, waits for a pause, and only
+    /// one such answer is worked on at a time.
+    fn help_with_code(self: &Arc<Self>, question: String, problem: String, asked: bool) {
         let seq = self.heard_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let daemon = self.clone();
         tokio::spawn(async move {
@@ -1581,27 +1644,35 @@ impl Daemon {
                 result
             };
             let nothing = if asked {
-                "I see nothing to solve yet: nothing was asked, and the screen shows no problem."
+                "I see nothing to help with yet: nothing was asked, and the screen shows no problem."
             } else {
                 ""
             };
-            // Left coding mode meanwhile: the answer has nowhere to go.
-            if daemon.mode() == Mode::Coding {
+            let result = result.map(|card| {
+                card.map(|mut card| {
+                    if !problem.is_empty() {
+                        card.about = problem;
+                    }
+                    card
+                })
+            });
+            // Left Assist meanwhile: the answer has nowhere to go.
+            if daemon.mode() == Mode::Assist {
                 daemon.helped(result, nothing);
             }
             if !asked {
                 daemon.coding.store(false, Ordering::Relaxed);
-                if daemon.code_again.swap(false, Ordering::Relaxed) && daemon.mode() == Mode::Coding
+                if daemon.code_again.swap(false, Ordering::Relaxed) && daemon.mode() == Mode::Assist
                 {
-                    daemon.help_with_code(String::new(), false);
+                    daemon.help_with_code(String::new(), String::new(), false);
                 }
             }
         });
     }
 
     /// Something typed into the panel. Among people it is what the user
-    /// wants to say, or their question about the code, unless it calls
-    /// Gesit by name; otherwise it is a request like a spoken one.
+    /// wants to say, or a question, unless it calls Gesit by name; otherwise
+    /// it is a request like a spoken one.
     async fn told(self: &Arc<Self>, text: String) -> Reply {
         let text = text.trim().to_string();
         if text.is_empty() {
@@ -1610,8 +1681,7 @@ impl Daemon {
         if self.locked.load(Ordering::Relaxed) {
             return Reply::Error("the screen is locked".into());
         }
-        let mode = self.mode();
-        let request = if mode.among_people() {
+        let request = if self.mode().among_people() {
             let call = self.call_word();
             (!call.is_empty())
                 .then(|| stt::addressed(&text, &call))
@@ -1630,37 +1700,30 @@ impl Daemon {
             self.start_task(input, Gate::Go, None).await;
             return Reply::Done("on it".into());
         }
-        match mode {
-            Mode::Coding => self.help_with_code(text, true),
-            _ => self.word(text, true),
-        }
+        self.help(Want::Best, text, true);
         Reply::Done("working on it".into())
     }
 
     /// Help asked for with a click.
-    fn help_now(self: &Arc<Self>) -> Reply {
+    fn help_now(self: &Arc<Self>, want: Want) -> Reply {
         if self.locked.load(Ordering::Relaxed) {
             return Reply::Error("the screen is locked".into());
         }
-        match self.mode() {
-            Mode::Meeting => self.suggest(true),
-            Mode::Coding => self.help_with_code(String::new(), true),
-            Mode::Assistant => {
-                return Reply::Error(
-                    "that is for meeting and coding mode: in assistant mode, say or type what you want done"
-                        .into(),
-                );
-            }
+        if self.mode() != Mode::Assist {
+            return Reply::Error(
+                "that is for Assist, which is off: say or type what you want done".into(),
+            );
         }
+        self.help(want, String::new(), true);
         Reply::Done("working on it".into())
     }
 
-    /// Ends the meeting and has its notes written.
-    fn end_meeting(self: &Arc<Self>) -> String {
+    /// Leaves Assist and has the notes of what was said written.
+    fn end_assist(self: &Arc<Self>) -> String {
         let meeting = {
             let mut ears = self.ears.lock().unwrap();
             let Some(meeting) = ears.meeting.take() else {
-                return "Meeting mode is not on.".into();
+                return "Assist is not on.".into();
             };
             // Back to what the settings say.
             let usual = Ears::new(&self.ctx.config.hearing);
@@ -1668,12 +1731,16 @@ impl Daemon {
             meeting
         };
         self.ctx.in_meeting.store(false, Ordering::Relaxed);
-        log!("meeting mode is off");
+        log!("assist is off");
+        // The model for code is not asked for a while.
+        if let Some(coach) = self.coach.lock().unwrap().clone() {
+            tokio::spawn(async move { coach.rest().await });
+        }
         let place = crate::context::short_path(&self.ctx.world.home(), &meeting.file);
         if meeting.is_empty() {
             let _ = std::fs::remove_file(&meeting.file);
             self.restart_if_asked();
-            return "Meeting mode is off. Nothing was said, so nothing was kept.".into();
+            return "Assist is off. Nothing was said, so nothing was kept.".into();
         }
         let daemon = self.clone();
         let written = place.clone();
@@ -1685,10 +1752,10 @@ impl Daemon {
             let (scene, said) = match notes.and_then(|notes| meeting.finish(&notes)) {
                 Ok(()) => (
                     Scene::Done,
-                    format!("The meeting's notes are written: {written}"),
+                    format!("The notes of what was said are written: {written}"),
                 ),
                 Err(e) => {
-                    log!("the meeting's notes could not be written: {e:#}");
+                    log!("the notes could not be written: {e:#}");
                     (
                         Scene::Error,
                         format!(
@@ -1700,9 +1767,15 @@ impl Daemon {
             daemon.overlay.say(scene, Caption::new(said.as_str()));
             // The bar forgets; where the notes are should not be lost.
             notify("Gesit", &said);
+            // What it was about is for Assist alone.
+            if daemon.mode() != Mode::Assist
+                && let Ok(scribe) = daemon.scribe()
+            {
+                scribe.is_about("").await;
+            }
             daemon.restart_if_asked();
         });
-        format!("Meeting mode is off. Writing the notes into {place}")
+        format!("Assist is off. Writing the notes into {place}")
     }
 
     // --- Screen lock --------------------------------------------------------
@@ -3279,7 +3352,7 @@ impl Daemon {
             Request::Reload => match Config::load() {
                 Ok(_) if self.ctx.in_meeting.load(Ordering::Relaxed) => {
                     self.ctx.reload.store(true, Ordering::Relaxed);
-                    Reply::Done("the new settings are used when the meeting has ended".into())
+                    Reply::Done("the new settings are used when Assist is off again".into())
                 }
                 Ok(_) => {
                     self.restart.store(true, Ordering::Relaxed);
@@ -3298,7 +3371,7 @@ impl Daemon {
                 Err(e) => Reply::Error(e.to_string()),
             },
             Request::Tell { text } => self.told(text).await,
-            Request::Help => self.help_now(),
+            Request::Help { want } => self.help_now(want),
             Request::Panel => {
                 self.open_panel();
                 Reply::Done("the panel is open".into())
@@ -3397,7 +3470,7 @@ impl Daemon {
                 parts.push(format!("translated into {}", ears.translate));
             }
             if let Some(meeting) = &ears.meeting {
-                parts.push(format!("meeting mode, writing {}", meeting.file.display()));
+                parts.push(format!("written down in {}", meeting.file.display()));
             }
             parts.join(", ")
         };
@@ -3516,6 +3589,14 @@ fn first_time(file: &Path, what: &str) -> bool {
         log!("{e:#}");
     }
     true
+}
+
+/// Help that is nothing but a card.
+fn only_card(card: Option<Card>) -> Help {
+    Help {
+        card,
+        ..Help::default()
+    }
 }
 
 /// A spoken request, as a task.

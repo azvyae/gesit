@@ -187,7 +187,7 @@ impl Page {
         match self {
             Page::General => "General",
             Page::Voice => "Voice",
-            Page::Hearing => "Meetings",
+            Page::Hearing => "Assist",
             Page::Memory => "Memory",
             Page::Model => "Model",
             Page::Safety => "Safety",
@@ -2087,8 +2087,8 @@ impl Window {
         widgets::page(
             ui,
             &theme,
-            "Meetings",
-            "Among people Gesit follows the talk and helps you in it: what to answer, how to say it, what code to write.",
+            "Assist",
+            "Help beside you while you talk with people or work on code: what to answer, what was just said in plain words, what to write.",
         );
         ui.add_space(14.0);
         let state = shared.state.as_ref();
@@ -2097,14 +2097,11 @@ impl Window {
         let call = call_word(config).to_string();
         widgets::group(ui, &theme, |g| {
             let note = match (mode, state) {
-                (Mode::Meeting, Some(state)) => format!(
-                    "Meeting: what is said is being written to {}, and the panel shows what you can answer. Say \u{201c}{call}\u{201d} first to have Gesit do something.",
+                (Mode::Assist, Some(state)) => format!(
+                    "Assist: what is said is being written to {}, and the panel shows what helps. Say \u{201c}{call}\u{201d} first to have Gesit do something.",
                     state.meeting_file,
                 ),
-                (Mode::Coding, _) => format!(
-                    "Coding: Gesit follows the talk and your screen, and the panel shows the code to write. Say \u{201c}{call}\u{201d} first to have it do something."
-                ),
-                _ => "Assistant: what you say gets done. Meeting: Gesit writes down what is said and helps you answer; the notes are written into Documents/Gesit when you leave the mode. Coding: it shows the code to write for what is asked or on your screen.".to_string(),
+                _ => "Requests: what you say gets done. Assist: Gesit follows the talk and your screen and helps in a panel. What is said is written down, with notes into Documents/Gesit when you turn it off.".to_string(),
             };
             g.row("Mode", &note, |ui| {
                 ui.add_enabled_ui(running, |ui| {
@@ -2119,7 +2116,7 @@ impl Window {
             });
             g.row(
                 "The panel",
-                "A small window that stays above the others, with the help of the mode you are in and a field to type into. It shrinks to a dot. It is an ordinary window: a shared screen shows it too.",
+                "A small window with the help and a field to type into. Tell it there what you are busy with, or give it a file or a folder to read. It shrinks to a dot. It is an ordinary window: a shared screen shows it too.",
                 |ui| {
                     ui.add_enabled_ui(running, |ui| {
                         if widgets::button(ui, &theme, Kind::Plain, "Open the panel").clicked() {
@@ -2128,12 +2125,25 @@ impl Window {
                     });
                 },
             );
+            g.row(
+                "Keep the panel on top",
+                "It stays above the other windows, where the desktop allows that. Off: it is a window like any other.",
+                |ui| {
+                    let mut on = config.hearing.panel_on_top;
+                    if widgets::toggle(ui, &theme, &mut on, "Keep the panel on top").changed() {
+                        self.send(Job::Tell(Request::Hear {
+                            control: Control::PanelOnTop(on),
+                        }));
+                        self.save(&[(&["hearing", "panel_on_top"], Change::Flag(on))], false);
+                    }
+                },
+            );
         });
 
-        widgets::section(ui, &theme, "Help in a meeting");
+        widgets::section(ui, &theme, "What it helps with");
         widgets::group(ui, &theme, |g| {
             g.row(
-                "The meeting's language",
+                "The language you talk in",
                 "What you can say is worded in it, whatever language you say or type it in.",
                 |ui| {
                     if widgets::field(ui, &mut self.form.meeting_language, "English", 200.0)
@@ -2155,12 +2165,12 @@ impl Window {
                 },
             );
             g.row(
-                "Replies",
-                "Suggest: when you are asked something, the panel shows what you can answer, and what you say yourself is worded too. Only mine: it words what you say or type and suggests nothing. Off: it only writes down.",
+                "Help by itself",
+                "On: the panel shows what fits as the talk goes: an answer when you are asked something, code when there is a problem to solve, and what you say yourself in the language above. Only mine: it words what you say. Off: it only writes down. The buttons in the panel always work.",
                 |ui| {
                     let mut replies = config.hearing.reply;
                     let kinds = [
-                        (Replies::Suggest, "Suggest"),
+                        (Replies::Suggest, "On"),
                         (Replies::Translate, "Only mine"),
                         (Replies::Off, "Off"),
                     ];
@@ -2177,7 +2187,7 @@ impl Window {
             );
             g.row(
                 "Show the conversation",
-                "The panel shows what is said as it is said. Off: only the help. It is written to the meeting's file either way.",
+                "The panel shows what is said as it is said. Off: only the help. It is written to the file either way.",
                 |ui| {
                     let mut on = config.hearing.transcript;
                     if widgets::toggle(ui, &theme, &mut on, "Show the conversation").changed() {
@@ -2218,7 +2228,7 @@ impl Window {
             );
             g.row(
                 "Translate into",
-                "A language, such as Indonesian: captions are shown in it, the original underneath, and in a meeting you are told in it what a suggested reply means. Each line goes to your quick model.",
+                "A language, such as Indonesian: captions are shown in it, the original underneath, and with Assist on you are told in it what a suggested reply means and what was just said. Each line goes to your quick model.",
                 |ui| {
                     if widgets::field(ui, &mut self.form.translate, "No translation", 200.0)
                         .lost_focus()
@@ -3024,7 +3034,7 @@ impl Window {
         widgets::group(ui, &theme, |g| {
             let same = quick.is_none();
             let tag = same.then_some(("In use", theme.accent));
-            let note = "Captions, what to say in a meeting and the notes are worded by the model above. Fine when that one answers fast.";
+            let note = "Captions, what Assist shows and the notes are worded by the model above. Fine when that one answers fast.";
             if g.choice(same, true, "The same model", note, tag).clicked() && !same {
                 picked = Some(None);
             }
