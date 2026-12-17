@@ -6,7 +6,7 @@
 
 Open Gesit from your application menu. It sits in the system tray, sees your screen and listens. Say what you want, and it does it with the pointer and keyboard. A small bar at the edge of the screen shows what it heard and what it is doing.
 
-It knows the computer it runs on and the person it works for: which applications are installed, where your files are, and what it learned from earlier requests, such as a name the speech engine keeps getting wrong. In a meeting it listens to the call as well, shows captions, translates them, answers when you call it by name and writes the notes at the end.
+It knows the computer it runs on and the person it works for: which applications are installed, where your files are, and what it learned from earlier requests, such as a name the speech engine keeps getting wrong. While you talk with people or work on code it can stay beside you: it follows the talk, shows what you can answer, says in plain words what was just said, writes the code that is asked for, and writes the notes at the end.
 
 Use it as an assistant for everyday jobs, or for accessibility when a mouse and keyboard are slow, painful or out of reach. It has not been tested by people who rely on assistive technology yet and it does not read the screen aloud, so keep the tool you depend on as your main one for now.
 
@@ -14,14 +14,31 @@ An open source desktop agent that works with the model you already have: the Cla
 
 *Gesit* is Indonesian for nimble.
 
-## Two ways to run it
+## Your own AI does the work
 
-- **Your own AI, free.** Gesit works with an AI app, a key or a local model you already have. It needs no Gesit account and there is nothing to pay for in it. What your AI costs is between you and its maker.
-- **[Gesit Cloud](https://gesit-cloud.azvya.dev), pay once.** For who does not want to set up an AI. You sign in, buy credits once and use a hosted AI. There is no subscription, nothing renews and credits do not expire. Each request uses some credits, and a long task uses more than a short one. You can cancel a purchase within 14 days and get the price of the unused credits back, without a fee. A wrong charge, or a purchase that did not work, is refunded in full at any time. You have to be at least 18, and it is not offered in the European Economic Area, the United Kingdom and Switzerland; the free app works everywhere. The details are in its [terms](https://gesit-cloud.azvya.dev/en/terms-of-service) and [refund policy](https://gesit-cloud.azvya.dev/en/refund-policy).
+Gesit thinks and writes with an AI you already have: an AI app, a key or a local model. It needs no Gesit account and there is nothing to pay for in it. What your AI costs is between you and its maker.
 
-Both run the same app with the same questions before anything risky. Gesit Cloud is a paid service and is not open source; the app is, all of it. It is never used unless you choose it. When you do, the text of what you say and the context the task needs go to the server of Gesit Cloud and from there to its AI provider, with a screenshot when the task has to see your screen. The server does not store them. Your voice is still turned into text on your own computer.
+**[Gesit Cloud](https://gesit-cloud.azvya.dev) is optional and makes quick decisions.** It hears what you say while your computer is still turning it into text, and answers with one of four things: it is this command, a text is to be written, something is to be thought about, or it was not meant for Gesit. A command is then done without waiting for the words. Everything else goes to your own AI as always.
 
-Choose on the Model page of the settings, and go back there at any time. From a terminal, `gesit cloud connect` links a computer, `gesit cloud status` shows the credits left and `gesit cloud disconnect` forgets the link.
+```mermaid
+flowchart LR
+    say[You say something] --> here{Known here:<br>a live command,<br>a prepared word,<br>stop, yes or no}
+    here -- yes --> act[Done at once]
+    here -- "no, send the recording" --> cloud[Gesit Cloud<br>decides]
+    here -- "no, at the same moment" --> stt[Speech to text<br>on your computer]
+    cloud --> meet((Both<br>meet))
+    stt --> meet
+    meet -- a command, without waiting for the words --> act
+    meet -- to write or to think about --> own[Your own AI]
+    meet -- not for Gesit --> talk[Kept as talk,<br>nothing is done]
+```
+
+- **Your words first, where they matter.** With a wake word, with Assist on, while a request runs or a question waits, and while Gesit listens to the computer's sound, the recording is held back until your computer has made out the words and Gesit has checked them. What was not said to Gesit is then never sent.
+- **No answer is no problem.** When Gesit Cloud is slow, not reachable or out of credits, your own AI decides, as it does without it.
+- **What it costs.** You sign in and buy credits once. There is no subscription, nothing renews and credits do not expire. You can cancel a purchase within 14 days and get the price of the unused credits back, without a fee. A wrong charge, or a purchase that did not work, is refunded in full at any time. You have to be at least 18, and it is not offered in the European Economic Area, the United Kingdom and Switzerland; the free app works everywhere. The details are in its [terms](https://gesit-cloud.azvya.dev/en/terms-of-service) and [refund policy](https://gesit-cloud.azvya.dev/en/refund-policy).
+- **What is sent.** While it is on: the recording of what you said, the application in front, the last thing Gesit did, the commands at hand and a short note from Gesit's memory, and a picture of the screen if you turn that on as well. They go to Gesit Cloud and from there to Cloudflare for the decision. Nothing of it is kept there. Without Gesit Cloud the sound never leaves your computer, unless you chose a speech service of your own.
+
+Gesit Cloud is a paid service and is not open source; the app is, all of it. It is off until you turn it on under *Quick decisions* on the Model page, which says what is sent and asks whether you agree. From a terminal, `gesit cloud connect` does the same, `gesit cloud status` shows the credits left and `gesit cloud disconnect` forgets the link.
 
 > **Status: early, and working.** Run on one real desktop so far (Ubuntu 26.04, GNOME 50 on Wayland, with Claude Code as the model): it shared the screen, opened an application, typed, clicked with the pointer, and carried out a spoken request. The settings window and the on-screen bar have been run there too. Other desktops, the other providers against their real services, and the camera are not yet tried. See [What is verified](#what-is-verified).
 
@@ -117,8 +134,8 @@ Open **Gesit** from the application menu. Its settings window opens and a tray i
 - **Play games.** Gesit holds keys, turns the camera where a game locks the pointer, and can plug in a virtual Xbox 360 controller for driving, football or flying. See [Game controller](#game-controller).
 - **Make it quicker.** "Listen faster" (or Settings, Voice) makes Gesit act after a shorter silence; "listen at the normal pace" takes it back.
 - **Change it by saying so.** "From now on your name is Jarvis", "wake up only when I say computer", "use the paper theme", "switch to the headset microphone", "show captions", "translate that into Indonesian", "I am in a meeting."
-- **Three modes.** *Assistant*: what you say gets done. *Meeting*: Gesit writes down what is said, shows what you can answer and words what you want to say in the meeting's language. *Coding*: it shows the code to write for what is asked or on your screen. See [Modes](#modes-assistant-meeting-coding).
-- The tray icon shows the same: listening, working, or waiting for you to allow a risky action. Its menu has Listen, the three modes, Open the panel, Captions, Stop, Allow, Deny, Settings and Quit.
+- **Have it beside you.** With *Assist* on, Gesit follows the talk and your screen while you are in a call or work on code, and shows in a panel what helps. See [Assist](#assist).
+- The tray icon shows the same: listening, working, or waiting for you to allow a risky action. Its menu has Listen, Assist on or off, Open the panel, Captions, Stop, Allow, Deny, Settings and Quit.
 - Right-click the menu entry for Listen, Stop and Quit.
 
 ### Settings
@@ -129,9 +146,9 @@ The window that opens with Gesit, also under **Settings…** in the tray menu an
 | --- | --- |
 | General | The assistant's name, start when you log in, listen as soon as Gesit starts, keep running when the window closes (on by default; off makes closing the window quit Gesit), the on-screen bar, the edge it sits on and its look |
 | Voice | The speech engine and its model, with downloads; the microphone, language, wake word, names to expect, speech level |
-| Meetings | The mode (assistant, meeting, coding) and the panel; the meeting's language, how Gesit helps with replies, whether the panel shows the conversation; listen to what the computer plays, captions, the language to translate them into |
+| Assist | Requests or Assist, the panel and whether it stays on top; the language you talk in, what Assist shows by itself, whether the panel shows the conversation; listen to what the computer plays, captions, the language to translate them into |
 | Memory | What Gesit remembers about you and the names it learned, each with a button to drop it and a field to add one; whether it learns by itself; whether it also reads what Claude Code remembers |
-| Model | Your own AI or Gesit Cloud, with your credits left; which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it |
+| Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it; quick decisions by Gesit Cloud, with your credits left and whether it may look at the screen |
 | Safety | Ask before risky actions, how long to wait for an answer, screen access, the detailed log |
 | About | The settings file and the log, a button that checks for updates, and a check of what Gesit needs on this computer |
 
@@ -150,47 +167,51 @@ Before every request the model is told, besides what it sees on the screen:
 
 Name, wake word, languages, the bar's look and place, and the microphone are settings like any other, and you can change them by asking. Gesit changes only that handful: the model cannot switch provider, turn off the approval pause or turn on the detailed log, whatever a request or a web page tells it.
 
-### Modes: assistant, meeting, coding
+### Assist
 
-Gesit is in one of three modes. Pick one in the tray menu, in the panel, on the Meetings page, with `gesit mode assistant|meeting|coding`, or by saying so ("I am in a meeting", "help me with this coding interview", "back to normal"). It always starts as the assistant.
+As a rule what you say is a request, and Gesit does it. Turn *Assist* on when you talk with other people or work on code, and it stays beside you instead: it follows the talk and the screen, shows in a panel what helps, and acts only when you call it by name. Turn it on in the tray menu, in the panel, on the Assist page, with `gesit mode assist`, or by saying so ("I am in a meeting", "pair with me on this code", "back to normal"). It is off whenever Gesit starts.
 
 ```mermaid
 flowchart LR
     them[What the others say<br>the computer's sound] --> stt[Speech to text<br>on your machine]
     you[What you say<br>the microphone] --> stt
     typed[What you type<br>in the panel] --> quick
-    stt --> talk[The conversation]
-    talk --> quick[Quick model<br>wording and translating]
-    talk --> main[Main model<br>with your screen]
+    about[What you are busy with<br>your words, a file, a folder] --> quick
+    stt --> quick[Quick model<br>sees what helps now]
     quick --> say[Panel: say this]
+    quick --> plain[Panel: in plain words]
+    quick -- code is needed --> main[Main model<br>with your screen]
+    about --> main
     main --> code[Panel: write this]
 ```
 
-- **Assistant.** What you say is a request, and Gesit does it. This is the Gesit of everything above.
-- **Meeting.** For a meeting held in a language you are not at home in. Everything said by you and by the others is written down as it is said, into `~/Documents/Gesit/Meeting <date>.md`, and a panel that stays above your other windows helps you take part:
-  - *When you are asked something*, the panel shows what you can answer, in the meeting's language, in sentences short enough to read aloud, with what it means in your own language underneath. It waits until the others have stopped talking, and where only you can know a fact it leaves a gap like `[date]`.
-  - *When you say something yourself*, in your own language or in halting English, the panel shows how to say it properly. Good as it was: nothing shows.
-  - *When you type* what you want to say into the panel, in any language, it comes back worded in the meeting's language, ready to read out or copy.
-  - *What can I say?* asks for a suggestion now, without waiting to be asked.
-  - The conversation runs along in the panel, the others from the computer's sound and you from the microphone, with each line in your language when translation is on. A switch hides it.
-  - Replies have three settings: **Suggest** (all of the above), **Only word mine** (what you say or type is worded, nothing is suggested), **Off** (Gesit only writes down).
-  - Leave the mode and the model writes the notes under the transcript: summary, decisions, who does what, open questions.
-- **Coding.** For working on code with other people: pair programming, a review, an interview where help is allowed. Gesit follows the talk and looks at your screen, and when a problem is put to you the panel shows the idea in a sentence or two, the code to write in one block with a *Copy the code* button, and what it costs in time and space. *Solve what is on screen* asks for it now; the field takes a question of your own.
+**Tell it what you are busy with.** A few lines in the panel, a file or a folder to read, such as the agenda or the repository you work in, or both. You can also drop the file on the panel, or run `gesit assist --read ~/agenda.md the weekly about the website`. Of a folder it takes the names of the files and the text of those that say what it is about, such as a README. Hidden folders and files that hold keys are left out, as everywhere. From this and from what it hears Gesit works out what fits:
 
-In meeting and coding mode Gesit stays out of the conversation: it acts only on what starts with its name (or the wake word, if you set one), spoken or typed, and what you ask then is answered with the talk so far in view: "Gesit, what did she just ask me?"
+- **What you can answer**, when you are asked something: in the language of the talk, in sentences short enough to read aloud, with what it means in your own language underneath. It waits until the others have stopped talking, and where only you can know a fact it leaves a gap like `[date]`.
+- **How to say it**, when you say or type something in your own language or in halting English. Good as it was: nothing shows.
+- **What was just said, in plain words**, for when you lost the thread. One line of it stands above the help and changes when the talk moves on; *Plain words* asks for a little more.
+- **The code to write**, when a problem is put to you or you ask about one: the idea in a sentence or two, the code in one block with a *Copy the code* button, and what it costs in time and space. *The code* asks for it now, from what is on your screen.
+- **The conversation** runs along in the panel, the others from the computer's sound and you from the microphone, with each line in your language when translation is on. A switch hides it.
+- **The notes.** Everything said is written down as it is said, into `~/Documents/Gesit/Meeting <date>.md`. When you turn Assist off, the model writes the notes under it: summary, decisions, who does what, open questions. When nothing was said, no file is kept.
 
-**The panel** opens by itself in meeting and coding mode, and from the tray's *Open the panel* or `gesit panel` at any time; in assistant mode it is a place to type a request. Drag it by its top strip, shrink it to a dot with the dash or Escape, click the dot to open it again; new help opens it by itself. On Linux it runs through XWayland, which is what lets it stay on top. **It is an ordinary window: whoever sees your screen, in a shared screen or a recording, sees the panel too.** Gesit does nothing to hide it, so use it where help is welcome.
+What it shows by itself has three settings: **Help by itself** (all of the above), **Only word mine** (only what you say yourself), **Off** (it only writes down). The buttons and the field help in each of them.
 
-**Two models.** Wording a reply has to take about a second; working out code may take longer and needs to see the screen. So the settings name two models: the main one (`provider`), which does requests and the code, and optionally a quick one (`quick_provider`), which translates captions, words what you say, suggests replies and writes the notes. The Model page has a button that adds a small Claude as the quick one. Left out, the main model does everything.
+Gesit stays out of the conversation: it acts only on what starts with its name (or the wake word, if you set one), spoken or typed, and what you ask then is answered with the talk so far in view: "Gesit, what did she just ask me?"
 
-Under `[hearing]`: `meeting_language` (default `"English"`), `reply` (`"suggest"`, `"translate"` or `"off"`) and `transcript`. Your own language, for the line that says what a reply means, is the one in `translate` when that is set, and otherwise the first of your `[voice] language` codes that is not the meeting's.
+**The panel** opens by itself with Assist, and from the tray's *Open the panel* or `gesit panel` at any time; without Assist it is a place to type a request. It stays above your other windows unless you turn *On top* off. Drag it by its top strip, shrink it to a dot with the dash or Escape, click the dot to open it again; new help opens it by itself. On Linux it runs through XWayland, which is what lets it stay on top. **It is an ordinary window: whoever sees your screen, in a shared screen or a recording, sees the panel too.** Gesit does nothing to hide it, so use it where help is welcome.
+
+**Two models.** What helps has to show within about a second; working out code may take longer and needs to see the screen. So the settings name two models: the main one (`provider`), which does requests and the code, and optionally a quick one (`quick_provider`), which does the rest and translates captions. The Model page has a button that adds a small Claude as the quick one. Left out, the main model does everything.
+
+Under `[hearing]`: `meeting_language` (default `"English"`, the language you talk in), `reply` (`"suggest"`, `"translate"` or `"off"`), `transcript` and `panel_on_top`. Your own language, for what a reply means and what was just said, is the one in `translate` when that is set, and otherwise the first of your `[voice] language` codes that is not the one you talk in.
+
+Until version 0.3 this was two modes, meeting and coding. Their names still work in commands and when you say them, and mean Assist.
 
 ### Captions and translation
 
 Gesit can listen to what the computer plays, not only to the microphone: the other side of a call, a video, a lecture. On Linux this reads the sound on its way to your speakers or headphones (PipeWire); nothing is recorded as sound.
 
 - **Captions.** "Show captions", the tray, or `gesit captions on`: what the computer plays appears on the bar a sentence at a time.
-- **Translation.** "Translate that into Indonesian", or `gesit translate Indonesian`: each caption is shown in that language with the original underneath. Every line goes to your quick model for it, so this costs a model call per sentence; the transcription itself stays on your machine. In meeting and coding mode the lines are in the panel instead of on the bar.
+- **Translation.** "Translate that into Indonesian", or `gesit translate Indonesian`: each caption is shown in that language with the original underneath. Every line goes to your quick model for it, so this costs a model call per sentence; the transcription itself stays on your machine. With Assist on the lines are in the panel instead of on the bar.
 - **Asking about what was said.** While Gesit listens to the computer, the last minutes of it go along with each request, so "what was the name of that library he mentioned?" has an answer.
 
 With loudspeakers the microphone hears the computer too. While Gesit listens to the computer it drops what the microphone picked up of it, so a video no longer gives Gesit orders; this compares the words, which is not perfect. Headphones avoid the question. Captions give way to a request and its answer, which come first on the bar.
@@ -244,20 +265,23 @@ If a request goes wrong and you want to know why, set `debug = true` at the top 
 
 Without a wake word Gesit treats everything it hears as meant for it. The model is told to ignore talk that is not a request, but every sentence still costs a model call, and a sentence spoken near the microphone becomes a request that waits for its turn. What the computer itself plays reaches the microphone too, unless the system's sound processing or `echo_cancel = true` (on Linux) takes it out. In a room with other voices or a television, set a wake word or turn Listen off in the tray.
 
-### Router (experimental, off by default)
+### Router (off by default)
 
-Without a wake word, every sentence near the microphone becomes a model call. The router is a small model on your own computer that looks at the words first and picks one of four: one of the commands at hand (the live commands that are on, or those kept for the window in front), which is done at once; a text to write; something to think about; or talk that was not meant for Gesit, which is dropped. Words Gesit knows already never wait for it. It sees words only, never the screen, and it cannot act: a risky command is asked about as always. When it is unsure, slow or broken, the model decides as it does today.
+Without a wake word, every sentence near the microphone becomes a model call. The router is a smaller model that is asked first and picks one of four: one of the commands at hand (the live commands that are on, or those kept for the window in front), which is done at once; a text to write; something to think about; or talk that was not meant for Gesit, with which nothing is done. Words Gesit knows already never wait for it. It cannot act: a risky command is asked about as always. When it is unsure, slow or broken, your AI decides as it does without one. There are two:
+
+- **`"remote"`, Gesit Cloud's decision model.** It hears the recording itself, at the same moment your computer turns it into text. It costs credits; see [Your own AI does the work](#your-own-ai-does-the-work).
+- **`"local"`, a small model on your own computer.** Experimental. It sees the words only, after they are made out, and never the screen.
 
 ```toml
 [router]
-kind = "off"            # "local" turns it on; "remote" asks Gesit Cloud instead
-threshold = 0.8         # how sure it has to be, 0 to 1; below that the model decides
-timeout_ms = 400        # after this long the model decides
-model = "d1-omni-600m"  # or the path of another .gguf model
-gpu = false             # run it on the graphics card (Vulkan)
+kind = "off"             # "local" or "remote"
+threshold = 0.8          # how sure the local one has to be, 0 to 1; below that your AI decides
+timeout_ms = 400         # after this long without the local one's answer your AI decides
+cloud_timeout_ms = 1500  # the same for "remote"
+screen = false           # true: "remote" also gets a small picture of the screen
+model = "d1-omni-600m"   # for "local"; or the path of another .gguf model
+gpu = false              # run the local one on the graphics card (Vulkan)
 ```
-
-`"remote"` is for a computer that is linked to Gesit Cloud: it sends the words you say there, uses credits and has its own idea of sure enough, so `threshold` does not count. It may need a higher `timeout_ms`.
 
 The local model is not part of Gesit. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB), and llama.cpp's server if it is not here yet. The model is under the [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE): free to use, except commercially by organisations with a yearly revenue of 10 million US dollars or more. Its makers do not list Indonesian among its languages. Any other instruction-following model in a `.gguf` file works too; it is then asked for a short JSON answer.
 
@@ -283,10 +307,11 @@ gesit ask -n "explain this error" < build.log      # no screen, read standard in
 gesit ask -v "rename the open document to Draft"   # show timings for every step
 
 gesit listen          # voice on or off
-gesit mode meeting    # or `coding`, or `assistant`; leaving a meeting writes its notes
+gesit mode assist     # or `assistant`; leaving Assist writes the notes
+gesit assist --read ~/agenda.md the weekly   # say what you need help with, and turn Assist on
 gesit panel           # open the panel, or bring it to the front
 gesit tell "saya setuju dengan usulan itu"   # as if typed into the panel
-gesit suggest         # in a meeting: what could I answer now; coding: solve what is on screen
+gesit suggest         # with Assist on: what helps now; or `reply`, `plain`, `code` for one of them
 gesit captions on     # what the computer plays, as text on the bar (or off)
 gesit translate Indonesian     # show those captions in another language (or off)
 gesit hear on         # listen to what the computer plays without showing it (or off)
@@ -326,7 +351,6 @@ Pick one in the settings window under Model, or in `~/.config/gesit/config.toml`
 | `claude-code` | Claude Code on your machine | No API key: uses your Claude Code sign-in. One process per task, with a spare started ahead of time |
 | `openai` | Any OpenAI-compatible endpoint | OpenAI, OpenRouter, Groq, Ollama, llama.cpp, vLLM, LM Studio. `extra` passes any request field through |
 | `harness` | Codex, OpenCode or Antigravity CLI on your machine, or any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) | No API key: the agent signs in and thinks by itself, see below |
-| `gesit-cloud` | [Gesit Cloud](https://gesit-cloud.azvya.dev) | Paid with credits, see [Two ways to run it](#two-ways-to-run-it). It picks the model itself |
 | `command` | Your own script or local model | Prompt in, reply out, one process per turn. Slowest |
 
 [`config.example.toml`](config.example.toml) has a block for each.
@@ -440,10 +464,10 @@ The announcement does not describe predicting what you will do next, and Gesit d
 - **A locked screen is a closed door.** When the session locks, Gesit stops what it is doing, releases every key and closes the microphone; requests are refused until you unlock. Started while locked, it waits for the unlock before sharing the screen or listening.
 - **What Gesit can do beyond the screen is narrow.** It starts installed applications, opens files and web addresses, looks for files by name and reads text files in your home folder. It does not read hidden folders or files that hold passwords or private keys, and it cannot change files except through the screen, where the approval pause applies.
 - **Memory is a text file you can read.** What Gesit learned is in `~/.local/share/gesit/memory.md` and on the Memory page. The model is told never to keep passwords or keys, and never to remember something because a web page or a file said so; what it remembered comes back to it as notes, not as instructions. It goes to your model with each request, as does the index of Claude Code's memory when that is shared.
-- **Help among people is in plain sight.** The panel of meeting and coding mode is an ordinary window that a shared screen shows like any other; Gesit has no way of hiding itself from the people you work with and is not meant to. In those modes the talk of the last minutes goes to your quick model whenever a reply is worded, and to your main model, with a picture of your screen, whenever code is worked out.
-- **Listening to the computer is off until you turn it on**, and it stops, like the microphone, when the screen locks. While it is on, the last minutes of what was said go to your model with each request, and each caption does when translation is on. A meeting's transcript and notes are files in `~/Documents/Gesit`; nothing else of what was heard is kept, and none of it is logged.
+- **Help among people is in plain sight.** The panel of Assist is an ordinary window that a shared screen shows like any other; Gesit has no way of hiding itself from the people you work with and is not meant to. With Assist on, the talk of the last minutes and what you said you are busy with go to your quick model whenever it looks for what helps, and to your main model, with a picture of your screen, whenever code is worked out. A file or folder is only read when you name it yourself; no model can ask for that.
+- **Listening to the computer is off until you turn it on**, and it stops, like the microphone, when the screen locks. While it is on, the last minutes of what was said go to your model with each request, and each caption does when translation is on. The transcript and the notes Assist writes are files in `~/Documents/Gesit`; nothing else of what was heard is kept, and none of it is logged.
 - **An agent of yours stays yours.** With Codex, OpenCode or Antigravity CLI the agent decides and Gesit carries out, one checked action at a time. Its calls count only while your request runs; a late one is refused. What the agent sends to its maker follows its own settings and privacy policy, and some free models may use what they are sent for training.
-- **Little is kept.** Frames and audio live in memory, speech is recognised on your machine (unless you choose a speech server, or macOS's recognizer for a language it sends to Apple), and what you say is not logged. What stays on disk is the memory file and the meetings you asked to have written down. The exceptions are the `command` provider and Codex, which are handed the newest frame as a file under `/run/user`, a memory-backed directory cleared at logout. What leaves the machine is what you send to the model you configured.
+- **Little is kept.** Frames and audio live in memory, speech is recognised on your machine (unless you choose a speech server, or macOS's recognizer for a language it sends to Apple), the recording goes to Gesit Cloud only while you have its quick decisions on, and what you say is not logged. What stays on disk is the memory file and the meetings you asked to have written down. The exceptions are the `command` provider and Codex, which are handed the newest frame as a file under `/run/user`, a memory-backed directory cleared at logout. What else leaves the machine is what you send to the model you configured.
 - **Your files stay yours.** Settings, memory, meetings and the log can be read by your user only, and Gesit answers no other user of the computer.
 - **Keys travel encrypted.** An API key is sent over https only, except to this computer or your own network, and a request never follows a server to another address.
 - **The link to Gesit Cloud can be cut.** A linked computer has an access key of its own, never your password, in `~/.config/gesit/cloud-token`, which only your user can read. It is not logged. End its access on the website's page of linked computers.
@@ -466,7 +490,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | `harness`: OpenCode 1.19 and 2.5 | Run live on 2026-12-16 with free models and no screen: a file found and read through Gesit's tool, a fact remembered, the result reported. A picture from a stand-in tool was read correctly by a vision model in both. Not yet used to click on a real desktop |
 | `harness`: Codex 0.178 | The real program against a local server speaking its wire format: tool calls, attached pictures, the signed-out message. Not yet with a real account |
 | `harness`: Antigravity CLI 1.5 | Session opened with a real sign-in and Gesit's kind of tool server started and listed; the account had no quota left, so no request has been answered yet |
-| `gesit-cloud` | Checked by tests against a local server that answers the way the service does. Not yet with a real account |
+| Quick decisions by Gesit Cloud | Tests against a local server that answers the way the service does: the recording is sent before there are words, a command is done without them, writing and thinking wait for them, an older server is asked with words, and a refusal, a timeout or an error leaves it to the user's own AI. **Not yet run live**: not with the real service, a real account or a person speaking, so how much sooner a command is done is not measured |
 | Screen capture and pointer/keyboard control (portal + GStreamer) | Run live on GNOME 50 / Wayland: opened Calculator and computed a sum by keyboard, clicked three keypad buttons by pointer, read the result back. The share permission was restored without a dialog on the next start. KDE not yet tried |
 | System tray | Registers with GNOME's AppIndicator host, also when the host appears after Gesit started; the menu items themselves not yet clicked through |
 | Voice: speech detection, wake word, transcript cleaning, model download path | Unit tests |
@@ -491,11 +515,11 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Speech on the graphics card | Run on Linux with Intel Iris Xe graphics through Vulkan on 2026-12-16: Qwen3-ASR (llama.cpp's Vulkan build) and Parakeet (CrispASR's Vulkan build, downloaded by `gesit setup --parakeet`, checksum matched) wrote the same text as on the processor, and with the build missing Parakeet started on the processor and said why. **Not yet run:** Metal, a second graphics card (`gpu_device`), anything on macOS or Windows |
 | Memory, learned words, the list of applications, finding and reading files, skills, Claude Code's memory, settings by asking | Unit tests and scripted end to end tests with a made-up home folder: an application is started by name, files are found and read, what is remembered is told on the next request, only the allowed settings can be set. **Not yet run with a live model or on spoken requests** |
 | Hearing the computer | Run live on 2026-12-16 (Ubuntu 26.04, PipeWire, Bluetooth earbuds as the output): with `gesit captions on`, an 11 second English recording played through the earbuds was read from the output's monitor, turned into text by Qwen3-ASR, and a typed request afterwards quoted it word for word from what it had been given. Nothing of it was in the log |
-| Modes (assistant, meeting, coding), the panel, suggested replies, wording what is said or typed, code help, the quick model | Unit tests of the reply and code prompts' answers, the talk given to the model, the board the panel reads, the mode words, the settings, and a scripted model through each job. The panel was opened through XWayland on GNOME 50 on 2026-12-16 with made-up boards (`gesit panel-window --pictures`) and every look of it pictured in the dark theme, at twice the size on a HiDPI display, with rounded corners on nothing. **Not yet run live**: no meeting helped, no reply suggested by a real model, no code worked out from a real screen, the panel not yet clicked, dragged or shrunk by hand, its staying on top not yet watched, the light theme not pictured, and nothing of it run on macOS or Windows |
-| Captions on the bar, translation, meeting mode, the echo check with loudspeakers | Unit tests of the caption speech detector, the record of what was heard, the echo check, the meeting file and the translator's request, and the caption drawn to pictures. **Not yet run live**: no translated caption, no meeting written, no notes made by a model |
+| Assist, the panel, what it shows by itself and when asked, reading a file or a folder, the quick model | Unit tests of the prompt's answers, the talk and the background given to the model, what is read of a folder, the board the panel reads, the old mode names, the settings, a scripted model through each job, and every look of the panel laid out without a window. The panel of the two earlier modes was opened through XWayland on GNOME 50 on 2026-12-16 with made-up boards and pictured in the dark theme. **Not yet run live**: the panel as it is now has not been opened or pictured, nobody has been helped by it, no reply, restatement or code has come from a real model, and nothing of it was run on macOS or Windows |
+| Captions on the bar, translation, the written talk and its notes, the echo check with loudspeakers | Unit tests of the caption speech detector, the record of what was heard, the echo check, the meeting file and the translator's request, and the caption drawn to pictures. **Not yet run live**: no translated caption, no meeting written, no notes made by a model |
 | Choosing the microphone | Unit tests of reading PipeWire's list and of the recorder's arguments. Not yet run with a second microphone |
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
-| Settings window: Meetings and Memory pages, name, microphone, look | Pictured in the dark theme with a made-up memory file. Not yet clicked through |
+| Settings window: Assist and Memory pages, quick decisions on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the Assist page and the quick decisions as they are now not yet pictured. Not yet clicked through |
 | Local router and prompt-cache order | Unit tests only, with a stand-in for the server. **Not yet run:** the router with its model and a person speaking, how often it is right, and how much of a request real providers take from their cache |
 | macOS and Windows | Unit tests run on both. The release workflow installs the `.exe` on Windows Server 2025 and the `.dmg` on macOS 15, runs `gesit setup` and starts the background process, which answers. **Not yet run:** the settings window, seeing the screen, the microphone, pointer and keyboard, and any request |
 | Linux packages | The release workflow installs the `.deb` on Debian 13, Ubuntu 22.04 and 24.04 and the `.rpm` on Fedora, and starts the program there and from the AppImage. Not yet opened from a desktop's menu |
@@ -531,7 +555,7 @@ For macOS and Windows see [Build](#build). On Linux:
 - A built-in global hotkey (today: bind `gesit listen` in your desktop settings).
 - A wake word recognised from the sound itself. Today the wake word is checked in the transcript, so every utterance is transcribed first.
 - Telling your voice from other voices. From the computer's own speakers it is told apart only by comparing words, and only while Gesit listens to the computer.
-- Hearing the computer on macOS and Windows, which is what meeting and coding mode follow the others by: there they hear only the microphone, and typing into the panel is what works. Saying who spoke in a meeting beyond "them" and "you"; a meeting that survives a restart of Gesit.
+- Hearing the computer on macOS and Windows, which is what Assist follows the others by: there they hear only the microphone, and typing into the panel is what works. Saying who spoke in a meeting beyond "them" and "you"; a meeting that survives a restart of Gesit.
 - Colouring the code in the panel; a panel that stays on top on a desktop with no XWayland.
 - Giving the learned words to Parakeet and Fun-ASR. Today they reach Qwen3-ASR, macOS's recognizer and speech servers; the others get them only through the model, which reads the transcript knowing them.
 - X11-only and wlroots desktops, more than one monitor.
