@@ -383,7 +383,10 @@ pub fn about(home: &Path, path: &Path, room: usize) -> Result<String> {
     let names: Vec<String> = files.iter().map(|file| within(file)).collect();
     let mut text = format!(
         "The folder {}. Its files: {}\n",
-        short_path(home, &real),
+        short_path(
+            &self::real(home).unwrap_or_else(|_| home.to_path_buf()),
+            &real
+        ),
         listed(names.iter().map(String::as_str), room / 3)
     );
     for file in telling {
