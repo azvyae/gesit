@@ -41,7 +41,11 @@ pub(crate) use debug;
 
 mod actions;
 mod agent;
+mod browser_host;
+mod calls;
+mod companion;
 mod config;
+mod connect;
 mod context;
 mod crisp;
 mod crossing;
@@ -63,6 +67,7 @@ mod ipc;
 mod keys;
 mod link;
 mod live;
+mod mcp;
 mod media;
 mod memory;
 #[cfg(target_os = "linux")]
@@ -164,6 +169,15 @@ Usage:
                             off until router.kind = \"local\"): d1-omni-600M by
                             Liquid AI, 410 MB, LFM Open License v1.0
                             (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE)
+  gesit setup --mcp [app]   say how Gesit is registered in your AI app: claude,
+                            codex, opencode, antigravity, t3code, amp, herdr or
+                            other; without a name, in all of them. It only says
+                            it and changes nothing
+  gesit setup --browser chrome|chromium|edge|brave|firefox
+                            let that browser reach Gesit, and say how to load
+                            the browser companion
+  gesit mcp                 the server such an app starts, to see and work this
+                            computer through Gesit
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
                             the desktop ask again which ones to share
   gesit cloud connect       link this computer to Gesit Cloud, which makes quick
@@ -172,6 +186,12 @@ Usage:
                             whether you agree and opens your browser
   gesit cloud status        your credits left
   gesit cloud disconnect    forget the link
+  gesit memory              what Gesit remembers: how much about you, what this
+                            computer is, and the applications it has notes of
+  gesit memory show <app>   the notes of one application, and their file
+  gesit memory forget <app | words>
+                            drop everything about an application of that name,
+                            or else every line with all of these words in it
   gesit doctor              check that everything Gesit needs is here
   gesit update              look whether there is a newer Gesit, and newer
                             versions of the AI apps on this computer; it says
@@ -212,6 +232,14 @@ enum Command {
     SetupPad,
     /// Downloads the local router's model.
     SetupRouter,
+    /// Says how an AI app is told about `gesit mcp`.
+    SetupMcp(Option<String>),
+    /// Connects a browser and says how the companion is loaded.
+    SetupBrowser(connect::Browser),
+    /// The tools of Gesit for any AI app.
+    Mcp,
+    /// What a browser starts for its companion.
+    BrowserHost,
     /// Asks the local router about something said, and does nothing.
     Route(route::RouteState),
     /// Says what the user wants help with, and turns Assist on.
@@ -228,6 +256,8 @@ enum Command {
     /// Plays the on-screen bar's moments on the real screen.
     OverlayDemo,
     Doctor,
+    /// Shows what is remembered, or drops some of it.
+    Memory(memory::Wanted),
     /// Looks for newer versions, and only says what it found.
     Update,
     /// The tool an agent reaches the desktop with, for one request.
@@ -250,6 +280,9 @@ enum Command {
 }
 
 fn parse_args(args: &[String]) -> Result<Command> {
+    if browser_host::started_by_browser(args) {
+        return Ok(Command::BrowserHost);
+    }
     let Some(command) = args.first() else {
         return Ok(Command::Help);
     };
@@ -342,6 +375,16 @@ fn parse_args(args: &[String]) -> Result<Command> {
         // By itself: it only says something and changes nothing.
         "setup" if rest == ["--pad"] => Ok(Command::SetupPad),
         "setup" if rest == ["--router"] => Ok(Command::SetupRouter),
+        "setup" if rest.first().is_some_and(|flag| flag == "--mcp") => {
+            let name = rest[1..].join(" ");
+            Ok(Command::SetupMcp((!name.is_empty()).then_some(name)))
+        }
+        "setup" if rest.first().is_some_and(|flag| flag == "--browser") => match rest {
+            [_, browser] => Ok(Command::SetupBrowser(connect::Browser::named(browser)?)),
+            _ => bail!("setup --browser takes chrome, chromium, edge, brave or firefox"),
+        },
+        "mcp" => Ok(Command::Mcp),
+        "browser-host" => Ok(Command::BrowserHost),
         "route" => {
             let mut state = route::RouteState::default();
             let mut words = Vec::new();
@@ -383,7 +426,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
                     "--qwen-1.7b" => engine = Some(stt::Download::Qwen(config::QwenSize::Large)),
                     "--fun-asr" => engine = Some(stt::Download::FunAsr),
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b or --fun-asr, or --pad or --router by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b or --fun-asr, or --pad, --router, --mcp or --browser by itself, not \"{other}\""
                     ),
                 }
             }
@@ -396,6 +439,15 @@ fn parse_args(args: &[String]) -> Result<Command> {
             _ => bail!("cloud takes connect, status or disconnect"),
         },
         "doctor" => Ok(Command::Doctor),
+        "memory" => {
+            let what = rest.get(1..).unwrap_or_default().join(" ");
+            Ok(Command::Memory(match rest.first().map(String::as_str) {
+                None => memory::Wanted::List,
+                Some("show") if !what.is_empty() => memory::Wanted::Show(what),
+                Some("forget") if !what.is_empty() => memory::Wanted::Forget(what),
+                _ => bail!("memory takes nothing, show <app> or forget <app or words>"),
+            }))
+        }
         "update" if rest.is_empty() => Ok(Command::Update),
         "update" => bail!("update takes nothing: it only looks, and installs nothing"),
         "transcribe" => {
@@ -797,6 +849,10 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::SetupPad => println!("{}", setup::pad_steps()),
         Command::SetupRouter => setup::fetch_router()?,
+        Command::SetupMcp(app) => println!("{}", connect::mcp_steps(app.as_deref())?),
+        Command::SetupBrowser(browser) => println!("{}", connect::set_up_browser(browser)?),
+        Command::Mcp => mcp::serve()?,
+        Command::BrowserHost => browser_host::serve()?,
         Command::Route(state) => route::command(&state)?,
         Command::Cloud(wanted) => link::command(wanted)?,
         Command::Launch { background } => launch(background)?,
@@ -846,6 +902,7 @@ fn run(command: Command) -> Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Memory(wanted) => memory::command(&wanted)?,
         Command::Update => update::command()?,
         Command::Daemon => {
             // Two workers: the daemon waits on I/O almost all the time.
@@ -976,6 +1033,24 @@ mod tests {
     }
 
     #[test]
+    fn memory_is_listed_shown_and_forgotten() {
+        use memory::Wanted;
+        let wanted = |line: &str| parse_args(&args(line)).map_err(drop);
+        assert_eq!(wanted("memory"), Ok(Command::Memory(Wanted::List)));
+        assert_eq!(
+            wanted("memory show Google Chrome"),
+            Ok(Command::Memory(Wanted::Show("Google Chrome".into())))
+        );
+        assert_eq!(
+            wanted("memory forget Kdenlive"),
+            Ok(Command::Memory(Wanted::Forget("Kdenlive".into())))
+        );
+        for wrong in ["memory show", "memory forget", "memory drop x"] {
+            assert_eq!(wanted(wrong), Err(()), "{wrong}");
+        }
+    }
+
+    #[test]
     fn launch_and_setup_flags_parse() {
         assert_eq!(
             parse_args(&args("launch")).unwrap(),
@@ -1040,6 +1115,33 @@ mod tests {
         assert_eq!(
             parse_args(&args("setup --router")).unwrap(),
             Command::SetupRouter
+        );
+    }
+
+    #[test]
+    fn ai_apps_and_browsers_are_connected_by_name() {
+        assert_eq!(
+            parse_args(&args("setup --mcp")).unwrap(),
+            Command::SetupMcp(None)
+        );
+        assert_eq!(
+            parse_args(&args("setup --mcp claude code")).unwrap(),
+            Command::SetupMcp(Some("claude code".into()))
+        );
+        assert_eq!(
+            parse_args(&args("setup --browser firefox")).unwrap(),
+            Command::SetupBrowser(connect::Browser::Firefox)
+        );
+        assert!(parse_args(&args("setup --browser")).is_err());
+        assert!(parse_args(&args("setup --browser lynx")).is_err());
+        assert_eq!(parse_args(&args("mcp")).unwrap(), Command::Mcp);
+        assert_eq!(
+            parse_args(&args("browser-host")).unwrap(),
+            Command::BrowserHost
+        );
+        assert_eq!(
+            parse_args(&args("chrome-extension://abc/")).unwrap(),
+            Command::BrowserHost
         );
     }
 

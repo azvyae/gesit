@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Gesit</title>
+    <style>
+      body { width: 300px; margin: 0; padding: 14px; font: 14px/1.45 system-ui, sans-serif; }
+      h1 { margin: 0 0 4px; font-size: 15px; }
+      h2 { margin: 14px 0 4px; font-size: 13px; }
+      p { margin: 0 0 8px; }
+      ul { margin: 0; padding-left: 18px; }
+      li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      label { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; }
+      input { margin: 3px 0 0; }
+      button { font: inherit; padding: 6px 12px; }
+      .quiet { opacity: 0.75; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <h1 id="link" role="status">Looking for Gesit</h1>
+    <p id="help" class="quiet"></p>
+    <button id="allow" hidden>Let Gesit read pages</button>
+    <h2>Tabs Gesit may use</h2>
+    <ul id="tabs"></ul>
+    <p id="none" class="quiet" hidden></p>
+    <label>
+      <input id="scripts" type="checkbox" />
+      <span>Let Gesit run JavaScript in these tabs<br /><span class="quiet">Off unless you need it. Gesit still asks each time.</span></span>
+    </label>
+    <script src="popup.js"></script>
+  </body>
+</html>

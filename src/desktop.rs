@@ -248,6 +248,7 @@ impl Desktop {
                 n: number + 1,
                 width: screen.logical.0.max(0) as u32,
                 height: screen.logical.1.max(0) as u32,
+                at: screen.position,
                 active: number == active,
             })
             .collect()
