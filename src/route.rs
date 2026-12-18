@@ -14,15 +14,12 @@
 //! says how likely each of the offered answers is (`/v1/systemone`). Any
 //! other model writes one JSON object, held to its form by a grammar.
 //!
-//! The remote router is Gesit Cloud's (`providers/cloud.rs`), for who has
-//! linked this computer to it. It hears the recording itself, and sees the
-//! screen where the user allows that, so it is asked while the speech engine
-//! still makes out the words; `crossing.rs` is where both results meet. The
-//! local one gets the words and nothing else.
+//! The local one gets the words and nothing else.
 //!
-//! The embedder (`embed.rs`) hears the recording too, on this computer: it
-//! names a command whose sound is close to what was said, and leaves
-//! everything else to the model.
+//! The embedder (`embed.rs`) hears the recording, on this computer: it names
+//! a command whose sound is close to what was said, and leaves everything
+//! else to the model. It is asked while the speech engine still makes out
+//! the words; `crossing.rs` is where both results meet.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -36,8 +33,6 @@ use serde_json::{Value, json};
 use crate::actions::shorten;
 use crate::agent::normalize;
 use crate::config::{self, RouterKind, Routing};
-use crate::frames::{Frame, small_jpeg};
-use crate::providers::cloud::{Cloud, Refusal, Remote};
 use crate::qwen;
 use crate::sidecar::{self, GGUF_MAGIC, Server};
 use crate::stt::{Expect, download};
@@ -66,17 +61,12 @@ const NOTE_ROOM: usize = 120;
 /// How long the first question may take, which is asked before anybody waits.
 const WARM_UP: Duration = Duration::from_secs(30);
 
-/// The most of a recording and the largest picture Gesit Cloud is sent, before
-/// they are put into text.
+/// The most of a recording that a router is given: a command is short, and
+/// the embedder's server gets the whole file at once.
 const SOUND_SECONDS: usize = 30;
 const SOUND_BYTES: usize = 1_500_000;
-const PICTURE_EDGE: u32 = 1024;
-const PICTURE_BYTES: usize = 1_000_000;
-/// The most letters of the note from what Gesit remembers.
-pub const MEMORY_ROOM: usize = 600;
 
-/// A recording or a picture that goes along. Printed as its size, never as
-/// what is in it.
+/// A recording that goes along. Printed as its size, never as what is in it.
 #[derive(Clone, PartialEq)]
 pub struct Attached(Arc<Vec<u8>>);
 
@@ -90,10 +80,6 @@ impl Attached {
         use base64::Engine as _;
         base64::engine::general_purpose::STANDARD.encode(self.0.as_slice())
     }
-
-    fn sent_as(&self, content_type: &str) -> Value {
-        json!({"content_type": content_type, "data": self.base64()})
-    }
 }
 
 impl std::fmt::Debug for Attached {
@@ -102,18 +88,13 @@ impl std::fmt::Debug for Attached {
     }
 }
 
-/// What was said as a recording to send: the end of it where it is too long.
+/// What was said as a recording: the end of it where it is too long.
 pub fn recording(samples: &[i16]) -> Attached {
     let header = crate::voice::wav(&[]).len();
     let most = (SOUND_SECONDS * crate::voice::SAMPLE_RATE as usize).min((SOUND_BYTES - header) / 2);
     Attached::new(crate::voice::wav(
         &samples[samples.len().saturating_sub(most)..],
     ))
-}
-
-/// The screen as a picture to send. None when it cannot be made small enough.
-pub fn picture(frame: &Frame) -> Option<Attached> {
-    small_jpeg(frame, PICTURE_EDGE, PICTURE_BYTES).map(Attached::new)
 }
 
 /// What is known when something was said.
@@ -127,13 +108,8 @@ pub struct RouteState {
     pub last_action: Option<String>,
     /// The words that can be acted on right now, one way to say each.
     pub commands: Vec<String>,
-    /// What Gesit remembers about this computer and what is in front.
-    pub note: Option<String>,
-    /// Gesit is following people who talk to each other.
-    pub listening: bool,
-    /// The recording, and the screen at that moment. For [`Router::hears`].
+    /// The recording. For [`Router::hears`].
     pub audio: Option<Attached>,
-    pub screen: Option<Attached>,
 }
 
 /// What is to become of something that was said.
@@ -193,43 +169,15 @@ pub trait Router: Send + Sync {
     fn hears(&self) -> bool {
         false
     }
-
-    /// It said that it will not answer for a while: it is not to be asked.
-    fn rests(&self) -> bool {
-        false
-    }
-
-    /// How long it may take before the model decides instead.
-    fn time_limit(&self, config: &Routing) -> Duration {
-        Duration::from_millis(config.timeout_ms)
-    }
 }
 
 /// The router the settings ask for, ready to be asked. None when it is off.
-/// `cloud` is where Gesit Cloud is, for the remote one.
-pub async fn open(
-    config: &Routing,
-    cloud: &str,
-    http: &reqwest::Client,
-) -> Result<Option<Arc<dyn Router>>> {
+pub async fn open(config: &Routing, http: &reqwest::Client) -> Result<Option<Arc<dyn Router>>> {
     match config.kind {
         RouterKind::Off => Ok(None),
         RouterKind::Local => {
             let local = Local::open(config, http, Some(record_path())).await?;
             Ok(Some(Arc::new(local)))
-        }
-        RouterKind::Remote => {
-            if !crate::link::is_linked() {
-                return Err(Refusal::NotLinked.into());
-            }
-            if !crate::link::has_agreed() {
-                return Err(Refusal::NotAgreed.into());
-            }
-            let cloud = Cloud::new(http.clone(), cloud, crate::link::token_path());
-            let remote = Arc::new(Remote::new(cloud));
-            // The first thing said does not wait for the connection.
-            remote.prewarm().await;
-            Ok(Some(remote))
         }
         RouterKind::Embed => {
             let embed = crate::embed::Embed::open(config, http, Some(crate::embed::record_path()));
@@ -247,7 +195,7 @@ pub async fn decide(router: &dyn Router, state: &RouteState, config: &Routing) -
     } else {
         config.threshold
     };
-    let limit = router.time_limit(config);
+    let limit = Duration::from_millis(config.timeout_ms);
     let (decision, why) = match tokio::time::timeout(limit, router.decide(state)).await {
         Ok(Ok(decision)) => settle(decision, threshold, &state.commands),
         Ok(Err(e)) => (Decision::think(0.0), Some(format!("it failed: {e:#}"))),
@@ -504,74 +452,13 @@ fn read_answer(text: &str) -> Option<Decision> {
     read_decision(&serde_json::from_str(&text[from..=to]).ok()?)
 }
 
-/// A decision written as an object, as a model and Gesit Cloud both do.
-pub fn read_decision(answer: &Value) -> Option<Decision> {
+/// A decision written as an object.
+fn read_decision(answer: &Value) -> Option<Decision> {
     let command = answer["command"].as_str().unwrap_or_default();
     Some(Decision {
         route: named(answer["route"].as_str()?, command)?,
         confidence: answer["confidence"].as_f64()? as f32,
     })
-}
-
-// --- Gesit Cloud ----------------------------------------------------------------
-
-/// The longest command that is offered to it.
-const COMMAND_ROOM: usize = 100;
-
-/// What Gesit Cloud is told of the state, field by field. What is not known
-/// is left out.
-fn told(state: &RouteState) -> serde_json::Map<String, Value> {
-    let mut told = serde_json::Map::new();
-    let transcript = plain(&state.transcript, SAID_ROOM);
-    let short = |text: &Option<String>| text.as_deref().map(|text| plain(text, NOTE_ROOM));
-    for (name, text) in [
-        ("transcript", Some(transcript)),
-        ("app", short(&state.app)),
-        ("last_action", short(&state.last_action)),
-    ] {
-        if let Some(text) = text.filter(|text| !text.is_empty()) {
-            told.insert(name.into(), text.into());
-        }
-    }
-    let mut commands = offered(state);
-    commands.retain(|command| command.chars().count() <= COMMAND_ROOM);
-    told.insert("commands".into(), commands.into());
-    told
-}
-
-/// The state for a Gesit Cloud that gets words alone.
-pub fn asked(state: &RouteState) -> Result<Value> {
-    let told = told(state);
-    if !told.contains_key("transcript") {
-        bail!("the words are not made out yet");
-    }
-    Ok(told.into())
-}
-
-/// The request with the recording: the state, what was said and, where the
-/// user allows it, the screen.
-pub fn asked_with_sound(state: &RouteState) -> Result<Value> {
-    let mut told = told(state);
-    if state.audio.is_none() && !told.contains_key("transcript") {
-        bail!("there is nothing to decide about");
-    }
-    let note = state
-        .note
-        .as_deref()
-        .map(|note| plain(note, MEMORY_ROOM - 1));
-    if let Some(note) = note.filter(|note| !note.is_empty()) {
-        told.insert("note".into(), note.into());
-    }
-    let mode = if state.listening { "listen" } else { "assist" };
-    told.insert("mode".into(), mode.into());
-    let mut body = json!({"state": told});
-    if let Some(audio) = &state.audio {
-        body["audio"] = audio.sent_as("audio/wav");
-    }
-    if let Some(screen) = &state.screen {
-        body["screen"] = screen.sent_as("image/jpeg");
-    }
-    Ok(body)
 }
 
 // --- The server -----------------------------------------------------------------
@@ -1036,50 +923,16 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_fits_what_is_taken() {
-        let mut noise = 7u32;
-        let rgb = (0..2400 * 1500 * 3)
-            .map(|_| {
-                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (noise >> 24) as u8
-            })
-            .collect();
-        let frame = Frame {
-            seq: 1,
-            width: 2400,
-            height: 1500,
-            rgb,
-            bar: None,
-        };
-        let picture = picture(&frame).unwrap();
-        assert!(picture.0.len() <= PICTURE_BYTES, "{picture:?}");
-        assert_eq!(picture.0[..2], [0xff, 0xd8], "it is a JPEG");
-    }
-
-    #[test]
-    fn nothing_of_a_recording_or_a_picture_can_be_printed() {
+    fn nothing_of_a_recording_can_be_printed() {
         let state = RouteState {
             audio: Some(Attached::new(b"RIFF-the-voice".to_vec())),
-            screen: Some(Attached::new(b"the-screen".to_vec())),
             ..RouteState::default()
         };
         let printed = format!("{state:?}");
-        assert!(printed.contains("14 bytes") && printed.contains("10 bytes"));
+        assert!(printed.contains("14 bytes"));
         assert!(!printed.contains("voice") && !printed.contains("82, 73"));
-        // And the local router gets neither.
+        // And the local router does not get it.
         assert_eq!(described(&state), "Heard: ");
-    }
-
-    #[test]
-    fn a_note_from_memory_stays_within_what_is_taken() {
-        let state = RouteState {
-            transcript: "hello".into(),
-            note: Some("word ".repeat(400)),
-            ..RouteState::default()
-        };
-        let body = asked_with_sound(&state).unwrap();
-        let note = body["state"]["note"].as_str().unwrap();
-        assert!(note.chars().count() <= MEMORY_ROOM, "{}", note.len());
     }
 
     #[test]

@@ -18,7 +18,6 @@ import {
 } from "./shell";
 import {
     type Copy,
-    cloud,
     copy,
     further,
     guidePath,
@@ -27,7 +26,6 @@ import {
     type Locale,
     media,
     origin,
-    packs,
     repo,
     video,
 } from "./site";
@@ -166,23 +164,8 @@ ${demo(kind, c)}
 </div>
 </section>`;
 
-/** What Gesit costs: nothing, or credits for who wants the quick decisions too. */
-const payQuestions = (locale: Locale, c: Copy) =>
-    ([9, 10, 11, 12] as const).map((n) => ({
-        a: c[`faq_${n}_a`],
-        link: {
-            9: undefined,
-            10: { text: c.faq_10_link, url: cloud[locale].terms },
-            11: { text: c.faq_11_link, url: cloud[locale].refund },
-            12: undefined,
-        }[n],
-        q: c[`faq_${n}_q`],
-    }));
-
-const pricing = (
-    locale: Locale,
-    c: Copy,
-) => `<section class="pricing" id="pricing">
+/** What Gesit costs: nothing. */
+const pricing = (c: Copy) => `<section class="pricing" id="pricing">
 <div class="wrap">
 <h2>${escapeHtml(c.pay_h2)}</h2>
 <p class="big">${inline(c.pay_p)}</p>
@@ -195,30 +178,8 @@ ${list([c.pay_free_1, c.pay_free_2, c.pay_free_3, c.pay_free_4])}
 </ul>
 <p class="actions"><a class="button" href="#download">${escapeHtml(c.hero_cta_dl)}</a></p>
 </div>
-<div>
-<h3>${escapeHtml(c.pay_cloud_t)} <small>${escapeHtml(c.pay_soon)}</small></h3>
-<ul class="packs">
-${packs[locale].map(({ holds, price }) => `<li><b>${escapeHtml(price)}</b>${holds.map((line) => `<span>${escapeHtml(line)}</span>`).join("")}</li>`).join("\n")}
-</ul>
-<ul>
-${list([c.pay_cloud_1, c.pay_cloud_2, c.pay_cloud_3, c.pay_cloud_4])}
-</ul>
-<p class="where">${escapeHtml(c.pay_where)}</p>
-<p class="actions"><a class="button" href="${cloud[locale].pricing}">${escapeHtml(c.pay_buy)}</a></p>
-</div>
 </div>
 <p class="note">${escapeHtml(c.pay_note)}</p>
-<div class="pair">
-<div>
-<h3>${escapeHtml(c.dec_t)}</h3>
-<p>${inline(c.dec_p1)}</p>
-<p>${inline(c.dec_p2)}</p>
-</div>
-<div>${demo("decide", c)}</div>
-</div>
-<div class="answers-list">
-${questions(payQuestions(locale, c))}
-</div>
 </div>
 </section>`;
 
@@ -234,7 +195,7 @@ export const renderHome = (
         [c.needs_2_t, c.needs_2_p],
         [c.needs_3_t, c.needs_3_p],
     ] as const;
-    const faq = ([1, 13, 7, 2, 8, 3, 4, 5, 6] as const).map((n) => ({
+    const faq = ([1, 13, 7, 12, 2, 8, 3, 4, 5, 6] as const).map((n) => ({
         a: c[`faq_${n}_a`],
         q: c[`faq_${n}_q`],
     }));
@@ -264,7 +225,7 @@ export const renderHome = (
             thumbnailUrl: `${origin}${poster}`,
             uploadDate: `${clip.uploaded}T00:00:00+07:00`,
         },
-        questionData([...faq, ...payQuestions(locale, c)]),
+        questionData(faq),
     ];
     return `<!doctype html>
 <html lang="${locale}">
@@ -327,7 +288,7 @@ ${pair(c)}
 ${memory(c)}
 </div>
 ${apps(locale, c)}
-${pricing(locale, c)}
+${pricing(c)}
 <section class="use wrap" id="use">
 <h2>${escapeHtml(c.use_h2)}</h2>
 <ol>

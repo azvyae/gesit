@@ -1,6 +1,6 @@
 //! Where the decision about a recording and the words made out of it meet. The
-//! two are worked on at the same moment, the decision by Gesit Cloud and the
-//! words by the speech engine here, and whichever is needed first is waited
+//! two are worked on at the same moment, the decision by the embedder and the
+//! words by the speech engine, and whichever is needed first is waited
 //! for: a command needs no words, anything else does. Without a router that
 //! hears, this only passes the words on.
 
@@ -139,10 +139,6 @@ impl Take {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Routing;
-    use crate::providers::cloud::tests::{body, no, picked, remote};
-    use crate::providers::fake;
-    use crate::route::{RouteState, Router, decide, recording};
 
     fn asking() -> Option<tokio::task::JoinHandle<()>> {
         Some(tokio::spawn(std::future::pending()))
@@ -209,54 +205,5 @@ mod tests {
             both.heard(take, None, None);
         }
         assert_eq!(both.takes.len(), MOST_TAKES);
-    }
-
-    /// Asks the server about a recording the way the daemon does, with nothing
-    /// known of the words.
-    async fn by_sound(answer: (u16, String), name: &str, ms: u64) -> (Option<Route>, String) {
-        let (base, mut seen) = fake::server(vec![answer]).await;
-        let remote = remote(&base, name);
-        let state = RouteState {
-            commands: vec!["left".into()],
-            audio: Some(recording(&[500; 1600])),
-            ..RouteState::default()
-        };
-        let config = Routing {
-            cloud_timeout_ms: ms,
-            ..Routing::default()
-        };
-        let route = decide(&remote, &state, &config).await.route;
-        let request = seen.recv().await.unwrap();
-        (remote.hears().then_some(route), request)
-    }
-
-    #[tokio::test]
-    async fn what_the_cloud_decides_meets_the_words_whenever_they_come() {
-        // A command is done with no words at all.
-        let mut both = Crossing::default();
-        both.heard(1, None, asking());
-        let (route, request) = by_sound(picked("direct", "left"), "cross-do", 10_000).await;
-        assert!(body(&request)["state"].get("transcript").is_none());
-        assert!(body(&request)["audio"]["data"].is_string());
-        assert_eq!(both.decided(1, route), Step::Do("left".into()));
-        // Writing and thinking are the user's own AI's, with the words.
-        for (name, wanted) in [("write", Route::Write), ("think", Route::Think)] {
-            both.heard(2, None, asking());
-            let answer = picked(name, "");
-            let (route, _) = by_sound(answer, &format!("cross-{name}"), 10_000).await;
-            assert_eq!(both.decided(2, route), Step::Wait);
-            assert_eq!(both.words(2, WORDS.into()), Step::Go(wanted, WORDS.into()));
-        }
-        // A refusal is as good as no router.
-        both.heard(3, None, asking());
-        let (route, _) = by_sound(no(402, "no_credits"), "cross-no", 10_000).await;
-        assert_eq!(both.decided(3, route), Step::Wait);
-        let request = Step::Go(Route::Think, WORDS.into());
-        assert_eq!(both.words(3, WORDS.into()), request);
-        // An older server gets the words, once they are there.
-        both.heard(4, None, asking());
-        let (route, _) = by_sound((404, "{}".into()), "cross-old", 10_000).await;
-        assert_eq!(both.decided(4, route), Step::Wait);
-        assert_eq!(both.words(4, WORDS.into()), Step::Words(WORDS.into()));
     }
 }

@@ -237,20 +237,6 @@ pub async fn ask(text: &str, timeout: Duration) -> Option<bool> {
 
 // --- This computer --------------------------------------------------------
 
-/// What this computer is called. Empty where the system does not say.
-#[cfg(unix)]
-pub fn computer_name() -> String {
-    rustix::system::uname()
-        .nodename()
-        .to_string_lossy()
-        .into_owned()
-}
-
-#[cfg(not(unix))]
-pub fn computer_name() -> String {
-    std::env::var("COMPUTERNAME").unwrap_or_default()
-}
-
 /// The system and its version in a few words, such as "Ubuntu 24.04 LTS".
 pub fn system_name() -> String {
     let read = |file: &str| std::fs::read_to_string(file).unwrap_or_default();

@@ -541,7 +541,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Rekaman suaraku dikirim ke mana?",
-                a: "Dengan tiga mesin di atas, nggak ke mana-mana. Suaranya jadi teks di laptopmu, lalu teksnya yang dikirim ke model AI pilihanmu bareng gambar layar. Rekamannya baru keluar kalau kamu sendiri nyalain Gesit Cloud atau milih server suara di luar.",
+                a: "Dengan tiga mesin di atas, nggak ke mana-mana. Suaranya jadi teks di laptopmu, lalu teksnya yang dikirim ke model AI pilihanmu bareng gambar layar. Rekamannya baru keluar kalau kamu sendiri milih server suara di luar.",
             },
         ],
         next: [
@@ -840,7 +840,7 @@ export const id: readonly Guide[] = [
                 p: [
                     "Semua fitur aplikasinya, buat pribadi maupun kerjaan. Nggak perlu akun dan nggak ada iklan. Suara jadi teks juga jalan di laptopmu tanpa biaya.",
                     "Yang bisa berbayar cuma model AI-nya. Kalau kamu udah punya langganan agen CLI atau kunci API, pakai itu. Kalau laptopmu kuat, pakai model lokal dan nggak ada tagihan pemakaian.",
-                    "Ada juga Gesit Cloud, tambahan berbayar yang nggak wajib dan belum dijual. Kerjanya cuma keputusan cepat, yaitu milah omonganmu itu perintah, sesuatu yang perlu dipikirin, atau bukan buat Gesit. Mikir dan nulis tetap pakai AI-mu sendiri, jadi Gesit Cloud nggak ngegantiin itu.",
+                    "Nggak ada versi berbayar dan nggak ada yang dijual di dalam Gesit. Kodenya juga terbuka, jadi bisa kamu cek sendiri.",
                 ],
             },
             {
@@ -1025,7 +1025,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Gesit perlu akun Google?",
-                a: "Nggak. Aplikasi Gesit jalan tanpa akun. Yang pakai akun cuma Gesit Cloud, tambahan berbayar yang nggak wajib.",
+                a: "Nggak. Gesit jalan tanpa akun apa pun.",
             },
             {
                 q: "Gesit buatan Google?",

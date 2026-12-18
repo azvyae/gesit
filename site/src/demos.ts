@@ -119,13 +119,6 @@ const assist = (c: Copy) => `<div class="desk talk" aria-hidden="true">
 </div>
 </div>`;
 
-/** What Gesit Cloud makes of four sentences. Sky is what goes on to the user's own AI. */
-const decide = (c: Copy) => `<div class="desk sorted" aria-hidden="true">
-<ul>
-${([1, 2, 3, 4] as const).map((n) => `<li data-row><q>${words(c[`demo_decide_s${n}`])}</q><b data-end class="r${n}">${escapeHtml(c[`demo_decide_r${n}`])}</b></li>`).join("\n")}
-</ul>
-</div>`;
-
 /** Two requests on two roads. Only one of them passes the AI. */
 const fast = (c: Copy) => `<div class="desk roads" aria-hidden="true">
 <div data-road="quick">
@@ -159,7 +152,6 @@ const scenes = {
     assist,
     browser,
     chore,
-    decide,
     fast,
     local,
     order,

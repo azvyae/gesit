@@ -7,7 +7,6 @@ import { guides } from "../src/guides";
 import { platformOf } from "../src/islands/platform";
 import { legal, legalKeys, legalPath } from "../src/legal";
 import {
-    cloud,
     copy,
     further,
     guidePath,
@@ -16,7 +15,6 @@ import {
     locales,
     moved,
     origin,
-    packs,
 } from "../src/site";
 
 let out: string;
@@ -87,29 +85,16 @@ describe.each([...locales])("page in %s", (locale) => {
             ).toContain(`href="${guidePath(locale, slug ?? "")}"`);
     });
 
-    test("says what both ways cost and where credits are bought", async () => {
+    test("says that it is free and sells nothing", async () => {
         const html = await page(locale);
         const block =
             html.match(/<section class="pricing".+?<\/section>/s)?.[0] ?? "";
-        const shown = block.match(/<ul class="packs">.+?<\/ul>/s)?.[0] ?? "";
-        expect(shown.match(/<li>/g)).toHaveLength(packs[locale].length);
-        for (const { holds, price } of packs[locale])
-            for (const text of [price, ...holds]) expect(shown).toContain(text);
-        // It cannot be bought yet, and the price says so right beside it.
-        expect(block.split('<ul class="packs">')[0]).toContain(
-            copy[locale].pay_soon,
-        );
-        const buys = [
-            ...block.matchAll(/<a class="button" href="(https:[^"]+)"/g),
+        expect(block).toContain(copy[locale].pay_free_price);
+        // The one button leads to the download on this page.
+        const buttons = [
+            ...block.matchAll(/<a class="button" href="([^"]+)"/g),
         ].map((m) => m[1]);
-        expect(buys).toEqual([
-            {
-                en: "https://gesit-cloud.azvya.dev/en/pricing",
-                id: "https://gesit-cloud.azvya.dev/pricing",
-            }[locale],
-        ]);
-        for (const kind of ["terms", "refund"] as const)
-            expect(block).toContain(`href="${cloud[locale][kind]}"`);
+        expect(buttons).toEqual(["#download"]);
         expect(html).not.toMatch(/per month|a month|per bulan|sebulan/i);
     });
 
@@ -125,7 +110,6 @@ describe.each([...locales])("page in %s", (locale) => {
             "assist",
             "browser",
             "chore",
-            "decide",
             "fast",
             "local",
             "order",
@@ -133,14 +117,6 @@ describe.each([...locales])("page in %s", (locale) => {
         ]);
         for (const [, kind, label] of figures)
             expect(label, kind).toBe(copy[locale].demo_note);
-    });
-
-    test("the legal pages lead to the documents of Gesit Cloud", async () => {
-        for (const key of legalKeys) {
-            const html = await read(fileOf(legalPath(locale, key)));
-            for (const kind of ["privacy", "terms", "refund"] as const)
-                expect(html, key).toContain(`href="${cloud[locale][kind]}"`);
-        }
     });
 
     test("offers exactly the files a release has", async () => {
@@ -283,6 +259,13 @@ test("addresses that are gone lead to a page that is there", async () => {
         expect(await Bun.file(join(out, fileOf(from))).exists()).toBe(false);
         expect(await Bun.file(join(out, fileOf(to))).exists()).toBe(true);
     }
+});
+
+test("no page names the paid service that has ended", async () => {
+    for (const [address] of listed)
+        expect(await read(fileOf(address))).not.toMatch(
+            /gesit[ -]cloud|\bcredits?\b|\bkredit\b/i,
+        );
 });
 
 test("no page offers Gesit for games or names an engine it lost", async () => {

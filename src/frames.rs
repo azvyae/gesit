@@ -474,6 +474,7 @@ pub fn shrink_rgba(rgba: &[u8], from: (u32, u32), to: (u32, u32), rgb: &mut Vec<
 }
 
 /// The same for pixels of `N` bytes, of which the first three are the colour.
+#[cfg(any(not(target_os = "linux"), test))]
 fn shrink<const N: usize>(
     pixels: &[u8],
     (from_width, from_height): (u32, u32),
@@ -604,24 +605,6 @@ pub fn encode_jpeg(frame: &Frame, quality: u8) -> anyhow::Result<Vec<u8>> {
         jpeg_encoder::ColorType::Rgb,
     )?;
     Ok(out)
-}
-
-/// A frame as a JPEG whose long edge is at most `max_edge` and which is at most
-/// `most` bytes. None when it cannot be made that small.
-pub fn small_jpeg(frame: &Frame, max_edge: u32, most: usize) -> Option<Vec<u8>> {
-    let (width, height) = fit(frame.width, frame.height, max_edge);
-    let mut small = Frame {
-        width,
-        height,
-        rgb: Vec::new(),
-        ..*frame
-    };
-    let from = (frame.width, frame.height);
-    shrink::<3>(&frame.rgb, from, (width, height), &mut small.rgb);
-    [70, 45, 25]
-        .iter()
-        .filter_map(|&quality| encode_jpeg(&small, quality).ok())
-        .find(|jpeg| jpeg.len() <= most)
 }
 
 /// The last complete JPEG in a buffer of concatenated JPEGs.
@@ -1204,29 +1187,6 @@ mod tests {
         both.extend_from_slice(&second);
         assert_eq!(last_jpeg(&both), Some(&second[..]));
         assert_eq!(last_jpeg(&[1, 2, 3]), None);
-    }
-
-    #[test]
-    fn a_small_picture_keeps_to_its_edge_and_its_size() {
-        let mut state = 7u32;
-        let mut noise = || {
-            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            (state >> 16) as u8
-        };
-        let frame = Frame {
-            seq: 1,
-            width: 1600,
-            height: 900,
-            rgb: (0..1600 * 900 * 3).map(|_| noise()).collect(),
-            bar: None,
-        };
-        let jpeg = small_jpeg(&frame, 1024, 1_000_000).unwrap();
-        assert!(jpeg.len() <= 1_000_000);
-        // The size stands in the frame header: height, then width.
-        let at = jpeg.windows(2).position(|two| two == [0xff, 0xc0]).unwrap();
-        let edge = |at: usize| u16::from_be_bytes([jpeg[at], jpeg[at + 1]]);
-        assert_eq!((edge(at + 7), edge(at + 5)), (1024, 576));
-        assert!(small_jpeg(&frame, 1024, 1000).is_none());
     }
 
     #[test]

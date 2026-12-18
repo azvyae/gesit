@@ -32,7 +32,7 @@ use crate::overlay::{Caption, Overlay, Scene};
 use crate::pipe;
 use crate::prepared::{self, Shelf};
 use crate::prompt::SYSTEM;
-use crate::providers::{Provider, cloud, http_client};
+use crate::providers::{Provider, http_client};
 use crate::route::{self, Route, RouteState, Router};
 use crate::sense::Senses;
 use crate::stt::{self, Stt};
@@ -136,9 +136,9 @@ fn tell(ms: u64, fate: Fate) {
     log!("{}", heard_line(ms, fate));
 }
 
-/// What can make the words of something said matter before anybody else may
-/// hear it: Gesit's own checks come first, and nothing is sent that one of
-/// them would have settled here.
+/// What can make the words of something said matter before a router hears
+/// the recording: Gesit's own checks come first, and nothing is decided from
+/// the sound that one of them would have settled.
 struct WordsFirst<'a> {
     /// Only what is said to Gesit by name is for it.
     call_word: &'a str,
@@ -451,8 +451,6 @@ pub struct Daemon {
     freed: Notify,
     /// Counts how often the user stopped everything.
     stops: watch::Sender<u64>,
-    /// The user was told that the credits for Gesit Cloud have run out.
-    told_out: AtomicBool,
 }
 
 /// What a finished spoken request leaves on screen: title, body, and
@@ -499,8 +497,6 @@ pub async fn run() -> Result<()> {
     for file in [
         crate::config::config_path(),
         crate::config::env_path(),
-        crate::link::token_path(),
-        crate::link::agreed_path(),
         crate::memory::path(),
     ] {
         crate::private::close(&file);
@@ -563,14 +559,7 @@ pub async fn run() -> Result<()> {
         desk: Default::default(),
         trail: Default::default(),
     });
-    let told_out = told_out_file().exists();
-    let daemon = Arc::new(Daemon::new(
-        ctx.clone(),
-        http,
-        overlay,
-        translate_tx,
-        told_out,
-    ));
+    let daemon = Arc::new(Daemon::new(ctx.clone(), http, overlay, translate_tx));
     {
         let daemon = daemon.clone();
         tokio::spawn(async move {
@@ -601,7 +590,7 @@ pub async fn run() -> Result<()> {
         tokio::spawn(async move { ctx.provider.prewarm(SYSTEM).await });
     }
     tell_of_retired_engine(&daemon.ctx.config.voice);
-    tell_of_hosted(&daemon.ctx.config);
+    tell_of_cloud_ended(&daemon.ctx.config);
     daemon.write_device();
     // A speech server left by the Gesit before this one is used again when
     // this one listens with the same engine, and stopped now when not.
@@ -736,7 +725,6 @@ impl Daemon {
         http: reqwest::Client,
         overlay: Overlay,
         to_translate: UnboundedSender<String>,
-        told_out: bool,
     ) -> Self {
         let ears = Ears::new(&ctx.config.hearing);
         let fast = ctx.config.voice.pace == Pace::Fast;
@@ -793,7 +781,6 @@ impl Daemon {
             calls: Default::default(),
             freed: Notify::new(),
             stops: watch::channel(0).0,
-            told_out: AtomicBool::new(told_out),
         }
     }
 
@@ -3414,19 +3401,13 @@ impl Daemon {
         let daemon = self.clone();
         tokio::spawn(async move {
             let config = &daemon.ctx.config;
-            match route::open(&config.router, &config.cloud.url, &daemon.http).await {
+            match route::open(&config.router, &daemon.http).await {
                 Ok(router) => {
                     log!("the router is ready");
                     *daemon.router.lock().unwrap() = router;
                 }
                 Err(e) => {
                     log!("no router, so the model decides: {e:#}");
-                    if cloud::refusal(&e) == Some(&cloud::Refusal::NotAgreed) {
-                        notify(
-                            "Gesit Cloud is off until you agree again",
-                            &format!("{e:#}"),
-                        );
-                    }
                     // Listening anew tries again.
                     daemon.router_started.store(false, Ordering::Relaxed);
                 }
@@ -3434,10 +3415,9 @@ impl Daemon {
         });
     }
 
-    /// The router, while there is one that answers.
+    /// The router, once it is ready.
     fn asked_router(&self) -> Option<Arc<dyn Router>> {
-        let router = self.router.lock().unwrap().clone();
-        router.filter(|router| !router.rests())
+        self.router.lock().unwrap().clone()
     }
 
     /// Whether the words have to be made out before a recording is sent.
@@ -3486,13 +3466,13 @@ impl Daemon {
     }
 
     async fn decided(&self, router: &dyn Router, state: &RouteState) -> Route {
-        let decision = route::decide(router, state, &self.ctx.config.router).await;
-        self.tell_of_credits();
-        decision.route
+        route::decide(router, state, &self.ctx.config.router)
+            .await
+            .route
     }
 
-    /// What a router is told. The recording and the screen only go to one
-    /// that takes recordings.
+    /// What a router is told. The recording only goes to one that takes
+    /// recordings.
     async fn route_state(
         &self,
         text: &str,
@@ -3514,55 +3494,13 @@ impl Daemon {
             app: front.as_ref().map(|front| front.title.clone()),
             last_action: self.ctx.last_action(),
             commands,
-            listening,
             ..RouteState::default()
         };
         if let Some(sound) = sound {
-            state.note = self.router_note(front.as_ref()).await;
-            let looks = self.ctx.config.router.screen;
-            let frame = looks.then(|| self.ctx.hub.latest()).flatten();
-            let made = tokio::task::spawn_blocking(move || {
-                let screen = frame.and_then(|frame| route::picture(&frame));
-                (route::recording(&sound), screen)
-            });
-            if let Ok((audio, screen)) = made.await {
-                (state.audio, state.screen) = (Some(audio), screen);
-            }
+            let made = tokio::task::spawn_blocking(move || route::recording(&sound));
+            state.audio = made.await.ok();
         }
         state
-    }
-
-    /// The short line from Gesit's memory that goes along with a recording:
-    /// about this computer and the application in front.
-    async fn router_note(&self, front: Option<&crate::front::Front>) -> Option<String> {
-        let view = self.ctx.view(front).await;
-        let memory = self.ctx.world.memory();
-        memory.short_note(front, Some(&view), route::MEMORY_ROOM)
-    }
-
-    /// Says once that the credits have run out, and what happens now: the
-    /// user's own AI decides, so that nothing stops. Said again only after
-    /// there were credits in between.
-    fn tell_of_credits(&self) {
-        let out = cloud::SPENT.is_out();
-        if !out && cloud::SPENT.asked() == 0 {
-            // Nothing was answered yet: it may still be so.
-            return;
-        }
-        if self.told_out.swap(out, Ordering::Relaxed) == out {
-            return;
-        }
-        let file = told_out_file();
-        if !out {
-            let _ = std::fs::remove_file(file);
-            return;
-        }
-        first_time(&file, "out");
-        let text = format!(
-            "Gesit goes on with your own AI alone. To have quick decisions again, buy credits: {}",
-            crate::link::pricing_url(&self.ctx.config)
-        );
-        notify("No Gesit Cloud credits left", &text);
     }
 
     /// Keeps talk that the router found not to be for Gesit, so that a later
@@ -3900,9 +3838,6 @@ impl Daemon {
             trouble: self.trouble.lock().unwrap().clone(),
             fetching: *self.fetching.lock().unwrap(),
             version: env!("CARGO_PKG_VERSION").into(),
-            cloud_asked: cloud::SPENT.asked(),
-            cloud_used: cloud::SPENT.used(),
-            cloud_out: cloud::SPENT.is_out(),
         }
     }
 }
@@ -3920,23 +3855,23 @@ fn tell_of_retired_engine(voice: &crate::config::Voice) {
     }
 }
 
-/// Puts a config that had Gesit Cloud think and write in order, and says what
-/// changed. It is said once: afterwards the config no longer asks for it.
-fn tell_of_hosted(config: &Config) {
-    match crate::setup::settle_hosted(config) {
+/// Gesit Cloud has ended. A settings file that used it is put in order and
+/// the user is told once, since afterwards the file no longer asks for it.
+/// What it left on this computer goes, quietly.
+fn tell_of_cloud_ended(config: &Config) {
+    let dir = crate::config::config_home().join("gesit");
+    for file in ["cloud-token", "cloud-agreed"] {
+        let _ = std::fs::remove_file(dir.join(file));
+    }
+    let _ = std::fs::remove_file(crate::config::state_dir().join("told-credits-out"));
+    match crate::setup::settle_ended(config) {
         Ok(Some(text)) => {
-            log!("the settings had Gesit Cloud think: the user's own AI does now");
-            notify("Gesit thinks with your own AI now", &text);
+            log!("the settings used Gesit Cloud, which has ended: the user's own AI goes on");
+            notify("Gesit Cloud has ended", &text);
         }
         Ok(None) => {}
         Err(e) => log!("the settings could not be put in order: {e:#}"),
     }
-}
-
-/// Remembers that the user knows the credits have run out, until an answer
-/// comes again.
-fn told_out_file() -> std::path::PathBuf {
-    crate::config::state_dir().join("told-credits-out")
 }
 
 /// Whether `file` does not say `what` yet. It does from now on.
@@ -4201,13 +4136,7 @@ mod app_tests {
         ctx.config.agent.confirm_timeout_s = 2;
         *ctx.pretend.lock().unwrap() = Some(rig.hands.clone());
         let http = reqwest::Client::new();
-        let daemon = Daemon::new(
-            rig.ctx.clone(),
-            http,
-            Overlay::off(),
-            unbounded_channel().0,
-            false,
-        );
+        let daemon = Daemon::new(rig.ctx.clone(), http, Overlay::off(), unbounded_channel().0);
         (rig, Arc::new(daemon))
     }
 

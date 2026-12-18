@@ -1,4 +1,6 @@
 # Gesit configuration. Lives at ~/.config/gesit/config.toml.
+# Gesit is free and open source (MIT) and nothing in it is sold: it works with
+# the AI you already have, set up below.
 # The settings window (open Gesit from the application menu) changes the
 # common settings here and leaves your comments alone. After editing by hand,
 # `gesit doctor` checks the file; quit Gesit and open it again to use it.
@@ -240,35 +242,23 @@ learn = true           # let it write down what helps next time: your name,
 # https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE
 # Its makers do not list Indonesian among its languages.
 #
-# "remote": Gesit Cloud's decision model, for credits. It hears the recording of
-# what you said while this computer still turns it into text, so it is quicker.
-# Link this computer first, on the Model page of the settings or with
-# `gesit cloud connect`, which says what is sent. Thinking and writing are done
-# by your own AI either way, and it decides alone when the credits run out.
-#
 # "embed": an embedding model on this computer compares the sound of what you
 # said with the commands at hand and starts one that is close enough, without
 # waiting for the words. Everything else goes to your own AI. Experimental.
 # CLAP2 by LAION runs in clap.cpp, EmbeddingGemma 2 by Google in llama.cpp's
 # server; both are under the Apache 2.0 licence.
 [router]
-kind = "off"           # "local", "embed" (by sound, on this computer) or "remote"
+kind = "off"           # "local" or "embed" (by sound, on this computer)
 threshold = 0.8        # how sure the local one has to be, 0 to 1; below that
-                       # your AI decides. "remote" judges that itself
+                       # your AI decides. "embed" has limits of its own
 timeout_ms = 800       # how long the local one may take; after that your AI
                        # decides
-cloud_timeout_ms = 1500  # the same for "remote", which crosses the internet
-screen = false         # true: "remote" also gets a small picture of the screen
 model = "d1-omni-600m" # for "local"; or the path of another .gguf model
 gpu = false            # run the local one or the embedder on the graphics card
                        # (Vulkan)
 embedder = "clap2-xs"  # for "embed": clap2-xxs, clap2-xs, clap2-small,
                        # clap2-medium (English commands) or embeddinggemma-2
                        # (many languages, slower); `gesit setup --embedder`
-
-# Where Gesit Cloud is. Nothing is sent there until router.kind is "remote".
-# [cloud]
-# url = "https://gesit-cloud.azvya.dev"
 
 [app]
 name = "Gesit"         # what the assistant is called. With Assist on, and when

@@ -102,15 +102,6 @@ impl Device {
     pub fn line(&self) -> String {
         self.lines.join("; ")
     }
-
-    /// The computer in a few words, for who has to decide quickly.
-    pub fn short(&self) -> String {
-        [SYSTEM, DESKTOP, SCREENS]
-            .iter()
-            .filter_map(|name| self.get(name))
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
 }
 
 /// The screens with their sizes, and where each stands beside the first.
@@ -193,12 +184,5 @@ mod tests {
                 "The left hinge is loose",
             ]
         );
-        assert!(
-            device
-                .short()
-                .starts_with("Ubuntu 24.04, GNOME on Wayland, screen 1")
-        );
-        assert!(!device.short().contains("Microphone"));
-        assert_eq!(Device::default().short(), "");
     }
 }

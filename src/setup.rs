@@ -158,7 +158,7 @@ pub fn pick_provider(
 }
 
 /// The provider that works here already, found the same way for every config.
-fn found_provider() -> &'static str {
+pub fn found_provider() -> &'static str {
     pick_provider(
         env_set("ANTHROPIC_API_KEY"),
         which("ant").is_some(),
@@ -170,27 +170,27 @@ fn found_provider() -> &'static str {
     )
 }
 
-/// The provider a new config would start with, and its settings.
-pub fn first_provider() -> (&'static str, ProviderConfig) {
-    let name = found_provider();
-    let example = toml::from_str::<Config>(config::EXAMPLE).expect("a test parses it");
-    (name, example.providers[name].clone())
+/// What the user is told, once, when the settings were written for Gesit
+/// Cloud, which has ended.
+pub const CLOUD_ENDED: &str = "Gesit Cloud has ended. Gesit goes on with your own AI.";
+
+/// Writes down what [`Config::parse`] made of a file that used Gesit Cloud,
+/// so that it is said once: its router off, and the user's own provider
+/// where Gesit Cloud was the AI. Its other keys are left; `gesit doctor`
+/// says they can go. None when nothing had to change; otherwise what to tell
+/// the user.
+pub fn settle_ended(config: &Config) -> Result<Option<String>> {
+    settle_ended_in(&config::config_path(), config)
 }
 
-/// Writes down what [`Config::leave_hosted`] made of a config that named Gesit
-/// Cloud as its AI, so that it holds once something else is chosen. None when
-/// it did not have to; otherwise what to tell the user.
-pub fn settle_hosted(config: &Config) -> Result<Option<String>> {
-    settle_hosted_in(&config::config_path(), config)
-}
-
-fn settle_hosted_in(path: &Path, config: &Config) -> Result<Option<String>> {
-    let Some(hosted) = &config.hosted else {
+fn settle_ended_in(path: &Path, config: &Config) -> Result<Option<String>> {
+    let ended = &config.ended;
+    if !ended.changed() {
         return Ok(None);
-    };
+    }
     let mut changes: Vec<(Vec<&str>, Change)> = Vec::new();
     let example: toml::Table = config::EXAMPLE.parse()?;
-    if let Some(name) = hosted.added {
+    if let Some(name) = ended.added {
         let rows = example["providers"][name].as_table();
         for (key, value) in rows.into_iter().flatten() {
             if let Some(value) = value.as_str() {
@@ -199,24 +199,26 @@ fn settle_hosted_in(path: &Path, config: &Config) -> Result<Option<String>> {
             }
         }
     }
-    let text = |value: &str| Change::Text(value.to_string());
-    changes.push((vec!["provider"], text(&hosted.provider)));
-    if hosted.quick {
+    if let Some(provider) = &ended.provider {
+        changes.push((vec!["provider"], Change::Text(provider.clone())));
+    }
+    if ended.quick {
         changes.push((vec!["quick_provider"], Change::Remove));
     }
-    if hosted.router {
-        changes.push((vec!["router", "kind"], text("remote")));
+    if ended.router {
+        changes.push((vec!["router", "kind"], Change::Remove));
     }
-    changes.push((vec!["cloud", "before"], Change::Remove));
     let changes: Vec<(&[&str], Change)> = changes
         .iter()
         .map(|(path, change)| (path.as_slice(), change.clone()))
         .collect();
     edit::save_to(path, &changes)?;
-    Ok(Some(format!(
-        "Gesit Cloud no longer thinks or writes, it only makes quick decisions. Your own AI does the rest now: \u{201c}{}\u{201d}. Both are on the Model page of the settings.",
-        hosted.provider
-    )))
+    Ok(Some(match &ended.provider {
+        Some(provider) => format!(
+            "{CLOUD_ENDED} It is \u{201c}{provider}\u{201d} now, on the Model page of the settings."
+        ),
+        None => CLOUD_ENDED.to_string(),
+    }))
 }
 
 /// The example config with its provider line pointing at `provider`.
@@ -919,7 +921,6 @@ pub fn provider_check(config: &Config) -> Check {
             &format!("provider \"{name}\": {base_url} (no key needed)"),
             "",
         ),
-        ProviderConfig::GesitCloud {} => unreachable!("taken out when the config is read"),
         ProviderConfig::ClaudeCode { bin, .. } => check(
             find_program(bin).is_some(),
             true,
@@ -1040,18 +1041,31 @@ fn old_models_note() -> Option<Check> {
     ))
 }
 
+/// Says which keys of the settings were Gesit Cloud's, which has ended: they
+/// are ignored and can be deleted.
+fn ended_note(config: &Config) -> Option<Check> {
+    let ended = &config.ended;
+    let mut keys = ended.leftovers.clone();
+    if ended.router {
+        keys.insert(0, "router.kind = \"remote\"".into());
+    }
+    (!keys.is_empty()).then(|| {
+        check(
+            true,
+            false,
+            &format!(
+                "Gesit Cloud has ended: {} in {} no longer mean anything, you can delete them",
+                keys.join(", "),
+                config::config_path().display()
+            ),
+            "",
+        )
+    })
+}
+
 /// Whether what decides before the model can run, where it is asked for.
 fn router_check(config: &Config) -> Option<Check> {
     let router = &config.router;
-    if config.uses_cloud() {
-        let ready = crate::link::is_linked() && crate::link::has_agreed();
-        return Some(check(
-            ready,
-            false,
-            "Gesit Cloud's quick decisions: this computer is linked",
-            "connect it on the Model page of the settings, or run `gesit cloud connect`",
-        ));
-    }
     if router.kind == config::RouterKind::Embed {
         let Ok(embedder) = embed::Embedder::named(&router.embedder) else {
             return None;
@@ -1194,6 +1208,7 @@ pub fn checks() -> Vec<Check> {
             checks.extend(gpu_check(config));
             checks.extend(old_models_note());
             checks.extend(router_check(config));
+            checks.extend(ended_note(config));
         }
         Err(e) => checks.push(check(false, true, "config is valid", &format!("{e:#}"))),
     }
@@ -1249,19 +1264,26 @@ mod tests {
     }
 
     #[test]
-    fn a_config_that_thought_with_gesit_cloud_is_put_in_order_once() {
+    fn a_file_written_for_gesit_cloud_is_put_in_order_once() {
         let file = std::env::temp_dir().join(format!("gesit-settle-{}.toml", std::process::id()));
-        let was = "# mine\nprovider = \"gesit-cloud\" # hosted\n[cloud]\nbefore = \"own\"\n[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n[providers.own]\nkind = \"claude-code\"\nmodel = \"opus\"\n[voice]\nthreshold = 0.7 # quiet room\n[router]\nthreshold = 0.9\n";
+        let was = "# mine\nprovider = \"gesit-cloud\" # hosted\n[cloud]\nbefore = \"own\"\n[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n[providers.own]\nkind = \"claude-code\"\nmodel = \"opus\"\n[voice]\nthreshold = 0.7 # quiet room\n[router]\nkind = \"remote\"\nthreshold = 0.9\ncloud_timeout_ms = 1500\n";
         std::fs::write(&file, was).unwrap();
         let before = Config::parse(was).unwrap();
-        let told = settle_hosted_in(&file, &before).unwrap().unwrap();
-        assert!(told.contains("own"), "{told}");
+        let told = settle_ended_in(&file, &before).unwrap().unwrap();
+        assert!(
+            told.starts_with(CLOUD_ENDED) && told.contains("own"),
+            "{told}"
+        );
         let now = std::fs::read_to_string(&file).unwrap();
         let after = Config::parse(&now).unwrap();
         assert_eq!(after.provider, "own");
-        assert_eq!(after.router.kind, crate::config::RouterKind::Remote);
-        assert!(after.hosted.is_none(), "it is not told again");
-        assert_eq!(settle_hosted_in(&file, &after).unwrap(), None);
+        assert_eq!(after.router.kind, crate::config::RouterKind::Off);
+        assert!(!after.ended.changed(), "it is not told again");
+        assert_eq!(settle_ended_in(&file, &after).unwrap(), None);
+        // What is left only gets a line in `gesit doctor`.
+        let note = ended_note(&after).unwrap();
+        assert!(note.what.contains("[cloud]") && note.what.contains("router.cloud_timeout_ms"));
+        assert!(note.ok && !note.required);
         // Nothing else has changed.
         for kept in [
             "# mine",
@@ -1271,6 +1293,13 @@ mod tests {
         ] {
             assert!(now.contains(kept), "{kept} is gone from:\n{now}");
         }
+        std::fs::remove_file(file).unwrap();
+        // Only the router: the one sentence.
+        let own = "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n[router]\nkind = \"remote\"\n";
+        let file = std::env::temp_dir().join(format!("gesit-settle-r-{}.toml", std::process::id()));
+        std::fs::write(&file, own).unwrap();
+        let told = settle_ended_in(&file, &Config::parse(own).unwrap());
+        assert_eq!(told.unwrap().as_deref(), Some(CLOUD_ENDED));
         std::fs::remove_file(file).unwrap();
     }
 

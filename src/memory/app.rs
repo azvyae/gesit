@@ -178,11 +178,6 @@ impl Fact {
             _ => self.text.clone(),
         }
     }
-
-    /// Names a command or a place: what helps who has to decide quickly.
-    pub fn names_a_command(&self) -> bool {
-        self.place.is_some() || is_about_the_screen(&self.text)
-    }
 }
 
 /// One application or website.

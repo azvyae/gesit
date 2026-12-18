@@ -38,30 +38,39 @@ pub struct Config {
     pub memory: Remembering,
     #[serde(default)]
     pub router: Routing,
-    #[serde(default)]
-    pub cloud: CloudSettings,
     /// Write what was heard, what the model wrote and every action to the
     /// log. For finding out why a request went wrong; off otherwise, because
     /// the log is then a record of what the user said.
     #[serde(default)]
     pub debug: bool,
-    /// Gesit Cloud was the AI in this config, which it no longer can be. What
-    /// was put in its place, to be told once: see [`Config::leave_hosted`].
+    /// What an older file held of Gesit Cloud, which has ended: see
+    /// [`leave_cloud`].
     #[serde(skip)]
-    pub hosted: Option<Hosted>,
+    pub ended: Ended,
 }
 
-/// What a config that named Gesit Cloud as its AI was turned into.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Hosted {
-    /// The provider that thinks now.
-    pub provider: String,
-    /// It had to be added: the config had no other.
+/// What a settings file written for Gesit Cloud, a paid service that has
+/// ended, was read as. Such a file loads: what it asked of the service is
+/// turned off, and its keys are left alone.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ended {
+    /// `router.kind` was "remote": it is off now.
+    pub router: bool,
+    /// Gesit Cloud was the AI: this provider of the file does that now.
+    pub provider: Option<String>,
+    /// That provider had to be added: the file had no other.
     pub added: Option<&'static str>,
     /// The quick provider was Gesit Cloud and was left out.
     pub quick: bool,
-    /// Quick decisions by Gesit Cloud were turned on for it.
-    pub router: bool,
+    /// Keys that mean nothing any more, as the file writes them.
+    pub leftovers: Vec<String>,
+}
+
+impl Ended {
+    /// Something the user used is gone, which the file has to be told.
+    pub fn changed(&self) -> bool {
+        self.router || self.provider.is_some() || self.quick
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -96,10 +105,6 @@ pub enum ProviderConfig {
         #[serde(default)]
         extra: BTreeMap<String, toml::Value>,
     },
-    /// What Gesit Cloud was for a short while: an AI that thinks. Read so that
-    /// such a config still loads, and taken out right after
-    /// ([`Config::leave_hosted`]): nothing past [`Config::parse`] meets one.
-    GesitCloud {},
     /// A persistent Claude Code session (uses your Claude Code sign-in).
     ClaudeCode {
         #[serde(default = "default_claude_bin")]
@@ -606,9 +611,6 @@ pub enum RouterKind {
     Off,
     /// A small model on this machine.
     Local,
-    /// Gesit Cloud's, for a computer that is linked to it. It hears the
-    /// recording itself.
-    Remote,
     /// An embedding model on this machine that compares the sound of what
     /// was said with the commands at hand (`embed.rs`).
     Embed,
@@ -620,7 +622,6 @@ impl RouterKind {
         match self {
             RouterKind::Off => "off",
             RouterKind::Local => "local",
-            RouterKind::Remote => "remote",
             RouterKind::Embed => "embed",
         }
     }
@@ -631,16 +632,12 @@ impl RouterKind {
 #[serde(default, deny_unknown_fields)]
 pub struct Routing {
     pub kind: RouterKind,
-    /// How sure the router has to be, 0 to 1. Below it the model decides, as
-    /// it does without a router. The remote router has a limit of its own.
+    /// How sure the local router has to be, 0 to 1. Below it the model
+    /// decides, as it does without a router. The embedder has limits of its
+    /// own.
     pub threshold: f32,
     /// How long it may take. After that the model decides.
     pub timeout_ms: u64,
-    /// The same for Gesit Cloud, which the recording has to travel to while
-    /// the speech engine works on it.
-    pub cloud_timeout_ms: u64,
-    /// Let Gesit Cloud's decision model look at the screen as well.
-    pub screen: bool,
     /// The local router's model: `d1-omni-600m`, or the path of a `.gguf`.
     pub model: String,
     /// Run it on the graphics card. The embedder too.
@@ -655,31 +652,9 @@ impl Default for Routing {
             kind: RouterKind::Off,
             threshold: 0.8,
             timeout_ms: 800,
-            cloud_timeout_ms: 1500,
-            screen: false,
             model: crate::route::MODEL_NAME.into(),
             gpu: false,
             embedder: crate::embed::DEFAULT.into(),
-        }
-    }
-}
-
-/// Where Gesit Cloud is. Nothing is sent there until it is chosen as the
-/// router, this computer is linked to it and the user agreed to what is sent.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct CloudSettings {
-    pub url: String,
-    /// The provider that was in use before Gesit Cloud, when that could still
-    /// be one. Only [`Config::leave_hosted`] reads it.
-    pub before: Option<String>,
-}
-
-impl Default for CloudSettings {
-    fn default() -> Self {
-        Self {
-            url: "https://gesit-cloud.azvya.dev".into(),
-            before: None,
         }
     }
 }
@@ -864,8 +839,15 @@ pub fn socket_path() -> PathBuf {
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
-        let mut config: Config = toml::from_str(text)?;
-        config.leave_hosted();
+        let mut table: toml::Table = toml::from_str(text)?;
+        let ended = leave_cloud(&mut table);
+        // Read from the text where it can be, for errors with a line number.
+        let mut config: Config = if ended == Ended::default() {
+            toml::from_str(text)?
+        } else {
+            toml::Value::Table(table).try_into()?
+        };
+        config.ended = ended;
         config.validate()?;
         Ok(config)
     }
@@ -879,55 +861,6 @@ impl Config {
             )
         })?;
         Self::parse(&text).with_context(|| format!("in {}", path.display()))
-    }
-
-    /// Gesit Cloud only decides, it no longer thinks. A config that names it as
-    /// an AI goes on with the user's own: the one that was in use before it,
-    /// any other in the config, or the one a new config would start with. Its
-    /// quick decisions are turned on in exchange, unless a local router was
-    /// chosen. Nothing else is touched.
-    fn leave_hosted(&mut self) {
-        let is_hosted =
-            |provider: &ProviderConfig| matches!(provider, ProviderConfig::GesitCloud {});
-        let was = |name: &str| self.providers.get(name).is_some_and(is_hosted);
-        let main = was(&self.provider);
-        let quick = self.quick_provider.as_deref().is_some_and(was);
-        self.providers.retain(|_, provider| !is_hosted(provider));
-        if quick {
-            self.quick_provider = None;
-        }
-        if !main {
-            if quick {
-                self.hosted = Some(Hosted {
-                    provider: self.provider.clone(),
-                    added: None,
-                    quick,
-                    router: false,
-                });
-            }
-            return;
-        }
-        let mut added = None;
-        let before = self.cloud.before.clone();
-        let own = before
-            .filter(|name| self.providers.contains_key(name))
-            .or_else(|| self.providers.keys().next().cloned());
-        self.provider = own.unwrap_or_else(|| {
-            let (name, table) = crate::setup::first_provider();
-            self.providers.insert(name.to_string(), table);
-            added = Some(name);
-            name.to_string()
-        });
-        let router = self.router.kind == RouterKind::Off;
-        if router {
-            self.router.kind = RouterKind::Remote;
-        }
-        self.hosted = Some(Hosted {
-            provider: self.provider.clone(),
-            added,
-            quick,
-            router,
-        });
     }
 
     fn validate(&self) -> Result<()> {
@@ -950,12 +883,11 @@ impl Config {
         if self.agent.history_frames == 0 {
             bail!("agent.history_frames must be at least 1");
         }
-        crate::providers::guard_key(&self.cloud.url).context("cloud.url")?;
         if !(0.0..=1.0).contains(&self.router.threshold) {
             bail!("router.threshold must be between 0 and 1");
         }
-        if self.router.timeout_ms == 0 || self.router.cloud_timeout_ms == 0 {
-            bail!("router.timeout_ms and router.cloud_timeout_ms must be at least 1");
+        if self.router.timeout_ms == 0 {
+            bail!("router.timeout_ms must be at least 1");
         }
         crate::route::model_path(&self.router.model)?;
         crate::embed::Embedder::named(&self.router.embedder)?;
@@ -999,11 +931,6 @@ impl Config {
         &self.providers[&self.provider]
     }
 
-    /// Gesit Cloud makes the quick decisions.
-    pub fn uses_cloud(&self) -> bool {
-        self.router.kind == RouterKind::Remote
-    }
-
     /// The provider for what has to be quick: the one named for it, or the
     /// one that does everything.
     pub fn quick_provider(&self) -> &ProviderConfig {
@@ -1020,6 +947,74 @@ impl Config {
             ProviderConfig::ClaudeCode { .. }
         ))
     }
+}
+
+/// Takes out of a settings file what was there for Gesit Cloud, which has
+/// ended, so that the file loads with `deny_unknown_fields`. Its router is
+/// off, its keys are ignored, and where it was the AI the user's own one
+/// takes over: the one in use before it, any other in the file, or the one a
+/// new file would start with.
+fn leave_cloud(table: &mut toml::Table) -> Ended {
+    use toml::Value;
+    let mut ended = Ended::default();
+    if let Some(router) = table.get_mut("router").and_then(Value::as_table_mut) {
+        if router.get("kind").and_then(Value::as_str) == Some("remote") {
+            router.insert("kind".into(), "off".into());
+            ended.router = true;
+        }
+        for key in ["cloud_timeout_ms", "screen"] {
+            if router.remove(key).is_some() {
+                ended.leftovers.push(format!("router.{key}"));
+            }
+        }
+    }
+    let mut before = None;
+    if let Some(cloud) = table.remove("cloud") {
+        before = cloud
+            .get("before")
+            .and_then(Value::as_str)
+            .map(String::from);
+        ended.leftovers.push("[cloud]".into());
+    }
+    let Some(providers) = table.get_mut("providers").and_then(Value::as_table_mut) else {
+        return ended;
+    };
+    let hosted: Vec<String> = providers
+        .iter()
+        .filter(|(_, provider)| provider.get("kind").and_then(Value::as_str) == Some("gesit-cloud"))
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in &hosted {
+        providers.remove(name);
+        ended.leftovers.push(format!("[providers.{name}]"));
+    }
+    let was_hosted = |table: &toml::Table, key: &str| {
+        let name = table.get(key).and_then(Value::as_str);
+        name.is_some_and(|name| hosted.iter().any(|hosted| hosted == name))
+    };
+    if was_hosted(table, "quick_provider") {
+        table.remove("quick_provider");
+        ended.quick = true;
+    }
+    if !was_hosted(table, "provider") {
+        return ended;
+    }
+    let Some(providers) = table.get_mut("providers").and_then(Value::as_table_mut) else {
+        return ended;
+    };
+    let own = before
+        .filter(|name| providers.contains_key(name))
+        .or_else(|| providers.keys().next().cloned());
+    let own = own.unwrap_or_else(|| {
+        let name = crate::setup::found_provider();
+        let example: toml::Table = EXAMPLE.parse().expect("a test parses it");
+        providers.insert(name.into(), example["providers"][name].clone());
+        ended.added = Some(name);
+        name.to_string()
+    });
+    table.insert("provider".into(), own.clone().into());
+    ended.provider = Some(own);
+    ended
 }
 
 #[cfg(test)]
@@ -1143,10 +1138,6 @@ mod tests {
             with("kind = \"local\"").unwrap().router.kind,
             RouterKind::Local
         );
-        assert_eq!(
-            with("kind = \"remote\"").unwrap().router.kind,
-            RouterKind::Remote
-        );
         for wrong in [
             "threshold = 1.5",
             "threshold = nan",
@@ -1169,33 +1160,41 @@ mod tests {
     }
 
     #[test]
-    fn gesit_cloud_is_used_only_when_it_is_chosen() {
+    fn a_file_written_for_gesit_cloud_loads_with_it_off() {
         let own = "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n";
-        // A config from before there was one: the same provider as ever.
         let config = Config::parse(own).unwrap();
-        assert!(!config.uses_cloud() && config.hosted.is_none());
-        assert!(!config.router.screen);
-        assert!(!Config::parse(EXAMPLE).unwrap().uses_cloud());
-        assert_eq!(config.cloud.url, "https://gesit-cloud.azvya.dev");
-        let chosen = Config::parse(&format!("{own}[router]\nkind = \"remote\"\n")).unwrap();
-        assert!(chosen.uses_cloud() && chosen.hosted.is_none());
-        // The token would cross the internet in the open.
-        let open = format!("{own}[cloud]\nurl = \"http://example.com\"\n");
-        assert!(Config::parse(&open).is_err());
+        assert_eq!(config.ended, Ended::default());
+        let old = format!(
+            "{own}[router]\nkind = \"remote\"\ncloud_timeout_ms = 1500\nscreen = true\nthreshold = 0.9\n[cloud]\nurl = \"https://gesit-cloud.azvya.dev\"\nbefore = \"c\"\n"
+        );
+        let config = Config::parse(&old).unwrap();
+        assert_eq!(config.router.kind, RouterKind::Off);
+        assert_eq!(config.router.threshold, 0.9, "the rest is read as ever");
+        assert!(config.ended.router && config.ended.changed());
+        assert_eq!(
+            config.ended.leftovers,
+            ["router.cloud_timeout_ms", "router.screen", "[cloud]"]
+        );
+        // Only leftovers: nothing to change, something to delete.
+        let keys = Config::parse(&format!("{own}[cloud]\nurl = \"x\"\n")).unwrap();
+        assert!(!keys.ended.changed() && keys.ended.leftovers == ["[cloud]"]);
+        // A key that was never Gesit's is still an error.
+        assert!(Config::parse(&format!("{old}[router.what]\n")).is_err());
+        assert!(Config::parse(&format!("{own}[clouds]\n")).is_err());
     }
 
     #[test]
-    fn a_config_that_thought_with_gesit_cloud_goes_on_with_the_users_own_ai() {
+    fn a_file_that_thought_with_gesit_cloud_goes_on_with_the_users_own_ai() {
         let hosted = "provider = \"gesit-cloud\"\n";
         let tables = "[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n[providers.a]\nkind = \"claude-code\"\n[providers.z]\nkind = \"claude-code\"\n[voice]\nlanguage = \"id\"\n";
         let read = |text: String| Config::parse(&text).unwrap();
         let config = read(format!("{hosted}{tables}"));
         assert_eq!(config.provider, "a");
-        assert!(config.uses_cloud(), "the decisions are on");
+        assert_eq!(config.router.kind, RouterKind::Off);
         assert!(!config.providers.contains_key("gesit-cloud"));
         assert_eq!(config.voice.language, "id");
-        let told = config.hosted.unwrap();
-        assert_eq!((told.provider.as_str(), told.router), ("a", true));
+        assert_eq!(config.ended.provider.as_deref(), Some("a"));
+        assert_eq!(config.ended.leftovers, ["[providers.gesit-cloud]"]);
         // The one that was in use before it, where that is still there.
         let before = |name: &str| {
             let text = format!("{hosted}{tables}[cloud]\nbefore = \"{name}\"\n");
@@ -1204,22 +1203,20 @@ mod tests {
         assert_eq!(before("z"), "z");
         assert_eq!(before("gone"), "a");
         assert_eq!(before("gesit-cloud"), "a");
-        // A router on this computer was the user's own choice.
-        let local = read(format!("{hosted}{tables}[router]\nkind = \"local\"\n"));
-        assert_eq!(local.router.kind, RouterKind::Local);
-        // There never was another: the one a new config would start with.
+        // There never was another: the one a new file would start with.
         let alone = read(format!(
             "{hosted}[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n"
         ));
-        assert_eq!(alone.hosted.unwrap().added, Some(alone.provider.as_str()));
-        // Only in the file, or only for the quick work: nothing is turned on.
+        assert_eq!(alone.ended.added, Some(alone.provider.as_str()));
+        assert!(alone.providers.contains_key(&alone.provider));
+        // Only in the file, or only for the quick work.
         let unused = read(format!("provider = \"a\"\n{tables}"));
-        assert!(unused.hosted.is_none() && !unused.uses_cloud());
+        assert!(!unused.ended.changed());
         let quick = read(format!(
             "provider = \"a\"\nquick_provider = \"gesit-cloud\"\n{tables}"
         ));
-        assert!(quick.quick_provider.is_none() && !quick.uses_cloud());
-        assert!(quick.hosted.unwrap().quick);
+        assert!(quick.quick_provider.is_none() && quick.ended.quick);
+        assert_eq!(quick.ended.provider, None);
     }
 
     #[test]

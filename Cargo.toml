@@ -1,6 +1,6 @@
 [package]
 name = "gesit"
-version = "0.4.2"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.91"
 description = "A fast, model-agnostic desktop agent: say or type what you want, it sees the screen and acts"
@@ -60,7 +60,7 @@ x11rb = { version = "0.13", features = ["cursor", "randr", "resource_manager", "
 # Which user this is, to let nobody else use the socket, and what the
 # computer is called.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process", "system"] }
+rustix = { version = "1", features = ["process"] }
 
 # Windows and macOS have no portal: the screen is read, the pointer and keys
 # are driven and the microphone is opened through each system's own
