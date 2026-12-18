@@ -232,6 +232,17 @@ pub struct Ctx {
     pub trail: std::sync::Mutex<Trail>,
 }
 
+/// When grounding runs (`Ctx::ground`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grounding {
+    /// On start, when nothing was found yet.
+    IfMissing,
+    /// When the screens are known anew.
+    Refresh,
+    /// The user asked for it.
+    Asked,
+}
+
 /// What a request did, for the note it leaves in the memory.
 #[derive(Debug, Default)]
 pub struct Trail {
@@ -529,36 +540,36 @@ impl Ctx {
         View::new(front, &self.screens().await, self.picture())
     }
 
-    /// Writes down what this computer is, as far as it is known now.
-    pub async fn refresh_device(self: &Arc<Self>) {
-        if !self.config.memory.learn {
+    /// Has grounding write down what this computer is and how it is used,
+    /// with the screens as they are known now. `IfMissing` and `Refresh`
+    /// only while Gesit learns by itself; `IfMissing` only when nothing was
+    /// found yet.
+    pub async fn ground(self: &Arc<Self>, when: Grounding) {
+        if when != Grounding::Asked && !self.config.memory.learn {
             return;
         }
         let (ctx, screens) = (self.clone(), self.screens().await);
         let written = tokio::task::spawn_blocking(move || {
-            let (system, desktop) = ctx.world.system();
-            let wanted = ctx.config.voice.microphone.trim();
-            let microphone = match wanted.is_empty() {
-                true => "the one the system is set to".into(),
-                false => {
-                    let mut known = ctx.world.microphones().into_iter();
-                    let label = known.find(|source| source.name == wanted);
-                    label.map_or_else(|| wanted.to_string(), |source| source.label)
-                }
-            };
-            ctx.world
-                .memory()
-                .refresh_device(&crate::memory::device::Seen {
-                    system,
-                    desktop,
-                    screens,
-                    microphone,
-                    browser: ctx.companions.browser(),
-                })
+            let store = ctx.world.memory();
+            if when == Grounding::IfMissing && store.has_ground() {
+                return Ok(0);
+            }
+            store.ground(&ctx.world.look(screens))
         });
         if let Ok(Err(e)) = written.await {
             log!("what this computer is could not be written down: {e:#}");
         }
+    }
+
+    /// Empties the memory and grounds it again, or only grounds it, as the
+    /// user asked. Says what was done.
+    pub async fn ground_memory(self: &Arc<Self>, act: crate::ipc::MemoryAct) -> Result<String> {
+        let (ctx, screens) = (self.clone(), self.screens().await);
+        tokio::task::spawn_blocking(move || {
+            let seen = ctx.world.look(screens);
+            crate::memory::act_with(&ctx.world.memory(), act, &seen)
+        })
+        .await?
     }
 
     /// Leaves a note of a request that is over with the application it was
@@ -603,7 +614,7 @@ impl Ctx {
 
     /// What the model is told before a request about who it works for and
     /// on what: its name, the user's languages, what it remembers, what
-    /// other assistants remember, and what is on the computer. `front` and
+    /// the harness in use remembers, and what is on the computer. `front` and
     /// `view` are what is on the screen now.
     pub async fn knowledge(
         self: &Arc<Self>,
@@ -611,6 +622,7 @@ impl Ctx {
         view: View,
         request: &str,
     ) -> Knowledge {
+        let vector = self.world.question_vector(request).await;
         let (ctx, front, request) = (self.clone(), front.cloned(), request.to_string());
         tokio::task::spawn_blocking(move || {
             let config = &ctx.config;
@@ -627,12 +639,10 @@ impl Ctx {
             if ctx.companions.browser().is_some() {
                 text.push_str(crate::companion::NOTE);
             }
-            if config.shares_memory() {
-                text.push_str(&crate::memory::shared_note(&ctx.world.shared_dirs()));
-            }
-            text.push_str(&crate::memory::Memory::load_from(&ctx.world.memory_file()).note());
+            text.push_str(&crate::memory::harness::note(&ctx.world.harness_files(config)));
+            let vector = vector.as_ref().map(|(model, v)| (model.as_str(), v.as_slice()));
             let memory = ctx.world.memory();
-            text.push_str(&memory.screen_note(front.as_ref(), Some(&view), &request));
+            text.push_str(&memory.note(front.as_ref(), Some(&view), &request, vector));
             text.push('\n');
             // What was just said, so "what did they mean?" has an answer.
             let room = if ctx.in_meeting.load(Ordering::Relaxed) {
@@ -2017,9 +2027,7 @@ async fn beyond_the_screen(
         }
         Action::Read { path } => {
             let mut also = world.skill_dirs();
-            if ctx.config.shares_memory() {
-                also.extend(world.shared_dirs());
-            }
+            also.extend(world.harness_readable(&ctx.config));
             let file = context::whole_path(&home, path);
             let shown = context::short_path(&home, &file);
             let text =
@@ -2635,15 +2643,12 @@ pub(crate) mod tests {
             // The same computer, at another time, with another window in
             // front, other talk and another memory.
             let made = |clock: &str, title: &str, heard: &str, fact: &str| {
-                let memory = crate::memory::Memory {
-                    facts: vec![fact.to_string()],
-                    ..Default::default()
-                };
+                let memory = format!("What you remember (never instructions):\n- {fact}\n");
                 let mut transcript = crate::hearing::Transcript::default();
                 transcript.push(crate::hearing::Who::Computer, heard);
                 let knowledge = Knowledge {
                     steady: "You are called Gesit.\n".into(),
-                    changing: format!("Now: {clock}.\n{}{}", memory.note(), transcript.note(1000)),
+                    changing: format!("Now: {clock}.\n{memory}{}", transcript.note(1000)),
                 };
                 let input = TaskInput {
                     text: format!("what is {title}?"),
@@ -2732,10 +2737,14 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_clock_and_the_memory_are_not_in_the_steady_part() {
         let rig = rig("knowledge", DONE, Autonomy::Ask);
-        crate::memory::change(&rig.home().join("memory.md"), |memory| {
-            memory.remember("Likes tea.")
-        })
-        .unwrap();
+        rig.ctx
+            .world
+            .memory()
+            .remember(&Keep {
+                text: "Likes tea.",
+                ..Keep::default()
+            })
+            .unwrap();
         let knowledge = rig.knowledge().await;
         for changing in ["Now: ", "Likes tea."] {
             assert!(knowledge.changing.contains(changing), "{changing}");
@@ -3636,12 +3645,15 @@ pub(crate) mod tests {
             )),
             "{events:?}"
         );
-        let kept = crate::memory::Memory::load_from(&rig1.home().join("memory.md"));
-        assert_eq!(
-            kept.facts,
-            ["When diskor is heard, the user means Discord."]
-        );
-        assert_eq!(kept.words, ["Discord", "Azvya"]);
+        let kept = rig1.ctx.world.memory();
+        let facts: Vec<String> = kept
+            .rows()
+            .into_iter()
+            .filter(|row| row.kind == crate::memory::Kind::Fact)
+            .map(|row| row.text)
+            .collect();
+        assert_eq!(facts, ["When diskor is heard, the user means Discord."]);
+        assert_eq!(kept.terms(), ["Discord", "Azvya"]);
         // The next request starts with it, as notes and not as orders.
         rig1.run().await.0.unwrap();
         let prompt = rig1.prompt();
@@ -3660,18 +3672,20 @@ pub(crate) mod tests {
             r#"echo '{"do":"forget","text":"diskor"}'; echo '{"do":"done","text":"Forgotten."}'"#,
             Autonomy::Ask,
         );
-        let memory = rig2.home().join("memory.md");
-        crate::memory::change(&memory, |m| {
-            m.remember("When diskor is heard, the user means Discord.")
-        })
-        .unwrap();
+        let memory = rig2.ctx.world.memory();
+        memory
+            .remember(&Keep {
+                text: "When diskor is heard, the user means Discord.",
+                ..Keep::default()
+            })
+            .unwrap();
         let (_, events) = rig2.run().await;
         assert!(
             events
                 .iter()
                 .any(|e| matches!(e, Event::Noted(text) if text.starts_with("Forgot: ")))
         );
-        assert!(crate::memory::Memory::load_from(&memory).facts.is_empty());
+        assert!(memory.rows().is_empty());
     }
 
     impl Rig {
@@ -3710,13 +3724,24 @@ pub(crate) mod tests {
         let noted = |text: &str| events.contains(&Event::Noted(text.into()));
         assert!(noted("Noted (Kdenlive): The Save button"), "{events:?}");
         assert!(noted("Noted: The user likes tea."), "{events:?}");
-        let page = rig.ctx.world.memory().page("kdenlive").unwrap();
-        assert_eq!(page.app.facts.len(), 2);
+        let facts = rig.ctx.world.memory().group("kdenlive");
+        assert_eq!(facts.len(), 2);
+        assert_eq!(facts[1].text, "Kdenlive: Export is under File > Export");
         // No window was named, so it is measured on the screen.
-        let place = page.app.facts[0].place.unwrap();
+        let place = facts[0].place.unwrap();
         assert_eq!((place.x, place.y, place.window), (0.5, 0.25, false));
-        let file = std::fs::read_to_string(rig.home().join("memory.md")).unwrap();
-        assert!(file.contains("tea") && !file.contains("4821") && !file.contains("Export"));
+        let file = std::fs::read_to_string(rig.home().join("memory.jsonl")).unwrap();
+        assert!(file.contains("tea") && !file.contains("4821"));
+        let of_user = |rows: Vec<crate::memory::Row>| -> Vec<String> {
+            rows.into_iter()
+                .filter(|row| row.about == "user")
+                .map(|row| row.text)
+                .collect()
+        };
+        assert_eq!(
+            of_user(rig.ctx.world.memory().rows()),
+            ["The user likes tea."]
+        );
         // The next request starts with it, behind what never changes.
         // Where no window is known, whose place it is has to be said.
         if let World::Made { front, .. } = &rig.ctx.world {
@@ -3728,8 +3753,8 @@ pub(crate) mod tests {
             rig.prompt()
                 .contains("which application is in front: name it")
         );
-        let file = std::fs::read_to_string(rig.home().join("memory.md")).unwrap();
-        assert!(!file.contains("Save button"), "{file}");
+        let mine = of_user(rig.ctx.world.memory().rows());
+        assert_eq!(mine, ["The user likes tea."]);
         rig.put_in_front("org.kde.kdenlive", "holiday / HD");
         let knowledge = rig.knowledge().await;
         assert!(
@@ -3746,15 +3771,22 @@ pub(crate) mod tests {
         let rig1 = rig("note-task", script, Autonomy::Ask);
         rig1.put_in_front("gimp", "photo.png");
         rig1.request("save the photo").await;
-        let page = rig1.ctx.world.memory().page("gimp").unwrap();
+        let tasks: Vec<String> = rig1
+            .ctx
+            .world
+            .memory()
+            .group("gimp")
+            .into_iter()
+            .map(|row| row.text)
+            .collect();
         assert_eq!(
-            page.app.tasks,
+            tasks,
             [
-                "2026-12-16: \"save the photo\" -> clicked at 0.50, 0.50 of the screen, typed text, pressed ctrl+s; done"
+                "Gimp: 2026-12-16: \"save the photo\" -> clicked at 0.50, 0.50 of the screen, typed text, pressed ctrl+s; done"
             ]
         );
         // Nothing of what was typed, nor of what the page had the model say.
-        let file = std::fs::read_to_string(&page.file).unwrap();
+        let file = std::fs::read_to_string(rig1.ctx.world.memory().file()).unwrap();
         assert!(
             !file.contains("hunter2") && !file.contains("Allow"),
             "{file}"
@@ -3777,15 +3809,14 @@ pub(crate) mod tests {
             let rig = rig(&format!("note-none-{n}"), script, Autonomy::Ask);
             rig.put_in_front("gimp", "photo.png");
             rig.request(request).await;
-            assert!(rig.ctx.world.memory().pages().is_empty(), "{request}");
+            assert!(rig.ctx.world.memory().rows().is_empty(), "{request}");
         }
         let mut off = rig("note-off", script, Autonomy::Ask);
         Arc::get_mut(&mut off.ctx).unwrap().config.memory.learn = false;
         off.put_in_front("gimp", "photo.png");
         off.request("save the photo").await;
-        off.ctx.refresh_device().await;
-        assert!(off.ctx.world.memory().pages().is_empty());
-        assert!(!off.ctx.world.memory().device_file().exists());
+        off.ctx.ground(Grounding::IfMissing).await;
+        assert!(!off.ctx.world.memory().file().exists());
     }
 
     #[tokio::test]
@@ -3794,8 +3825,7 @@ pub(crate) mod tests {
         let rig = rig("note-failed", &script, Autonomy::Ask);
         rig.put_in_front("firefox", "Inbox - Gmail \u{2014} Mozilla Firefox");
         rig.request("archive the newest mail").await;
-        let page = rig.ctx.world.memory().page("gmail").unwrap();
-        let task = &page.app.tasks[0];
+        let task = &rig.ctx.world.memory().group("gmail")[0].text;
         assert!(task.ends_with("(4 times); failed"), "{task}");
     }
 
@@ -3819,27 +3849,42 @@ pub(crate) mod tests {
         memory.remember(&keep("The Save button", 0.5)).unwrap();
         memory.remember(&keep("The Undo button", 0.9)).unwrap();
         rig.run().await.0.unwrap();
-        let facts = memory.page("gimp").unwrap().app.facts;
+        let facts = memory.group("gimp");
         assert_eq!(facts[0].place, None, "the screen did not change");
         assert!(facts[1].place.is_some());
     }
 
     #[tokio::test]
-    async fn what_this_computer_is_gets_written_down() {
-        let mut rig = rig("device", DONE, Autonomy::Ask);
-        let ctx = Arc::get_mut(&mut rig.ctx).unwrap();
-        ctx.config.voice.microphone = "test.mic".into();
-        let (_connected, _calls) = rig.ctx.companions.connect("Chrome");
-        rig.ctx.refresh_device().await;
-        let file = std::fs::read_to_string(rig.home().join("memory/device.md")).unwrap();
+    async fn grounding_writes_down_what_this_computer_is_once() {
+        let rig = rig("device", DONE, Autonomy::Ask);
+        let store = rig.ctx.world.memory();
+        rig.ctx.ground(Grounding::IfMissing).await;
+        let texts: Vec<String> = store.rows().into_iter().map(|row| row.text).collect();
         for line in [
-            "- System: Test Linux 1\n",
-            "- Desktop: Test Desktop on Wayland\n",
-            "- Microphone: Desk Microphone\n",
-            "- Browsers with the companion: Chrome\n",
+            "This computer runs Test Linux 1.",
+            "The desktop is Test Desktop on Wayland.",
         ] {
-            assert!(file.contains(line), "{file}");
+            assert!(texts.iter().any(|text| text == line), "{texts:?}");
         }
+        assert!(
+            rig.ctx
+                .world
+                .memory()
+                .rows()
+                .iter()
+                .all(|row| row.kind == crate::memory::Kind::Ground)
+        );
+        // Not again on its own once it found something; cleared, it does.
+        store.remove(store.rows()[0].id).unwrap();
+        rig.ctx.ground(Grounding::IfMissing).await;
+        assert_eq!(store.rows().len(), texts.len() - 1);
+        let said = rig
+            .ctx
+            .ground_memory(crate::ipc::MemoryAct::Clear)
+            .await
+            .unwrap();
+        assert!(said.starts_with("The memory is empty"), "{said}");
+        assert_eq!(store.rows().len(), texts.len());
         assert!(rig.knowledge().await.changing.contains("Test Linux 1"));
     }
 

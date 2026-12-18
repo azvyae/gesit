@@ -227,18 +227,21 @@ reply = "suggest"      # what Assist shows by itself. "suggest": what fits as
 transcript = true      # show the conversation in the panel as it goes
 panel_on_top = true    # keep the panel above the other windows
 
-# What Gesit keeps between requests, in ~/.local/share/gesit: memory.md about
-# you, and in the folder memory this computer (device.md) and each application
-# (apps/). Text files you can read and edit; `gesit memory` lists them.
+# What Gesit keeps between requests: one table, ~/.local/share/gesit/
+# memory.jsonl, one row a line. `gesit memory` lists it, `gesit memory clear`
+# empties it (one backup is kept), `gesit memory ground` has Gesit find again
+# what this computer is. Older groups of rows are folded into a summary by
+# your AI in the background, so it stays small.
+#
+# Whether Gesit also reads the memory notes of your coding agent is set per
+# provider, in its own table: `read_memory = true` or false under
+# [providers.<name>]. Unset: yes for Claude Code, Codex, OpenCode and agy,
+# whose notes they have anyway; no for a plain API.
 [memory]
 learn = true           # let it write down what helps next time: your name,
                        # what you prefer, words it misheard, how an
                        # application is used and what was done there. Never
                        # passwords
-# Also give it the memory notes Claude Code keeps on this computer, which
-# T3 Code uses too. Unset: yes when the provider is Claude Code, which
-# reads them anyway; no for every other model.
-# shared = true
 
 # A quick decision before your AI is asked: one of the commands at hand is done
 # at once, everything else goes on as before. It only picks; what is risky is

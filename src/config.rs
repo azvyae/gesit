@@ -51,6 +51,10 @@ pub struct Config {
     /// [`Config::fit_to`].
     #[serde(skip)]
     pub unfit: Unfit,
+    /// `read_memory` of each `[providers.<name>]` table that has it: whether
+    /// the memory notes of that harness are read (`Config::reads_memory`).
+    #[serde(skip)]
+    pub read_memory: BTreeMap<String, bool>,
 }
 
 /// The larger models a settings file names where they do not fit
@@ -635,9 +639,8 @@ impl Default for Hearing {
 pub struct Remembering {
     /// Let the model write down what it learns about the user.
     pub learn: bool,
-    /// Also read what Claude Code, and T3 Code on top of it, remember.
-    /// Left out: only when Claude Code is the provider, since then nothing
-    /// goes to anyone who does not have it already.
+    /// Before 0.7: also read what Claude Code remembers. Still read, as the
+    /// default of `read_memory` for every provider.
     pub shared: Option<bool>,
 }
 
@@ -891,13 +894,15 @@ impl Config {
     pub fn parse(text: &str) -> Result<Self> {
         let mut table: toml::Table = toml::from_str(text)?;
         let ended = leave_cloud(&mut table);
+        let read_memory = take_read_memory(&mut table)?;
         // Read from the text where it can be, for errors with a line number.
-        let mut config: Config = if ended == Ended::default() {
+        let mut config: Config = if ended == Ended::default() && read_memory.is_empty() {
             toml::from_str(text)?
         } else {
             toml::Value::Table(table).try_into()?
         };
         config.ended = ended;
+        config.read_memory = read_memory;
         config.validate()?;
         Ok(config)
     }
@@ -1019,13 +1024,41 @@ impl Config {
             .unwrap_or_else(|| self.active_provider())
     }
 
-    /// Whether what other assistants remember is read as well.
-    pub fn shares_memory(&self) -> bool {
-        self.memory.shared.unwrap_or(matches!(
-            self.active_provider(),
-            ProviderConfig::ClaudeCode { .. }
-        ))
+    /// Whether the memory notes of the harness in use are read: its own
+    /// `read_memory`, else the old `memory.shared`, else yes for a harness
+    /// and no for a plain API, whose notes would go to a service that does
+    /// not have them already.
+    pub fn reads_memory(&self) -> bool {
+        self.read_memory
+            .get(&self.provider)
+            .copied()
+            .or(self.memory.shared)
+            .unwrap_or_else(|| crate::memory::harness::of(self.active_provider()).is_some())
     }
+}
+
+/// Takes `read_memory` out of every `[providers.<name>]` table, where the
+/// kinds of provider do not know it.
+fn take_read_memory(table: &mut toml::Table) -> Result<BTreeMap<String, bool>> {
+    let mut found = BTreeMap::new();
+    let Some(providers) = table
+        .get_mut("providers")
+        .and_then(toml::Value::as_table_mut)
+    else {
+        return Ok(found);
+    };
+    for (name, provider) in providers.iter_mut() {
+        let Some(provider) = provider.as_table_mut() else {
+            continue;
+        };
+        if let Some(value) = provider.remove("read_memory") {
+            let Some(on) = value.as_bool() else {
+                bail!("providers.{name}.read_memory is true or false");
+            };
+            found.insert(name.clone(), on);
+        }
+    }
+    Ok(found)
 }
 
 /// Takes out of a settings file what was there for Gesit Cloud, which has

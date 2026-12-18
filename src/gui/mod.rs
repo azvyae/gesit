@@ -32,8 +32,7 @@ use crate::edit::{self, Change};
 use crate::embed::{self, Embedder};
 use crate::hardware::{self, Machine};
 use crate::ipc::{ListenMode, Reply, Request, State};
-use crate::memory::device::Device;
-use crate::memory::{Keep, Memory, Store};
+use crate::memory::{Row, Store};
 use crate::overlay::{Badge, Mood};
 use crate::providers::{catalog, harness};
 use crate::route::Decider;
@@ -337,6 +336,9 @@ struct Shared {
     registering: Option<&'static str>,
     /// Why registering failed.
     register_error: Option<String>,
+    /// What came of clearing or grounding the memory: what was done, or why
+    /// it was not.
+    memory_done: Option<Result<String, String>>,
 }
 
 enum Job {
@@ -356,6 +358,9 @@ enum Job {
     Registered,
     /// Register Gesit in this AI app, with its own command.
     Register(&'static str),
+    /// Clear or ground the memory: by the Gesit that runs, which knows the
+    /// screens, or here when none does.
+    Memory(crate::ipc::MemoryAct),
 }
 
 /// Sends one request to the Gesit in the tray. Unlike the command line,
@@ -562,6 +567,21 @@ fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
                     shared.registering = None;
                     shared.register_error = done.err().map(|e| format!("{e:#}"));
                     drop(shared);
+                    ctx.request_repaint();
+                });
+            }
+            Ok(Job::Memory(act)) => {
+                let (shared, ctx) = (shared.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let done = match tell(&Request::Memory { act }) {
+                        Ok(Reply::Done(said)) => Ok(said),
+                        Ok(Reply::Error(e)) => Err(e),
+                        Ok(_) => Err("Gesit did not answer".into()),
+                        Err(_) => {
+                            crate::memory::act_here(&store(), act).map_err(|e| format!("{e:#}"))
+                        }
+                    };
+                    shared.lock().unwrap().memory_done = Some(done);
                     ctx.request_repaint();
                 });
             }
@@ -1180,9 +1200,6 @@ struct Form {
     meeting_language: String,
     /// The model of the quick provider, when it is one of its own.
     quick_model: String,
-    /// Something to remember, being typed.
-    fact: String,
-    word: String,
 }
 
 impl Form {
@@ -1217,8 +1234,6 @@ impl Form {
             translate: config.hearing.translate.clone(),
             meeting_language: config.hearing.meeting_language.clone(),
             quick_model,
-            fact: String::new(),
-            word: String::new(),
         }
     }
 }
@@ -1264,6 +1279,9 @@ fn load_settled() -> (Result<Config, String>, Option<String>) {
         _ => (config, None),
     }
 }
+
+/// How many rows of the memory the Memory page shows at a time.
+const MEMORY_ROWS: usize = 60;
 
 fn store() -> Store {
     Store::at(crate::memory::path())
@@ -1428,11 +1446,14 @@ struct Window {
     machine: Machine,
     /// For a picture: the decision model on this computer is scrolled to.
     show_larger: bool,
-    /// What Gesit remembers, as the files say now: of the user, of this
-    /// computer and of the applications.
-    memory: Memory,
-    device: Device,
-    pages: Vec<crate::memory::Page>,
+    /// What Gesit remembers, as the file says now.
+    memory: Vec<Row>,
+    /// The Memory page: what its list is filtered by, how many rows it
+    /// shows, whether clearing waits for its yes, and what was last done.
+    memory_filter: String,
+    memory_shown: usize,
+    confirm_clear: bool,
+    memory_said: String,
 }
 
 impl Window {
@@ -1513,9 +1534,11 @@ impl Window {
             microphones: crate::mic::sources(),
             machine: Machine::here().clone(),
             show_larger: false,
-            memory: Memory::load(),
-            device: store().device(),
-            pages: store().pages(),
+            memory: store().rows(),
+            memory_filter: String::new(),
+            memory_shown: MEMORY_ROWS,
+            confirm_clear: false,
+            memory_said: String::new(),
         }
     }
 
@@ -1620,12 +1643,6 @@ impl Window {
         }
     }
 
-    /// Changes what Gesit remembers. The next request reads the file, so
-    /// nothing has to start again.
-    fn remember(&mut self, change: impl FnOnce(&mut Memory)) {
-        self.remembered_as(crate::memory::change(&crate::memory::path(), change));
-    }
-
     /// Says when something could not be kept, and shows what is kept now.
     fn remembered_as<T>(&mut self, result: Result<T>) {
         self.notice = result.err().map(|e| {
@@ -1636,9 +1653,7 @@ impl Window {
     }
 
     fn reread_memory(&mut self) {
-        self.memory = Memory::load();
-        self.device = store().device();
-        self.pages = store().pages();
+        self.memory = store().rows();
     }
 
     /// Writes changes to the settings file. `restart` is for settings the
@@ -2725,11 +2740,22 @@ impl Window {
 
     fn remembered(&mut self, ui: &mut Ui, config: &Config) {
         let theme = self.theme.clone();
+        let done = self.shared.lock().unwrap().memory_done.take();
+        if let Some(done) = done {
+            match done {
+                Ok(said) => {
+                    self.memory_said = said.trim().to_string();
+                    self.notice = None;
+                }
+                Err(e) => self.notice = Some(format!("That was not done. {}", sentence(&e))),
+            }
+            self.reread_memory();
+        }
         widgets::page(
             ui,
             &theme,
             "Memory",
-            "What Gesit knows about you between requests, so it understands you the first time.",
+            "What Gesit knows about you and this computer between requests, so it understands you the first time.",
         );
         ui.add_space(14.0);
         widgets::group(ui, &theme, |g| {
@@ -2743,154 +2769,127 @@ impl Window {
                     }
                 },
             );
-            g.row(
-                "Also read what Claude Code remembers",
-                "Gives it the memory notes Claude Code keeps on this computer, which T3 Code uses too. They go to your model with each request.",
-                |ui| {
-                    let mut on = config.shares_memory();
-                    let label = "Also read what Claude Code remembers";
-                    if widgets::toggle(ui, &theme, &mut on, label).changed() {
-                        self.save(&[(&["memory", "shared"], Change::Flag(on))], true);
-                    }
-                },
-            );
         });
-
         widgets::section(ui, &theme, "What it remembers");
-        let facts = self.memory.facts.clone();
-        let mut forget = None;
-        widgets::group(ui, &theme, |g| {
-            if facts.is_empty() {
-                g.fact(
-                    "Nothing yet",
-                    "Tell it something about you, or add it here.",
-                    |_| {},
-                );
-            }
-            for (index, fact) in facts.iter().enumerate() {
-                g.row(fact, "", |ui| {
-                    if widgets::button(ui, &theme, Kind::Plain, "Forget").clicked() {
-                        forget = Some(index);
-                    }
-                });
-            }
-            g.row("Add", "One sentence about you or how you work.", |ui| {
-                let typed = widgets::field(
-                    ui,
-                    &mut self.form.fact,
-                    "I write my notes in Obsidian",
-                    300.0,
-                );
-                let entered =
-                    typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if entered && !self.form.fact.trim().is_empty() {
-                    let fact = std::mem::take(&mut self.form.fact);
-                    self.remembered_as(store().remember(&Keep {
-                        text: &fact,
-                        ..Keep::default()
-                    }));
-                }
-            });
-        });
-        if let Some(index) = forget {
-            self.remember(|memory| {
-                if index < memory.facts.len() {
-                    memory.facts.remove(index);
-                }
-            });
-        }
-        self.of_the_computer(ui, &theme);
-
-        widgets::section(ui, &theme, "Names and terms you say");
-        let words = self.memory.words.clone();
-        let mut drop_word = None;
-        widgets::group(ui, &theme, |g| {
-            g.fact(
-                "Known to the speech engine",
-                "Spelled as they should come out. Gesit adds to these when it finds it misheard one.",
-                |_| {},
-            );
-            for (index, word) in words.iter().enumerate() {
-                g.row(word, "", |ui| {
-                    if widgets::button(ui, &theme, Kind::Plain, "Remove").clicked() {
-                        drop_word = Some(index);
-                    }
-                });
-            }
-            g.row("Add", "Several at once with commas between them.", |ui| {
-                let typed = widgets::field(ui, &mut self.form.word, "Discord, Tailscale", 300.0);
-                let entered =
-                    typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if entered && !self.form.word.trim().is_empty() {
-                    let words = std::mem::take(&mut self.form.word);
-                    self.remember(|memory| {
-                        memory.learn(&words);
-                    });
-                }
-            });
-        });
-        if let Some(index) = drop_word {
-            self.remember(|memory| {
-                if index < memory.words.len() {
-                    memory.words.remove(index);
-                }
-            });
-        }
+        self.memory_list(ui, &theme);
     }
 
-    /// What is remembered of this computer and of each application: files of
-    /// their own, which open in the user's editor.
-    fn of_the_computer(&mut self, ui: &mut Ui, theme: &Theme) {
-        widgets::section(ui, theme, "This computer and its applications");
-        let (mut open, mut forget) = (None, None);
-        widgets::group(ui, theme, |g| {
-            let known = self.device.line();
-            g.row(
-                "This computer",
-                if known.is_empty() {
-                    "Gesit writes down its screens and its system when it runs."
-                } else {
-                    &known
-                },
-                |ui| {
-                    if !known.is_empty()
-                        && widgets::button(ui, theme, Kind::Plain, "Open").clicked()
-                    {
-                        open = Some(store().device_file());
+    /// The rows of the memory, one line each, with what can be done to all
+    /// of them above.
+    fn memory_list(&mut self, ui: &mut Ui, theme: &Theme) {
+        let small = |text: &str, color| RichText::new(text).size(theme::NOTE).color(color);
+        let file = store().file().to_path_buf();
+        let size = std::fs::metadata(&file).map_or(0, |meta| meta.len());
+        let (mut ground, mut clear, mut open) = (false, false, false);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::STEP;
+            ui.label(small(
+                &format!(
+                    "{} {}, {} KB",
+                    self.memory.len(),
+                    if self.memory.len() == 1 {
+                        "row"
+                    } else {
+                        "rows"
+                    },
+                    size.div_ceil(1024)
+                ),
+                theme.quiet,
+            ));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                open = widgets::button(ui, theme, Kind::Plain, "Open file").clicked();
+                if self.confirm_clear {
+                    if widgets::button(ui, theme, Kind::Plain, "Keep it").clicked() {
+                        self.confirm_clear = false;
                     }
-                },
-            );
-            if self.pages.is_empty() {
-                g.fact(
-                    "No application yet",
-                    "What Gesit learns about one, and what it did there, is kept in a file for each.",
-                    |_| {},
-                );
-            }
-            for page in &self.pages {
-                let app = &page.app;
-                let mut note = app.counts();
-                if !app.about.is_empty() {
-                    note = format!("{} ({note})", app.about);
+                    clear = widgets::button(ui, theme, Kind::Primary, "Clear everything").clicked();
+                } else if widgets::button(ui, theme, Kind::Plain, "Clear memory").clicked() {
+                    self.confirm_clear = true;
                 }
-                g.row(&app.name, &note, |ui| {
-                    if widgets::button(ui, theme, Kind::Plain, "Forget").clicked() {
-                        forget = Some(page.file.clone());
-                    }
-                    if widgets::button(ui, theme, Kind::Plain, "Open").clicked() {
-                        open = Some(page.file.clone());
-                    }
-                });
-            }
+                ground = widgets::button(ui, theme, Kind::Plain, "Ground again").clicked();
+            });
         });
-        if let Some(file) = open
-            && let Err(e) = open_path(&file)
-        {
+        if self.confirm_clear {
+            ui.add_space(theme::STEP / 2.0);
+            ui.label(small(
+                "Everything it remembers goes, and it finds again what this computer is. One backup stays beside the file.",
+                theme.quiet,
+            ));
+        } else if !self.memory_said.is_empty() {
+            ui.add_space(theme::STEP / 2.0);
+            ui.label(small(&self.memory_said, theme.quiet));
+        }
+        if ground {
+            self.memory_said = "Grounding...".into();
+            self.send(Job::Memory(crate::ipc::MemoryAct::Ground));
+        }
+        if clear {
+            self.confirm_clear = false;
+            self.memory_said = "Clearing...".into();
+            self.send(Job::Memory(crate::ipc::MemoryAct::Clear));
+        }
+        if open && let Err(e) = store().touch().and_then(|()| open_path(&file)) {
             self.notice = Some(sentence(&format!("{e:#}")));
         }
-        if let Some(file) = forget {
-            let name = file.file_stem().unwrap_or_default().to_string_lossy();
-            self.remembered_as(store().forget_app(&name));
+        ui.add_space(theme::STEP);
+        widgets::field(ui, &mut self.memory_filter, "Filter", 260.0);
+        ui.add_space(theme::STEP);
+        let wanted = crate::agent::normalize(&self.memory_filter);
+        let shown: Vec<&Row> = self
+            .memory
+            .iter()
+            .rev()
+            .filter(|row| {
+                wanted.is_empty()
+                    || crate::agent::normalize(&format!("{} {}", row.about, row.text))
+                        .contains(&wanted)
+            })
+            .collect();
+        if shown.is_empty() {
+            ui.label(small(
+                match self.memory.is_empty() {
+                    true => "Nothing yet. Tell it something about you, or press Ground again.",
+                    false => "No row has that in it.",
+                },
+                theme.quiet,
+            ));
+        }
+        let mut remove = None;
+        let width = ui.available_width();
+        for row in shown.iter().take(self.memory_shown) {
+            ui.horizontal(|ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let tag = match row.kind {
+                    crate::memory::Kind::Fact => row.name().to_string(),
+                    kind => format!("{} {}", row.name(), kind.name()),
+                };
+                ui.add_sized(
+                    vec2(110.0, 18.0),
+                    egui::Label::new(small(&tag, theme.quiet)).truncate(),
+                )
+                .on_hover_text(&row.about);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let gone = ui
+                        .add(egui::Button::new(small("Remove", theme.quiet)).frame(false))
+                        .on_hover_text("Forget this row");
+                    if gone.clicked() {
+                        remove = Some(row.id);
+                    }
+                    ui.add(egui::Label::new(small(&row.text, theme.text)).truncate())
+                        .on_hover_text(&row.text);
+                });
+            });
+        }
+        if shown.len() > self.memory_shown {
+            ui.add_space(theme::STEP / 2.0);
+            let more = shown.len() - self.memory_shown;
+            if widgets::button(ui, theme, Kind::Plain, &format!("Show more ({more})")).clicked() {
+                self.memory_shown += MEMORY_ROWS;
+            }
+        }
+        if let Some(id) = remove {
+            self.remembered_as(store().remove(id));
         }
     }
 

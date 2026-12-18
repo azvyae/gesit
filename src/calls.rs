@@ -136,8 +136,12 @@ pub async fn plan(ctx: &Arc<Ctx>, name: &str, arguments: &Value) -> Result<Work>
             let (about, app) = (given("about"), given("app"));
             let detail = arguments["detail"] == true;
             let (front, view) = ctx.in_view().await;
+            let vector = ctx.world.question_vector(&about).await;
             let ctx = ctx.clone();
             let found = tokio::task::spawn_blocking(move || {
+                let vector = vector
+                    .as_ref()
+                    .map(|(model, v)| (model.as_str(), v.as_slice()));
                 ctx.world.memory().recall(&crate::memory::Question {
                     about: &about,
                     app: &app,
@@ -145,6 +149,7 @@ pub async fn plan(ctx: &Arc<Ctx>, name: &str, arguments: &Value) -> Result<Work>
                     counted: ctx.config.memory.learn,
                     front: front.as_ref(),
                     view: Some(&view),
+                    vector,
                 })
             })
             .await?;

@@ -634,7 +634,11 @@ pub async fn run() -> Result<()> {
     tell_of_retired_engine(&daemon.ctx.config.voice);
     tell_of_unfit_models(&daemon.ctx.config);
     tell_of_cloud_ended(&daemon.ctx.config);
-    daemon.write_device();
+    {
+        let ctx = ctx.clone();
+        tokio::spawn(async move { ctx.ground(crate::agent::Grounding::IfMissing).await });
+    }
+    tokio::spawn(daemon.clone().keep_memory());
     // A speech server left by the Gesit before this one is used again when
     // this one listens with the same engine, and stopped now when not.
     {
@@ -1949,11 +1953,45 @@ impl Daemon {
         }
     }
 
-    /// Has the file that says what this computer is brought up to date.
-    /// Nobody waits for it.
+    /// Has grounding find again what this computer is, now that its screens
+    /// are known. Nobody waits for it.
     fn write_device(&self) {
         let ctx = self.ctx.clone();
-        tokio::spawn(async move { ctx.refresh_device().await });
+        tokio::spawn(async move { ctx.ground(crate::agent::Grounding::Refresh).await });
+    }
+
+    /// Keeps the memory small and its vectors made, a little at a time and
+    /// only while nothing else goes on: folding needs the user's AI.
+    async fn keep_memory(self: Arc<Self>) {
+        const EVERY: Duration = Duration::from_secs(120);
+        loop {
+            tokio::time::sleep(EVERY).await;
+            if !self.ctx.config.memory.learn
+                || !matches!(self.activity(), Activity::Idle | Activity::Listening)
+            {
+                continue;
+            }
+            let store = self.ctx.world.memory();
+            let over = {
+                let store = self.ctx.world.memory();
+                tokio::task::spawn_blocking(move || {
+                    !crate::memory::compact::over(&store.rows()).is_empty()
+                })
+                .await
+                .unwrap_or(false)
+            };
+            // A model of its own, so that no session of a request is touched.
+            let provider = match over {
+                true => Provider::new(self.ctx.config.active_provider(), self.http.clone()).ok(),
+                false => None,
+            };
+            if let Err(e) = crate::memory::compact::upkeep(&store, provider.as_ref(), true).await {
+                log!("the memory could not be kept small: {e:#}");
+            }
+            if let Some(provider) = provider {
+                provider.rest().await;
+            }
+        }
     }
 
     /// Says which screens there are. With `reshare` the desktop first asks
@@ -3841,6 +3879,10 @@ impl Daemon {
                 self.serve_browser(&browser, read, write).await;
                 return;
             }
+            Request::Memory { act } => match self.ctx.ground_memory(act).await {
+                Ok(said) => Reply::Done(said.trim().to_string()),
+                Err(e) => Reply::Error(format!("{e:#}")),
+            },
             Request::Quit => {
                 self.quit.notify_one();
                 Reply::Done("stopping".into())
