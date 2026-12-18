@@ -411,6 +411,29 @@ impl Live {
         };
         Some((said, heard))
     }
+
+    /// The command an embedder `named` from the sound of a stretch alone,
+    /// when that may be carried out before the words are made out. An
+    /// embedder names one command, so only a stretch too short to be more
+    /// than that one is its own: [`A_COMMAND_MS`] of voice for each word of
+    /// the command, as [`trust`] counts. "Stop" and its kind are always left
+    /// for the words, which tell "stop the music" apart. None for anything
+    /// else, which waits for the words as ever.
+    pub fn by_sound(&self, named: &str, voiced_ms: u64) -> Option<(String, Action)> {
+        let Some(Said::Commands(mut commands)) = self.read(named, voiced_ms) else {
+            return None;
+        };
+        if commands.len() != 1 {
+            return None;
+        }
+        let (word, action) = commands.remove(0);
+        let stops = |said: &str| STOP.contains(&normalize(said).as_str());
+        let words = word.split(' ').count() as u64;
+        if stops(named) || stops(&word) || voiced_ms > A_COMMAND_MS * words {
+            return None;
+        }
+        Some((word, action))
+    }
 }
 
 /// Adds to each command the other ways to say it, except those that are
@@ -598,10 +621,28 @@ pub enum Next {
 /// look finds nothing after it. A look can end in the middle of a word that
 /// it makes out all the same; what is left of that word is cut out with it,
 /// or the speech model would make the same word of the rest.
+///
+/// A stretch tried at a pause can also be settled by its sound, by an
+/// embedder that answers before the words are made out
+/// ([`Takes::sound_may_settle`], [`Takes::settled_by_sound`]). It is then cut
+/// out like any command, the next stretch is looked at at once, and its words
+/// are for nothing when they come ([`Takes::words_wanted`]). Only an unbroken
+/// stretch after which the user stayed silent goes by its sound, and never a
+/// look: on the owner's recordings the fragments of a sentence ("bentar",
+/// "eh") came as near to a command as the commands did.
 #[derive(Default)]
 pub struct Takes {
     taken: u64,
     trying: bool,
+    /// The end of the stretch tried at a pause that is being made out, when
+    /// its sound may settle it: nothing in it was carried out yet.
+    trying_at: Option<u64>,
+    /// The ends of stretches settled by their sound whose words are still on
+    /// the way.
+    by_sound: Vec<u64>,
+    /// A pause since the last cut was no command: what is said now has a
+    /// pause in it, and may be a sentence in the making.
+    paused_in_it: bool,
     going: Option<Clip>,
     paused: Option<Clip>,
     over: Option<Clip>,
@@ -638,6 +679,7 @@ impl Takes {
     fn start_counting(&mut self) {
         self.done.clear();
         self.seen = None;
+        self.paused_in_it = false;
     }
 
     /// Which of the `found` commands in a look are to be carried out now.
@@ -696,9 +738,53 @@ impl Takes {
     /// thrown away ends here as well.
     pub fn tried(&mut self, settled: Option<u64>) {
         self.trying = false;
-        if let Some(end) = settled {
-            self.taken = self.taken.max(end);
-            self.start_counting();
+        self.trying_at = None;
+        match settled {
+            Some(end) => {
+                self.taken = self.taken.max(end);
+                self.start_counting();
+            }
+            None => self.paused_in_it = true,
+        }
+    }
+
+    /// Whether the sound of the stretch tried at a pause, which ends at `end`,
+    /// may still settle it: its words are not made out yet, nothing in it was
+    /// carried out while the user was speaking, it has no earlier pause in it
+    /// ("bentar, eh": the sound cannot tell that from "new tab"), and the
+    /// user has not gone on speaking since ([`Takes::went_on`]).
+    pub fn sound_may_settle(&self, end: u64) -> bool {
+        self.trying && self.trying_at == Some(end)
+    }
+
+    /// The user went on speaking after the pause: the stretch tried there may
+    /// be the start of a sentence ("bentar, eh, ..."), and only its words can
+    /// tell. Its sound no longer settles it.
+    pub fn went_on(&mut self) {
+        self.trying_at = None;
+    }
+
+    /// The stretch tried at a pause, which ends at `end`, was a command by its
+    /// sound and was carried out. What follows it is looked at from now on,
+    /// and its own words are for nothing when they come.
+    pub fn settled_by_sound(&mut self, end: u64) {
+        self.tried(Some(end));
+        self.by_sound.push(end);
+        // Words that never came are not waited for for ever.
+        if self.by_sound.len() > 8 {
+            self.by_sound.remove(0);
+        }
+    }
+
+    /// Whether the words made out of the stretch that ended at `end` are of
+    /// any use: not when its sound settled it first. Asked once for each.
+    pub fn words_wanted(&mut self, end: u64) -> bool {
+        match self.by_sound.iter().position(|&at| at == end) {
+            Some(at) => {
+                self.by_sound.remove(at);
+                false
+            }
+            None => true,
         }
     }
 
@@ -712,10 +798,13 @@ impl Takes {
             && clip.audio.len() <= LONGEST
         {
             self.trying = true;
+            let unbroken = self.done.is_empty() && !self.paused_in_it;
+            self.trying_at = unbroken.then_some(clip.end);
             return Next::Try(counted(clip));
         }
         if let Some(clip) = self.going.take().and_then(|clip| clip.after(self.taken)) {
             self.trying = true;
+            self.trying_at = None;
             self.looking.clone_from(&clip.voiced);
             return Next::Look(counted(clip));
         }
@@ -1260,5 +1349,113 @@ mod tests {
         // One that goes on for long is not looked at at every breath.
         takes.paused(clip(0, LONGEST as u64 + 1, &[60000]));
         assert_eq!(takes.next(), Next::Wait);
+    }
+
+    #[test]
+    fn only_a_stretch_as_short_as_one_command_goes_by_its_sound() {
+        let game = game();
+        let (word, action) = game.by_sound("right", 340).unwrap();
+        assert_eq!((word.as_str(), action), ("right", game_key("right")));
+        assert_eq!(game.by_sound("right", A_COMMAND_MS).unwrap().0, "right");
+        // Long enough for two: which of them it was, the words tell.
+        assert_eq!(game.by_sound("right", A_COMMAND_MS + 20), None);
+        // A command of two words has time for both.
+        let browser = live(r#"{"new tab":"ctrl+t","close tab":"ctrl+w"}"#).unwrap();
+        assert_eq!(
+            browser.by_sound("new tab", 2 * A_COMMAND_MS).unwrap().0,
+            "new tab"
+        );
+        assert_eq!(browser.by_sound("new tab", 2 * A_COMMAND_MS + 20), None);
+        // Only one of those that are on, and never one that ends them.
+        assert_eq!(game.by_sound("jump", 200), None);
+        assert_eq!(game.by_sound("", 200), None);
+        assert_eq!(game.by_sound("stop", 200), None);
+        let music = live(r#"{"stop":"space","next":"n"}"#).unwrap();
+        assert_eq!(music.by_sound("stop", 200), None);
+        assert_eq!(music.by_sound("next", 200).unwrap().0, "next");
+    }
+
+    fn game_key(keys: &str) -> Action {
+        Action::Key {
+            keys: keys.into(),
+            ms: None,
+        }
+    }
+
+    #[test]
+    fn a_stretch_settled_by_its_sound_is_not_acted_on_by_its_words() {
+        let mut takes = Takes::default();
+        takes.paused(clip(0, 5000, &[4000]));
+        assert!(matches!(takes.next(), Next::Try(_)));
+        // Only the stretch under way, and only while its words are coming.
+        assert!(!takes.sound_may_settle(4000));
+        assert!(takes.sound_may_settle(5000));
+        takes.settled_by_sound(5000);
+        assert!(
+            !takes.sound_may_settle(5000),
+            "a second answer does nothing"
+        );
+        // The next word is looked at without waiting for the first's words.
+        takes.paused(Clip {
+            voiced: (0..7).map(|frame| 6080 + frame * 320).collect(),
+            ..clip(0, 9000, &[])
+        });
+        let Next::Try(second) = takes.next() else {
+            panic!("the next word waited for words of no use");
+        };
+        assert_eq!((second.audio.len(), second.end), (4000, 9000));
+        // The first one's words come: they are for nothing, and the second
+        // one is still being tried.
+        assert!(!takes.words_wanted(5000));
+        assert!(takes.sound_may_settle(9000));
+        assert!(takes.words_wanted(9000));
+        takes.tried(None);
+        assert!(!takes.sound_may_settle(9000), "its words came first");
+        // The end has nothing left of the first word.
+        takes.over(clip(0, 12000, &[4000, 10000]));
+        let Next::Over(Some(rest)) = takes.next() else {
+            panic!("what came later was lost");
+        };
+        assert_eq!(rest.audio.len(), 12000 - 5000);
+    }
+
+    #[test]
+    fn a_stretch_part_of_which_was_acted_on_waits_for_its_words() {
+        let mut takes = Takes::default();
+        look(&mut takes, clip(0, 5600, &[4000]), "right");
+        look(&mut takes, clip(0, 11200, &[4000, 9000]), "right right");
+        takes.paused(clip(0, 14000, &[4000, 9000]));
+        let Next::Try(whole) = takes.next() else {
+            panic!("the pause was lost");
+        };
+        // Its sound holds a word that was carried out already.
+        assert!(!whole.done.is_empty());
+        assert!(!takes.sound_may_settle(whole.end));
+        // Nor one with a pause in it that was no command: "new... tab" and
+        // "bentar, eh..." sound alike, the words tell them apart.
+        let mut takes = Takes::default();
+        takes.paused(clip(0, 5000, &[4000]));
+        assert!(matches!(takes.next(), Next::Try(_)));
+        takes.tried(None);
+        takes.paused(clip(0, 9000, &[4000, 8000]));
+        let Next::Try(longer) = takes.next() else {
+            panic!("the pause was lost");
+        };
+        assert!(!takes.sound_may_settle(longer.end));
+        // After a cut, or in the next utterance, the sound may decide again.
+        takes.tried(Some(longer.end));
+        takes.paused(clip(0, 14000, &[4000, 8000, 13000]));
+        assert!(matches!(takes.next(), Next::Try(clip) if takes.sound_may_settle(clip.end)));
+        // Nor one after which the user went on speaking.
+        let mut takes = Takes::default();
+        takes.paused(clip(0, 5000, &[4000]));
+        assert!(matches!(takes.next(), Next::Try(_)));
+        takes.went_on();
+        assert!(!takes.sound_may_settle(5000));
+        // Nor is a look ever settled by its sound.
+        let mut takes = Takes::default();
+        takes.going(clip(0, 5600, &[4000]));
+        assert!(matches!(takes.next(), Next::Look(_)));
+        assert!(!takes.sound_may_settle(5600));
     }
 }

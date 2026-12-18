@@ -132,7 +132,7 @@ pub enum Manner {
     Words,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Phase {
     Idle,
     Speaking,
@@ -145,6 +145,7 @@ enum Phase {
 /// fall back from. So this follows the noise whether or not somebody is
 /// speaking, and a noise louder than the fixed threshold cannot pass for
 /// speech that never ends.
+#[derive(Clone)]
 struct NoiseFloor {
     /// The last few frame levels, to average.
     recent: [f32; FLOOR_SMOOTH_FRAMES],
@@ -198,6 +199,7 @@ impl NoiseFloor {
 }
 
 /// Energy-based speech detection over 20 ms frames.
+#[derive(Clone)]
 pub struct Vad {
     threshold: f32,
     speculate_frames: u64,
