@@ -1,10 +1,7 @@
-//! Speech engines, and the optional router's model (`route.rs`) and
-//! embedder (`embed.rs`), that run as
-//! their own program beside Gesit: downloaded
-//! once as the release build their makers publish, started on a port of the
-//! loopback interface, and spoken to like any OpenAI-compatible speech
-//! service. Nothing of them is linked into Gesit, so an engine costs
-//! nothing until it is chosen.
+//! The speech engine and the embedder (`embed.rs`), which run as their own
+//! program beside Gesit: downloaded once as the release build their makers
+//! publish, started on a port of the loopback interface, and spoken to like
+//! any OpenAI-compatible service. Nothing of them is linked into Gesit.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -516,16 +513,14 @@ impl Server {
         format!("http://127.0.0.1:{}/v1", self.port)
     }
 
-    /// Turns 16 kHz mono audio into text, with nothing said about it: the
-    /// language is the server's to work out. Qwen3-ASR is asked in its own
-    /// way, in `qwen.rs`.
+    /// Turns 16 kHz mono audio into text, with nothing said about it.
     pub async fn transcribe(&self, http: &reqwest::Client, samples: &[i16]) -> Result<String> {
         let base = self.base_url();
         let endpoint = crate::voice::Endpoint {
             base: &base,
             model: self.model,
             language: "",
-            // Neither Parakeet nor Fun-ASR takes a hint.
+            // Parakeet takes no hint.
             prompt: "",
             key: None,
         };

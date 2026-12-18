@@ -14,12 +14,8 @@
 # debug = true
 
 # Which [providers.<name>] table drives the agent.
+# It does everything: requests, captions, what Assist shows you, the notes.
 provider = "claude"
-
-# A second model for what has to be quick: translating captions, what Assist
-# shows you, the notes. Name a [providers.<name>] table with a small, fast
-# model. Left out: the provider above does that too.
-# quick_provider = "quick"
 
 # --- Providers: define as many as you like, pick one above. ------------------
 
@@ -37,10 +33,6 @@ kind = "claude-code"
 model = "claude-opus-5-5"
 effort = "low"
 
-# A small, fast model for quick_provider above.
-# [providers.quick]
-# kind = "claude-code"
-# model = "claude-haiku-5-5"
 
 # Any OpenAI-compatible endpoint. The model must accept images.
 # [providers.openai]
@@ -115,50 +107,18 @@ confirm_timeout_s = 60
 
 [voice]
 listen_on_start = true # listen from the moment Gesit starts
-# What turns speech into text:
-#   "parakeet"  NVIDIA Parakeet Unified English 0.6B, on this machine: English
-#               only, with punctuation and capitals. About 450 MB, downloaded
-#               once by itself, and 600 MB of memory (the default).
-#   "qwen"      Qwen3-ASR, on this machine: English and 29 other languages,
-#               kept to the languages named below. About 1 GB to download (the
-#               settings window or `gesit setup --qwen` does it) and 1.5 GB of
-#               memory; see qwen_model for the larger size.
-#   "fun-asr"   Fun-ASR-MLT-Nano, on this machine: English and 30 other
-#               languages. About 1.3 GB to download (the settings window or
-#               `gesit setup --fun-asr` does it) and 1.6 GB of memory.
-#   "system"    the speech recognition of Windows or macOS, in the first
-#               language named below. Not on Linux, and not yet tried on a
-#               real machine.
-#   "endpoint"  the OpenAI-compatible service at stt_base_url
-#   "large"     a larger model, on a computer that can run it: an NVIDIA
-#               graphics card with enough memory of its own, or a Mac with an
-#               M3 chip or newer and enough memory (`gesit doctor` says which
-#               fit). Elsewhere Parakeet listens instead and you are told once.
-#               See large_model. Not tried by Gesit yet.
-# Gesit is made for English; other languages may work.
-# Left out: "endpoint" when stt_base_url is set, "parakeet" otherwise.
+# What turns speech into text. Gesit hears English.
+#   "parakeet"  NVIDIA Parakeet Unified English 0.6B, on this machine, with
+#               punctuation and capitals. About 450 MB, downloaded once by
+#               itself, and 600 MB of memory (the default).
+#   "system"    the speech recognition of Windows or macOS. Not on Linux, and
+#               not yet tried on a real machine.
+# The engines of earlier versions (Qwen3-ASR, Fun-ASR, the larger models, a
+# speech server) are gone: a file that names one loads, and Parakeet listens.
 # engine = "parakeet"
-# The size of Qwen3-ASR: "0.6b", or "1.7b" for the larger one, which is
-# 2.5 GB to download (`gesit setup --qwen-1.7b`), takes about twice as long
-# and about 3 GB of memory.
-# qwen_model = "0.6b"
-# The larger model: "vibevoice-asr" (VibeVoice-ASR 8.3B by Microsoft, MIT,
-# 9 GB; needs a 12 GB card or an 18 GB Mac, `gesit setup --vibevoice-asr`) or
-# "qwen3-omni-30b" (Qwen3-Omni 30B-A3B by Qwen, Apache 2.0, 20 GB; needs a
-# 24 GB card or a 36 GB Mac, `gesit setup --qwen3-omni`). What each needs is
-# worked out from its files, not measured.
-# large_model = "vibevoice-asr"
-# Run the speech model on the graphics card. How much quicker that is
-# depends on the card and the engine: try it and compare. It takes another
-# copy of the engine's server (Vulkan; the settings window downloads it).
-# Where it cannot be used the processor does the work.
-gpu = false
+# The graphics card is always tried (Vulkan, Metal on a Mac); where it cannot
+# be used the processor does the work.
 # gpu_device = 0       # which card, counted from 0, when there are several
-#                      # (Parakeet and Fun-ASR; Qwen3-ASR's server chooses)
-language = ""          # the languages you speak: "en", or several as "en,id".
-                       # Empty: any. Qwen3-ASR keeps to them, Fun-ASR leaves
-                       # out what is in other letters, Parakeet knows English
-                       # only
 # A word every request must open with, e.g. "computer": then only
 # "computer, open the browser" is acted on. Empty acts on everything said.
 wake_word = ""
@@ -169,16 +129,12 @@ vocabulary = ""
 # page lists them). Empty follows the system's default input, also when
 # that changes.
 microphone = ""
-# For engine = "endpoint": any OpenAI-compatible /audio/transcriptions service.
-# stt_base_url = "https://api.openai.com/v1"
-# stt_api_key_env = "OPENAI_API_KEY"
-stt_model = "whisper-1"  # the model that service is asked for
+# Gesit answers soon after you stop: at most 400 ms of silence ends what you
+# said, and it starts working after 120 ms. Longer silences below are not
+# waited for.
 silence_ms = 700       # silence that ends what you said
 speculate = true       # start working during the pause, before you are done
 speculate_ms = 250     # silence after which that head start begins
-# "fast" answers sooner: a shorter silence ends what you said. A long pause
-# in the middle of a sentence then splits it. "Listen faster" sets it too.
-pace = "normal"
 echo_cancel = false    # true: take what the computer plays out of what the
                        # microphone hears, so that a video or music does not
                        # pass for speech. Off, the system's own sound
@@ -217,7 +173,7 @@ captions = false       # show it as text on the bar, a sentence at a time
 translate = ""         # a language, such as "Indonesian": captions are shown
                        # in it, and Assist tells you in it what a suggested
                        # reply means and what was just said. Each line goes to
-                       # your quick model to be translated
+                       # your AI to be translated
 meeting_language = "English"   # the language you talk with others in: what
                        # you can say is worded in it
 reply = "suggest"      # what Assist shows by itself. "suggest": what fits as
@@ -240,41 +196,19 @@ learn = true           # let it write down what helps next time: your name,
 # reads them anyway; no for every other model.
 # shared = true
 
-# A quick decision before your AI is asked: one of the commands at hand is done
-# at once, everything else goes on as before. It only picks; what is risky is
-# still asked about. Off by default; the Model page of the settings has it as
-# "Decision model".
-#
-# "local" (experimental): a small model on this computer that looks at the words
-# you said. It misses many commands, and leaves talk that was not for Gesit to
-# your AI. The settings, or `gesit setup --router`, download d1-omni-600M by Liquid AI (410 MB)
-# under the LFM Open License v1.0, which leaves out commercial use by
-# organisations with a yearly revenue of 10 million US dollars or more:
-# https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE
-# Its makers do not list Indonesian among its languages. On a computer that can
-# run them (an NVIDIA card with 4 or 6 GB, or a Mac with an M3 or newer and
-# 8 GB), the same makers' d1-omni-2b (1.8 GB) and d1-3b (2.9 GB), under the
-# same licence; not tried by Gesit, whose questions were measured with the
-# 600M one. Elsewhere d1-omni-600m decides instead.
-#
-# "embed": an embedding model on this computer compares the sound of what you
-# said with the commands at hand and starts one that is close enough, without
-# waiting for the words. Everything else goes to your own AI. Experimental.
-# CLAP2 by LAION runs in clap.cpp, EmbeddingGemma 2 by Google in llama.cpp's
-# server; both are under the Apache 2.0 licence.
+# A quick decision before your AI is asked: an embedding model on this
+# computer compares the sound of what you said with the commands at hand and
+# starts one that is close enough, without waiting for the words. Everything
+# else goes to your AI, also while the model is being downloaded (once, the
+# first time it is needed) and whenever it fails. It only picks; what is risky
+# is still asked about. CLAP2 by LAION runs in clap.cpp, EmbeddingGemma 2 by
+# Google in llama.cpp's server; both are under the Apache 2.0 licence. The
+# graphics card is always tried.
 [router]
-kind = "off"           # "local" or "embed" (by sound, on this computer)
-threshold = 0.8        # how sure the local one has to be, 0 to 1; below that
-                       # your AI decides. "embed" has limits of its own
-timeout_ms = 800       # how long the local one may take; after that your AI
-                       # decides
-model = "d1-omni-600m" # for "local"; d1-omni-2b or d1-3b where they fit, or
-                       # the path of another .gguf model
-gpu = false            # run the local one or the embedder on the graphics card
-                       # (Vulkan)
-embedder = "clap2-xs"  # for "embed": clap2-xxs, clap2-xs, clap2-small,
-                       # clap2-medium (English commands) or embeddinggemma-2
-                       # (many languages, slower); `gesit setup --embedder`
+embedder = "clap2-xs"  # clap2-xxs, clap2-xs, clap2-small, clap2-medium
+                       # (English commands) or embeddinggemma-2 (slower);
+                       # `gesit setup --embedder` downloads it beforehand
+timeout_ms = 800       # how long it may take; after that your AI decides
 
 [app]
 name = "Gesit"         # what the assistant is called. With Assist on, and when

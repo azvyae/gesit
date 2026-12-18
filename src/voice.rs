@@ -593,38 +593,8 @@ pub fn parse_wav(bytes: &[u8]) -> Result<Vec<i16>> {
     bail!("the WAV has no audio; {HINT}")
 }
 
-/// Sends audio to the configured speech-to-text endpoint.
-pub async fn transcribe(
-    http: &reqwest::Client,
-    config: &Voice,
-    hint: &str,
-    samples: &[i16],
-) -> Result<String> {
-    let Some(base) = &config.stt_base_url else {
-        bail!("voice needs a speech-to-text endpoint: set voice.stt_base_url in the config");
-    };
-    let key = match &config.stt_api_key_env {
-        Some(name) => match crate::config::env_var(name) {
-            Some(key) => Some(key),
-            None => bail!("{name} is not set"),
-        },
-        None => None,
-    };
-    // A service takes one language or none: with several in the settings
-    // it is left to detect.
-    let language = config.one_language();
-    let endpoint = Endpoint {
-        base,
-        model: &config.stt_model,
-        language: &language,
-        prompt: hint,
-        key: key.as_deref(),
-    };
-    endpoint.transcribe(http, samples).await
-}
-
-/// An OpenAI-compatible speech-to-text server: a hosted one, or the
-/// llama.cpp server Gesit runs for Qwen3-ASR.
+/// An OpenAI-compatible speech-to-text server: the one Gesit runs for
+/// Parakeet.
 pub struct Endpoint<'a> {
     /// The base URL, up to and including `/v1`.
     pub base: &'a str,

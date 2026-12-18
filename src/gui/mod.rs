@@ -24,22 +24,18 @@ use eframe::egui::{
 };
 
 use crate::config::{
-    self, Autonomy, Config, Edge, Engine, Pace, ProviderConfig, QwenSize, Replies, RouterKind,
-    Theme as BarTheme,
+    self, Autonomy, Config, Edge, Engine, ProviderConfig, Replies, Theme as BarTheme,
 };
 use crate::connect::{self, Browser, Link};
 use crate::edit::{self, Change};
 use crate::embed::{self, Embedder};
-use crate::hardware::{self, Machine};
 use crate::ipc::{ListenMode, Reply, Request, State};
 use crate::memory::device::Device;
 use crate::memory::{Keep, Memory, Store};
 use crate::overlay::{Badge, Mood};
 use crate::providers::{catalog, harness};
-use crate::route::Decider;
-use crate::stt::{self, Download};
 use crate::wishes::{Control, Mode};
-use crate::{large, pipe, route, setup, system_stt, update};
+use crate::{parakeet, pipe, setup, system_stt, update};
 use theme::Theme;
 use widgets::{Entry, Group, Kind, Tone};
 
@@ -62,75 +58,30 @@ const COMPANIONS: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_millis(450);
 
 /// The speech engines, the one Gesit starts with first. The system's own is
-/// shown only where there is one, the larger models only where they fit
-/// ([`engines`]).
-const ENGINES: [(Engine, &str, &str); 6] = [
+/// shown only where there is one ([`engines`]).
+const ENGINES: [(Engine, &str, &str); 2] = [
     (
         Engine::Parakeet,
         "Parakeet",
-        "The one Gesit starts with. Runs on this computer. English only, with punctuation and capitals. About 450 MB to download.",
-    ),
-    (
-        Engine::Qwen,
-        "Qwen3-ASR",
-        "Runs on this computer. English, and 29 other languages that may work, Indonesian among them. Two sizes, 1 GB and 2.5 GB to download.",
-    ),
-    (
-        Engine::FunAsr,
-        "Fun-ASR",
-        "Runs on this computer. English, and 30 other languages that may work, Indonesian among them. About 1.3 GB to download.",
+        "The one Gesit starts with. Runs on this computer, on the graphics card where it can. English, with punctuation and capitals. About 450 MB to download.",
     ),
     (
         Engine::System,
         "Built into the system",
         if cfg!(target_os = "macos") {
-            "The speech recognition of macOS, in the first language you name below. Nothing to download. For a language it cannot do on this computer, your voice goes to Apple. Not yet tried on a real Mac."
+            "The speech recognition of macOS, in English. Nothing to download. Where it cannot work on this computer, your voice goes to Apple. Not yet tried on a real Mac."
         } else {
-            "The speech recognition of Windows, in the first language you name below, where Windows has it installed. Nothing to download. Not yet tried on a real computer."
+            "The speech recognition of Windows, in English, where Windows has it installed. Nothing to download. Not yet tried on a real computer."
         },
     ),
-    (
-        Engine::Endpoint,
-        "A speech server",
-        "Any OpenAI-compatible transcription service, on your network or online. Your voice leaves this computer.",
-    ),
-    (
-        Engine::Large,
-        "Larger models",
-        "Offered because this computer's graphics can hold them. Run on this computer, on the graphics card. Not tried by Gesit yet: what each needs is worked out from its files.",
-    ),
 ];
 
-/// What can decide before the user's own AI is asked.
-const DECIDERS: [(RouterKind, &str, &str); 3] = [
-    (
-        RouterKind::Off,
-        "None",
-        "Your own AI is asked about everything you say.",
-    ),
-    (
-        RouterKind::Local,
-        "d1-omni, on this computer",
-        "Experimental and free. A small model reads the words you said and starts a command it is sure of. Everything else goes to your own AI. It misses many commands, and Indonesian is not one of its languages.",
-    ),
-    (
-        RouterKind::Embed,
-        "By sound, on this computer",
-        "Experimental and free. Compares the sound of what you said with the commands at hand and starts one when it is close enough, without waiting for the words. Everything else goes to your own AI.",
-    ),
-];
-
-/// The engines this computer can be offered: the system's own where there is
-/// one, the larger models where one fits. Elsewhere they are not shown.
-fn engines(
-    machine: &Machine,
-) -> impl Iterator<Item = &'static (Engine, &'static str, &'static str)> {
-    let larger = !large::fitting(machine).is_empty();
-    ENGINES.iter().filter(move |(engine, ..)| match engine {
-        Engine::System => system_stt::OFFERED,
-        Engine::Large => larger,
-        _ => true,
-    })
+/// The engines this computer can be offered: the system's own only where
+/// there is one.
+fn engines() -> impl Iterator<Item = &'static (Engine, &'static str, &'static str)> {
+    ENGINES
+        .iter()
+        .filter(|(engine, ..)| *engine != Engine::System || system_stt::OFFERED)
 }
 
 /// Notes that say where Gesit is when its window is closed: in the tray on
@@ -160,32 +111,6 @@ const WORDS: Words = if cfg!(target_os = "linux") {
         quit: "It stops listening and ends. Open it again like any other application.",
     }
 };
-
-/// Languages offered by name; any other code can be written into the file.
-const LANGUAGES: &[(&str, &str)] = &[
-    ("en", "English"),
-    ("id", "Indonesian"),
-    ("ms", "Malay"),
-    ("ar", "Arabic"),
-    ("zh", "Chinese"),
-    ("nl", "Dutch"),
-    ("fr", "French"),
-    ("de", "German"),
-    ("hi", "Hindi"),
-    ("it", "Italian"),
-    ("ja", "Japanese"),
-    ("ko", "Korean"),
-    ("pt", "Portuguese"),
-    ("ru", "Russian"),
-    ("es", "Spanish"),
-    ("th", "Thai"),
-    ("tr", "Turkish"),
-    ("vi", "Vietnamese"),
-];
-
-/// The provider the window can add for what has to be quick, and its model.
-const QUICK_NAME: &str = "quick";
-const QUICK_MODEL: &str = "claude-haiku-5-5";
 
 const EFFORTS: &[(&str, &str)] = &[
     ("", "The provider's default"),
@@ -272,9 +197,8 @@ enum Act {
 /// What can be downloaded from this window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Item {
-    Speech(Download),
-    /// A decision model for this computer.
-    Decider(Decider),
+    /// Parakeet, the speech engine, and its server.
+    Speech,
     /// An embedder that compares sounds, and what runs it.
     Embedder(Embedder),
 }
@@ -282,8 +206,7 @@ enum Item {
 impl Item {
     fn missing_bytes(self, gpu: bool) -> u64 {
         match self {
-            Item::Speech(engine) => engine.missing_bytes(gpu),
-            Item::Decider(decider) => route::missing_bytes(decider, gpu),
+            Item::Speech => parakeet::MODEL.missing_bytes(gpu),
             Item::Embedder(embedder) => embed::missing_bytes(embedder, gpu),
         }
     }
@@ -455,8 +378,11 @@ fn fetch(wanted: Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<(
     let http = crate::providers::http_client()?;
     runtime()?.block_on(async {
         match wanted.what {
-            Item::Speech(engine) => engine.install(&http, wanted.gpu, &mut report).await,
-            Item::Decider(decider) => route::install(&http, decider, wanted.gpu, &mut report).await,
+            Item::Speech => {
+                parakeet::MODEL
+                    .install(&http, wanted.gpu, &mut report)
+                    .await
+            }
             Item::Embedder(embedder) => {
                 embed::install(&http, embedder, wanted.gpu, &mut report).await
             }
@@ -692,118 +618,6 @@ fn orb_of(shared: &Shared) -> orb::Orb {
     }
 }
 
-fn language_name(code: &str) -> Option<&'static str> {
-    LANGUAGES
-        .iter()
-        .find(|(known, _)| *known == code)
-        .map(|(_, name)| *name)
-}
-
-/// The chosen languages in the room a closed list has.
-fn language_summary(chosen: &[String]) -> String {
-    let name = |code: &String| language_name(code).unwrap_or(code).to_string();
-    match chosen {
-        [] => "Any language".to_string(),
-        [one] => name(one),
-        [one, two] => format!("{}, {}", name(one), name(two)),
-        [one, rest @ ..] => format!("{} and {} more", name(one), rest.len()),
-    }
-}
-
-/// The list for the settings file after one language is switched.
-fn toggle_language(chosen: &[String], code: &str) -> String {
-    let mut codes: Vec<&str> = chosen.iter().map(String::as_str).collect();
-    match codes.iter().position(|c| *c == code) {
-        Some(at) => {
-            codes.remove(at);
-        }
-        None => codes.push(code),
-    }
-    codes.join(",")
-}
-
-/// What choosing languages does for the speech engine in use.
-fn language_note(engine: Engine) -> &'static str {
-    match engine {
-        Engine::Parakeet => {
-            "Parakeet understands English only, so this is not used. English is the language Gesit is made for."
-        }
-        Engine::Qwen => {
-            "The languages you speak. Qwen3-ASR then chooses only among them, which keeps it from hearing another language or translating. English is the language Gesit is made for; others may work."
-        }
-        Engine::FunAsr => {
-            "The languages you speak. Fun-ASR finds out by itself which one it hears; what it writes in letters none of them uses is left out. English is the language Gesit is made for; others may work."
-        }
-        Engine::System => {
-            "The language you speak: the first one you choose is used, and with none the system's own. English is the language Gesit is made for; others may work."
-        }
-        Engine::Endpoint => {
-            "The language you speak. It is sent to the speech server when exactly one is chosen."
-        }
-        Engine::Large => {
-            "The languages you speak. Qwen3-Omni is told them; VibeVoice-ASR finds out by itself. English is the language Gesit is made for; others may work."
-        }
-    }
-}
-
-/// What an engine, or a size of one, costs and gives.
-fn download_note(what: Download) -> String {
-    let note = match what {
-        Download::Parakeet => {
-            "Runs beside Gesit and uses about 600 MB of memory. It hears English only; other languages come out wrong."
-        }
-        Download::Qwen(QwenSize::Small) => {
-            "Runs beside Gesit and uses about 1.5 GB of memory. The quick one: made to be talked to."
-        }
-        Download::Qwen(QwenSize::Large) => {
-            "The larger model: spells names better, takes about twice as long and about 3 GB of memory. For a computer with memory to spare."
-        }
-        Download::FunAsr => "Runs beside Gesit and uses about 1.6 GB of memory.",
-        Download::Large(model) => {
-            return format!(
-                "{} {}. Needs about {} of the card's memory, worked out from its files, not measured.",
-                large::note(model),
-                capital(large::licence(model)),
-                hardware::gb(large::need(model).bytes)
-            );
-        }
-    };
-    note.to_string()
-}
-
-/// What reaches the graphics card on this system.
-const GPU_WAY: &str = if cfg!(target_os = "macos") {
-    "Metal"
-} else {
-    "Vulkan"
-};
-
-/// Whether `engine` can use the graphics card when told to, and
-/// what the switch for it says.
-fn gpu_note(engine: Engine) -> (bool, String) {
-    let gain = "How much quicker that is depends on the card: try it and compare.";
-    match engine {
-        Engine::Parakeet | Engine::Qwen | Engine::FunAsr => (
-            true,
-            format!("Runs the speech model on it, through {GPU_WAY}. {gain}"),
-        ),
-        Engine::Large => (
-            true,
-            format!(
-                "Runs the speech model on it, through {GPU_WAY}. The larger models are offered for the graphics card; on the processor they have not been tried."
-            ),
-        ),
-        Engine::System => (
-            false,
-            "The system decides for itself where its speech recognition runs.".into(),
-        ),
-        Engine::Endpoint => (
-            false,
-            "A speech server decides for itself where it runs.".into(),
-        ),
-    }
-}
-
 /// A download size the way people say it.
 fn size_label(bytes: u64) -> String {
     if bytes >= 950_000_000 {
@@ -862,14 +676,6 @@ enum Listing {
     Asking,
     Ready(Arc<Vec<catalog::Model>>),
     Failed(String),
-}
-
-/// Which model a row is about: the one that does everything, or the quick
-/// one.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Slot {
-    Main,
-    Quick,
 }
 
 /// Whether a model's ID is being typed instead of chosen.
@@ -1164,9 +970,6 @@ fn model_of(provider: &ProviderConfig) -> (&str, bool) {
 /// The text fields and sliders: what is being typed, before it is saved.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Form {
-    endpoint: String,
-    endpoint_model: String,
-    endpoint_key: String,
     wake_word: String,
     vocabulary: String,
     /// The model of the provider in use.
@@ -1178,8 +981,6 @@ struct Form {
     name: String,
     translate: String,
     meeting_language: String,
-    /// The model of the quick provider, when it is one of its own.
-    quick_model: String,
     /// Something to remember, being typed.
     fact: String,
     word: String,
@@ -1189,12 +990,6 @@ impl Form {
     fn of(config: &Config) -> Self {
         let voice = &config.voice;
         let model = model_of(config.active_provider()).0.to_string();
-        let quick_model = config
-            .quick_provider
-            .as_ref()
-            .and_then(|name| config.providers.get(name))
-            .map(|provider| model_of(provider).0.to_string())
-            .unwrap_or_default();
         let (address, key) = match config.active_provider() {
             ProviderConfig::Openai {
                 base_url,
@@ -1204,9 +999,6 @@ impl Form {
             _ => Default::default(),
         };
         Self {
-            endpoint: voice.stt_base_url.clone().unwrap_or_default(),
-            endpoint_model: voice.stt_model.clone(),
-            endpoint_key: voice.stt_api_key_env.clone().unwrap_or_default(),
             wake_word: voice.wake_word.clone(),
             vocabulary: voice.vocabulary.clone(),
             model,
@@ -1216,7 +1008,6 @@ impl Form {
             name: config.app.name.clone(),
             translate: config.hearing.translate.clone(),
             meeting_language: config.hearing.meeting_language.clone(),
-            quick_model,
             fact: String::new(),
             word: String::new(),
         }
@@ -1292,9 +1083,6 @@ struct Shot {
     name: String,
     steps: Option<Browser>,
     activity: Option<&'static str>,
-    /// The larger models shown: the Voice page with their panel open, the
-    /// Model page with the decision model on this computer open.
-    larger: bool,
 }
 
 /// What is pictured: every page, Home once more as if Gesit listened and
@@ -1305,7 +1093,6 @@ fn shots() -> Vec<Shot> {
         name: name.to_string(),
         steps,
         activity,
-        larger: false,
     };
     let mut shots: Vec<Shot> = Page::ALL
         .iter()
@@ -1319,12 +1106,6 @@ fn shots() -> Vec<Shot> {
         Some(Browser::Chrome),
         None,
     ));
-    for (page, name) in [(Page::Voice, "voice-larger"), (Page::Model, "model-larger")] {
-        shots.push(Shot {
-            larger: true,
-            ..shot(page, name, None, None)
-        });
-    }
     shots
 }
 
@@ -1399,10 +1180,8 @@ struct Window {
     asked_checks: bool,
     /// The apps were looked at since the Model page was opened.
     asked_apps: bool,
-    /// A decision model was chosen that needs a download first.
-    decider: Option<RouterKind>,
-    /// For each [`Slot`].
-    typing: [Typing; 2],
+    /// Whether the model's ID is being typed.
+    typing: Typing,
     /// What was copied last, to say so.
     copied: Option<String>,
     /// The browsers were looked for since the Connect page was opened.
@@ -1424,10 +1203,7 @@ struct Window {
     pictures: Option<Pictures>,
     /// The microphones the system has, as they were when last looked for.
     microphones: Vec<crate::voice::Source>,
-    /// What this computer can run: which larger models are offered.
-    machine: Machine,
-    /// For a picture: the decision model on this computer is scrolled to.
-    show_larger: bool,
+
     /// What Gesit remembers, as the files say now: of the user, of this
     /// computer and of the applications.
     memory: Memory,
@@ -1496,8 +1272,7 @@ impl Window {
             focused: false,
             asked_checks: false,
             asked_apps: false,
-            decider: None,
-            typing: [Typing::No; 2],
+            typing: Typing::No,
             copied: None,
             asked_browsers: false,
             steps: None,
@@ -1511,8 +1286,7 @@ impl Window {
             mark_mood: None,
             pictures: None,
             microphones: crate::mic::sources(),
-            machine: Machine::here().clone(),
-            show_larger: false,
+
             memory: Memory::load(),
             device: store().device(),
             pages: store().pages(),
@@ -1551,11 +1325,6 @@ impl Window {
                     self.go(next.page);
                     self.steps = next.steps;
                     self.made_up = next.activity.map(pictured_state);
-                    if next.larger {
-                        self.engine = Engine::Large;
-                        self.decider = Some(RouterKind::Local);
-                    }
-                    self.show_larger = next.larger;
                 }
                 None => {
                     // A picture run changes nothing: not even what closing
@@ -1582,8 +1351,7 @@ impl Window {
             _ => true,
         };
         pictures.frames += 1;
-        // A page scrolled to its end moves for a moment first.
-        let settled = pictures.frames >= if self.show_larger { 30 } else { 8 };
+        let settled = pictures.frames >= 8;
         if ready && settled && !pictures.asked {
             pictures.asked = true;
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
@@ -1666,11 +1434,6 @@ impl Window {
         self.save(&[(path, change)], true);
     }
 
-    /// Puts an engine that is on this computer to use.
-    fn put_to_use(&mut self, what: Download) {
-        self.save(&what.choice(), true);
-    }
-
     fn start_fetch(&mut self, what: Fetch) {
         let total = what.what.missing_bytes(what.gpu);
         self.shared.lock().unwrap().fetch = Some(Fetching {
@@ -1702,9 +1465,14 @@ impl Window {
                 // Saved again even when it is in use already: Gesit starts
                 // over and picks up the build that was just downloaded.
                 Ok(()) => match what.what {
-                    Item::Speech(engine) => self.put_to_use(engine),
-                    Item::Decider(_) => self.decide_with(RouterKind::Local),
-                    Item::Embedder(_) => self.decide_with(RouterKind::Embed),
+                    Item::Speech => {
+                        let engine = Engine::Parakeet.key().into();
+                        self.set(&["voice", "engine"], Change::Text(engine));
+                    }
+                    Item::Embedder(embedder) => {
+                        let name = embedder.name().into();
+                        self.set(&["router", "embedder"], Change::Text(name));
+                    }
                 },
                 Err(e) => {
                     self.notice = Some(format!("The download did not finish. {}", sentence(&e)));
@@ -1758,7 +1526,7 @@ impl Window {
         // Opened again: the apps may be other versions by now.
         self.asked_apps = false;
         self.asked_browsers = self.pictures.is_some();
-        self.typing = [Typing::No; 2];
+        self.typing = Typing::No;
     }
 
     /// The seconds the orb has lived, and whether it moves now. It moves
@@ -2368,14 +2136,9 @@ impl Window {
         widgets::section(ui, &theme, "Speech recognition");
         let mut picked = None;
         widgets::group(ui, &theme, |g| {
-            for &(engine, title, note) in engines(&self.machine) {
+            for &(engine, title, note) in engines() {
                 let tag = (in_use == engine).then_some(("In use", theme.accent));
-                let gap = stt::gap(engine, &config.voice.languages());
-                let note = match gap {
-                    Some(gap) => format!("{note} {gap}"),
-                    None => note.to_string(),
-                };
-                if g.choice(self.engine == engine, true, title, &note, tag)
+                if g.choice(self.engine == engine, true, title, note, tag)
                     .clicked()
                 {
                     picked = Some(engine);
@@ -2385,52 +2148,10 @@ impl Window {
         if let Some(engine) = picked {
             self.pick_engine(engine, config);
         }
-
-        match self.engine {
-            Engine::Parakeet => {
-                self.downloads(ui, config, shared, "Parakeet", &[Download::Parakeet]);
-            }
-            Engine::Qwen => {
-                let sizes = QwenSize::ALL.map(Download::Qwen);
-                self.downloads(ui, config, shared, "Qwen3-ASR model", &sizes);
-            }
-            Engine::FunAsr => {
-                self.downloads(ui, config, shared, "Fun-ASR", &[Download::FunAsr]);
-            }
-            // Nothing to download and nothing to set.
-            Engine::System => {}
-            Engine::Endpoint => self.endpoint(ui, config),
-            Engine::Large => {
-                let models: Vec<Download> = large::fitting(&self.machine)
-                    .into_iter()
-                    .map(Download::Large)
-                    .collect();
-                self.downloads(ui, config, shared, "Larger model", &models);
-                if !config.voice.gpu {
-                    ui.add_space(12.0);
-                    widgets::callout(
-                        ui,
-                        &theme,
-                        Tone::Info,
-                        "Meant for the graphics card",
-                        "Turn on the graphics card below: these models are offered for it, and on the processor they have not been tried.",
-                    );
-                }
-            }
+        // The system's own has nothing to download and nothing to set.
+        if self.engine == Engine::Parakeet {
+            self.downloads(ui, shared);
         }
-
-        widgets::section(ui, &theme, "Graphics card");
-        let (can, note) = gpu_note(self.engine);
-        widgets::group(ui, &theme, |g| {
-            g.row("Use the graphics card", &note, |ui| {
-                ui.add_enabled_ui(can, |ui| {
-                    let mut on = can && config.voice.gpu;
-                    if widgets::toggle(ui, &theme, &mut on, "Use the graphics card").changed() {
-                        self.set(&["voice", "gpu"], Change::Flag(on));
-                    }
-                });
-            });
-        });
 
         widgets::section(ui, &theme, "Understanding you");
         widgets::group(ui, &theme, |g| {
@@ -2459,55 +2180,6 @@ impl Window {
                     }
                 },
             );
-            g.row("Languages", language_note(in_use), |ui| {
-                let chosen = config.voice.languages();
-                let mut next = None;
-                let ink = theme.quiet;
-                egui::ComboBox::from_id_salt("language")
-                    .selected_text(language_summary(&chosen))
-                    .width(240.0)
-                    .height(320.0)
-                    .icon(move |ui, rect, _, open| {
-                        // The same chevron as every other list here.
-                        let middle = pos2(rect.center().x - 4.0, rect.center().y);
-                        let tip = if open { -2.5 } else { 2.5 };
-                        for side in [-4.5, 4.5] {
-                            ui.painter().line_segment(
-                                [
-                                    pos2(middle.x + side, middle.y - tip),
-                                    pos2(middle.x, middle.y + tip),
-                                ],
-                                Stroke::new(1.6_f32, ink),
-                            );
-                        }
-                    })
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(chosen.is_empty(), "Any language")
-                            .clicked()
-                        {
-                            next = Some(String::new());
-                        }
-                        ui.separator();
-                        // Codes written into the file by hand stay listed.
-                        let extra = chosen
-                            .iter()
-                            .filter(|code| language_name(code).is_none())
-                            .map(|code| (code.as_str(), code.as_str()));
-                        for (code, name) in LANGUAGES.iter().copied().chain(extra) {
-                            let mut on = chosen.iter().any(|c| c == code);
-                            if ui.checkbox(&mut on, name).changed() {
-                                next = Some(toggle_language(&chosen, code));
-                            }
-                        }
-                    });
-                if let Some(list) = next
-                    && config::languages(&list) != chosen
-                {
-                    self.set(&["voice", "language"], Change::Text(list));
-                }
-            });
             g.row(
                 "Wake word",
                 "A word every request must begin with, such as \u{201c}computer\u{201d}. Empty: Gesit acts on everything it hears.",
@@ -2532,17 +2204,7 @@ impl Window {
                     }
                 },
             );
-            g.row(
-                "Listen faster",
-                "Acts after a shorter silence. A long pause in the middle of a sentence then splits it. You can also just say \u{201c}listen faster\u{201d}.",
-                |ui| {
-                    let mut on = config.voice.pace == Pace::Fast;
-                    if widgets::toggle(ui, &theme, &mut on, "Listen faster").changed() {
-                        let pace = if on { Pace::Fast } else { Pace::Normal };
-                        self.set(&["voice", "pace"], Change::Text(pace.key().into()));
-                    }
-                },
-            );
+
             g.row(
                 "Speech level",
                 "The quietest sound that can count as speech. Gesit learns the room's steady noise by itself; lower this if it misses you.",
@@ -2708,7 +2370,7 @@ impl Window {
             );
             g.row(
                 "Translate into",
-                "A language, such as Indonesian: captions are shown in it, the original underneath, and with Assist on you are told in it what a suggested reply means and what was just said. Each line goes to your quick model.",
+                "A language, such as Indonesian: captions are shown in it, the original underneath, and with Assist on you are told in it what a suggested reply means and what was just said. Each line goes to your AI.",
                 |ui| {
                     if widgets::field(ui, &mut self.form.translate, "No translation", 200.0)
                         .lost_focus()
@@ -2902,176 +2564,80 @@ impl Window {
             return;
         }
         let ready = match engine {
-            Engine::Parakeet => Download::Parakeet.ready(false),
-            Engine::Qwen => Download::Qwen(config.voice.qwen_model).ready(false),
-            Engine::FunAsr => Download::FunAsr.ready(false),
-            Engine::Large => {
-                let model = Download::Large(config.voice.large_model);
-                model.fits(&self.machine).yes() && model.ready(false)
-            }
+            Engine::Parakeet => parakeet::MODEL.ready(false),
             Engine::System => system_stt::OFFERED,
-            Engine::Endpoint => config.voice.stt_base_url.is_some(),
         };
         if ready {
             self.set(&["voice", "engine"], Change::Text(engine.key().into()));
         }
     }
 
-    /// The panel of an engine that is downloaded: a row for each size of its
-    /// model, to download and to switch between.
-    fn downloads(
-        &mut self,
-        ui: &mut Ui,
-        config: &Config,
-        shared: &Shared,
-        section: &str,
-        sizes: &[Download],
-    ) {
+    /// Parakeet's panel: its download, and how far it is. It is fetched
+    /// with its server's build for the graphics card, which runs on the
+    /// processor too.
+    fn downloads(&mut self, ui: &mut Ui, shared: &Shared) {
         let theme = self.theme.clone();
-        let gpu = config.voice.gpu;
-        let in_use = Download::of(&config.voice);
-        // The engine Gesit starts with may be on its way already, fetched by
-        // Gesit itself.
+        let model = &parakeet::MODEL;
+        // It may be on its way already, fetched by Gesit itself.
         let own = shared.state.as_ref().and_then(|state| state.fetching);
         let busy = shared.fetch.is_some() || own.is_some();
-        widgets::section(ui, &theme, section);
+        let (ready, usable) = (model.ready(true), model.ready(false));
+        widgets::section(ui, &theme, "Parakeet");
         widgets::group(ui, &theme, |g| {
-            for &size in sizes {
-                let chosen = in_use == Some(size);
-                let (ready, usable) = (size.ready(gpu), size.ready(false));
-                let fetching = shared
-                    .fetch
-                    .as_ref()
-                    .filter(|fetching| fetching.what.what == Item::Speech(size))
-                    .map(|fetching| (fetching.done, fetching.total))
-                    .or(own.filter(|_| chosen));
-                let title = match size {
-                    Download::Parakeet => "Parakeet Unified English 0.6B",
-                    Download::FunAsr => "Fun-ASR MLT Nano",
-                    Download::Qwen(_) | Download::Large(_) => size.title(),
-                };
-                g.row(title, &download_note(size), |ui| {
+            let fetching = shared
+                .fetch
+                .as_ref()
+                .filter(|fetching| fetching.what.what == Item::Speech)
+                .map(|fetching| (fetching.done, fetching.total))
+                .or(own);
+            g.row(
+                "Parakeet Unified English 0.6B",
+                "Runs beside Gesit and uses about 600 MB of memory. It hears English.",
+                |ui| {
                     if let Some((done, total)) = fetching {
                         fetch_progress(ui, &theme, done, total);
-                    } else if ready && chosen {
-                        widgets::tag(ui, &theme, theme.accent, "In use");
-                    } else if ready || (usable && !chosen) {
-                        if widgets::button(ui, &theme, Kind::Plain, "Use").clicked() {
-                            self.put_to_use(size);
-                        }
-                    } else if size.available(gpu) {
+                    } else if ready {
+                        widgets::tag(ui, &theme, theme.accent, "Here");
+                    } else if model.available(true) {
                         ui.add_enabled_ui(!busy, |ui| {
-                            let missing = size_label(size.missing_bytes(gpu));
+                            let missing = size_label(model.missing_bytes(true));
                             let label = format!("Download \u{b7} {missing}");
                             if widgets::button(ui, &theme, Kind::Primary, &label).clicked() {
                                 self.start_fetch(Fetch {
-                                    what: Item::Speech(size),
-                                    gpu,
+                                    what: Item::Speech,
+                                    gpu: true,
                                 });
                             }
                         });
                     } else {
                         widgets::remark(ui, theme.quiet, "Not for this computer");
                     }
-                });
-            }
+                },
+            );
         });
-        let chosen = in_use.filter(|one| sizes.contains(one));
-        let (tone, title, text) = if sizes.iter().all(|size| !size.available(gpu)) {
+        let (tone, title, text) = if !model.available(false) {
             (
                 Tone::Info,
                 "No ready-made program for this computer",
-                "Its makers publish none for this system and processor. Choose another way to hear you above.",
+                "Its makers publish none for this system and processor.",
             )
-        } else if chosen.is_some_and(|size| !size.ready(false)) {
+        } else if !usable {
             (
                 Tone::Warn,
                 "Not downloaded yet",
-                "Gesit cannot hear you until this is downloaded.",
+                "Gesit downloads it the first time it listens, or press Download.",
             )
-        } else if chosen.is_some_and(|size| !size.ready(gpu)) {
+        } else if !ready {
             (
                 Tone::Info,
                 "On the processor for now",
-                "The graphics card takes its own copy of this engine. Until it is downloaded, the processor does the work.",
+                "The graphics card takes its own build of the engine. Gesit fetches it the next time it listens; until then the processor does the work.",
             )
         } else {
             return;
         };
         ui.add_space(12.0);
         widgets::callout(ui, &theme, tone, title, text);
-    }
-
-    fn endpoint(&mut self, ui: &mut Ui, config: &Config) {
-        let theme = self.theme.clone();
-        widgets::section(ui, &theme, "Speech server");
-        let voice = &config.voice;
-        widgets::group(ui, &theme, |g| {
-            g.row(
-                "Address",
-                "Where the service is, such as https://api.openai.com/v1.",
-                |ui| {
-                    if !widgets::field(ui, &mut self.form.endpoint, "https://", 230.0).lost_focus()
-                    {
-                        return;
-                    }
-                    let address = self.form.endpoint.trim().to_string();
-                    let current = voice.stt_base_url.clone().unwrap_or_default();
-                    if address == current {
-                        return;
-                    }
-                    if !address.is_empty() {
-                        self.save(
-                            &[
-                                (&["voice", "stt_base_url"], Change::Text(address)),
-                                (&["voice", "engine"], Change::Text("endpoint".into())),
-                            ],
-                            true,
-                        );
-                    } else if voice.engine() == Engine::Endpoint {
-                        self.form.endpoint = current;
-                        self.notice = Some(
-                            "A speech server needs an address. Choose another way to hear you first."
-                                .into(),
-                        );
-                    } else {
-                        self.set(&["voice", "stt_base_url"], Change::Remove);
-                    }
-                },
-            );
-            g.row("Model", "The model the service is asked for.", |ui| {
-                if widgets::field(ui, &mut self.form.endpoint_model, "whisper-1", 230.0)
-                    .lost_focus()
-                {
-                    let model = self.form.endpoint_model.trim().to_string();
-                    if model.is_empty() {
-                        self.form.endpoint_model = voice.stt_model.clone();
-                    } else if model != voice.stt_model {
-                        self.set(&["voice", "stt_model"], Change::Text(model));
-                    }
-                }
-            });
-            g.row(
-                "Key",
-                "The name of the line in ~/.config/gesit/env that holds the service's key. Empty when it needs none.",
-                |ui| {
-                    if widgets::field(ui, &mut self.form.endpoint_key, "OPENAI_API_KEY", 230.0)
-                        .lost_focus()
-                    {
-                        let key = self.form.endpoint_key.trim().to_string();
-                        if key == voice.stt_api_key_env.clone().unwrap_or_default() {
-                            return;
-                        }
-                        let change = if key.is_empty() {
-                            Change::Remove
-                        } else {
-                            Change::Text(key)
-                        };
-                        self.set(&["voice", "stt_api_key_env"], change);
-                    }
-                },
-            );
-        });
     }
 
     fn model(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
@@ -3107,7 +2673,7 @@ impl Window {
                 }
                 _ => {}
             }
-            self.model_row(g, name, provider, Slot::Main);
+            self.model_row(g, name, provider);
             match provider {
                 ProviderConfig::Anthropic { effort, speed, .. } => {
                     self.effort_row(g, name, provider, effort.as_deref());
@@ -3157,8 +2723,7 @@ impl Window {
             );
         }
 
-        self.quick_model(ui, config);
-        self.decision_model(ui, config, shared);
+        self.embedder(ui, config, shared);
 
         ui.add_space(16.0);
         widgets::group(ui, &theme, |g| {
@@ -3444,189 +3009,15 @@ impl Window {
     /// What decides before the user's own AI is asked: nothing, a small model
     /// on this computer, or the embedder on this computer; and what the
     /// chosen one needs.
-    fn decision_model(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
+    /// The embedder, Gesit's decision step on this computer: which one, and
+    /// downloading it. Gesit downloads it by itself the first time it is
+    /// needed, with the build for the graphics card, which runs on the
+    /// processor too.
+    fn embedder(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let theme = self.theme.clone();
-        widgets::section(ui, &theme, "Decision model");
-        let in_use = config.router.kind;
-        let shown = self.decider.unwrap_or(in_use);
-        let mut picked = None;
-        widgets::group(ui, &theme, |g| {
-            for (kind, title, note) in DECIDERS {
-                let tag = (in_use == kind).then_some(("In use", theme.accent));
-                if g.choice(shown == kind, true, title, note, tag).clicked() {
-                    picked = Some(kind);
-                }
-            }
-        });
-        if let Some(kind) = picked {
-            self.pick_decider(kind, config);
-            return;
-        }
-        match shown {
-            RouterKind::Off => {}
-            RouterKind::Local => {
-                ui.add_space(12.0);
-                self.local_decider(ui, config, shared);
-            }
-            RouterKind::Embed => {
-                ui.add_space(12.0);
-                self.embed_decider(ui, config, shared);
-            }
-        }
-    }
-
-    /// Choosing one shows what it needs; it is put to use at once when it can
-    /// work as it is. The one in use goes on until then.
-    fn pick_decider(&mut self, kind: RouterKind, config: &Config) {
-        let ready = match kind {
-            RouterKind::Off => true,
-            RouterKind::Local => route::ready(&config.router),
-            RouterKind::Embed => embed::ready(&config.router),
-        };
-        if ready && config.router.kind != kind {
-            self.decide_with(kind);
-        } else {
-            self.decider = Some(kind);
-        }
-    }
-
-    fn decide_with(&mut self, kind: RouterKind) {
-        self.decider = None;
-        self.set(&["router", "kind"], Change::Text(kind.key().into()));
-    }
-
-    /// The model on this computer: which one, where a larger one fits,
-    /// downloading it, and the graphics card.
-    fn local_decider(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
-        let theme = self.theme.clone();
-        let gpu = config.router.gpu;
-        let chosen = Decider::named(&config.router.model);
-        let ready = route::ready(&config.router);
-        // A file of the user's own has nothing to download.
-        let missing = chosen.map_or(0, |decider| route::missing_bytes(decider, gpu));
-        let fetching = shared
-            .fetch
-            .as_ref()
-            .filter(|fetching| chosen.is_some_and(|one| fetching.what.what == Item::Decider(one)))
-            .map(|fetching| (fetching.done, fetching.total));
-        let busy = shared.fetch.is_some();
-        // The larger ones only where they fit; elsewhere there is no list.
-        let offered: Vec<Decider> = Decider::ALL
-            .into_iter()
-            .filter(|one| one.fits(&self.machine).yes())
-            .collect();
-        let (mut picked, mut download, mut licence, mut card) = (None, false, false, None);
-        if self.show_larger {
-            ui.scroll_to_cursor(Some(Align::Center));
-        }
-        widgets::group(ui, &theme, |g| {
-            if offered.len() > 1 {
-                let shown = match chosen {
-                    Some(decider) => decider.title(),
-                    None => config.router.model.as_str(),
-                };
-                let entries: Vec<Entry> = offered
-                    .iter()
-                    .map(|one| Entry::new(one.title(), "", Some(*one) == chosen))
-                    .collect();
-                g.row(
-                    "Model",
-                    "This computer can also run the larger ones. They were not tried by Gesit.",
-                    |ui| {
-                        ui.add_enabled_ui(!busy, |ui| {
-                            picked = widgets::dropdown(ui, &theme, "Model", shown, 240.0, &entries)
-                                .and_then(|index| offered.get(index).copied());
-                        });
-                    },
-                );
-            }
-            let (title, note) = match chosen {
-                None => (
-                    config.router.model.clone(),
-                    "A model file of your own, named in the settings file.".to_string(),
-                ),
-                Some(decider) if decider.is_large() => (
-                    decider.title().to_string(),
-                    format!(
-                        "{} {}. Needs about {} of memory, worked out from its file, not measured.",
-                        decider.note(),
-                        route::LICENCE,
-                        decider
-                            .need()
-                            .map_or_else(String::new, |need| hardware::gb(need.bytes))
-                    ),
-                ),
-                Some(decider) => (
-                    decider.title().to_string(),
-                    format!("{}. {}", route::LICENCE, route::LICENCE_LIMIT),
-                ),
-            };
-            g.row(&title, &note, |ui| {
-                if let Some((done, total)) = fetching {
-                    fetch_progress(ui, &theme, done, total);
-                } else if chosen.is_none() && !ready {
-                    widgets::remark(ui, theme.quiet, "Not found");
-                } else if chosen.is_some() && missing > 0 {
-                    ui.add_enabled_ui(!busy, |ui| {
-                        let label = format!("Download \u{b7} {}", size_label(missing));
-                        download = widgets::button(ui, &theme, Kind::Primary, &label).clicked();
-                    });
-                } else if config.router.kind == RouterKind::Local {
-                    widgets::tag(ui, &theme, theme.accent, "In use");
-                }
-                if chosen.is_some() && fetching.is_none() {
-                    licence = widgets::button(ui, &theme, Kind::Plain, "Licence").clicked();
-                }
-            });
-            let note = format!(
-                "Runs the decision model on it, through {GPU_WAY}. How much quicker that is depends on the card."
-            );
-            g.row("Use the graphics card", &note, |ui| {
-                let mut on = gpu;
-                if widgets::toggle(ui, &theme, &mut on, "Use the graphics card").changed() {
-                    card = Some(on);
-                }
-            });
-        });
-        if let Some(one) = picked
-            && Some(one) != chosen
-        {
-            self.set(&["router", "model"], Change::Text(one.name().into()));
-        }
-        if let Some(decider) = chosen {
-            if download {
-                self.start_fetch(Fetch {
-                    what: Item::Decider(decider),
-                    gpu,
-                });
-            }
-            if licence {
-                self.open_page(decider.licence_url());
-            }
-        }
-        if let Some(on) = card {
-            self.set(&["router", "gpu"], Change::Flag(on));
-        }
-        if ready && chosen.is_some() && missing > 0 && fetching.is_none() {
-            ui.add_space(12.0);
-            widgets::callout(
-                ui,
-                &theme,
-                Tone::Info,
-                "On the processor for now",
-                "The graphics card takes its own copy of the program that runs the model. Until it is downloaded, the processor does the work.",
-            );
-        }
-    }
-
-    /// The embedder on this computer: which one, downloading it, and the
-    /// graphics card.
-    fn embed_decider(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
-        let theme = self.theme.clone();
-        let gpu = config.router.gpu;
+        widgets::section(ui, &theme, "Commands by sound");
         let embedder = Embedder::named(&config.router.embedder).unwrap_or(Embedder::Clap2Xs);
-        let ready = embed::ready(&config.router);
-        let missing = embed::missing_bytes(embedder, gpu);
+        let missing = embed::missing_bytes(embedder, true);
         let item = Item::Embedder(embedder);
         let fetching = shared
             .fetch
@@ -3634,19 +3025,29 @@ impl Window {
             .filter(|fetching| fetching.what.what == item)
             .map(|fetching| (fetching.done, fetching.total));
         let busy = shared.fetch.is_some();
-        let (mut chosen, mut download, mut licence, mut card) = (None, false, false, None);
+        let (mut chosen, mut download, mut licence) = (None, false, false);
         widgets::group(ui, &theme, |g| {
             let entries: Vec<Entry> = Embedder::ALL
                 .iter()
                 .map(|one| Entry::new(one.title(), one.note(), *one == embedder))
                 .collect();
-            g.row("Model", embedder.note(), |ui| {
-                ui.add_enabled_ui(!busy, |ui| {
-                    chosen =
-                        widgets::dropdown(ui, &theme, "Model", embedder.title(), 240.0, &entries);
-                });
-            });
-            let note = format!("{} {}.", embedder.title(), embedder.licence());
+            g.row(
+                "Embedding model",
+                "Compares the sound of what you said with the commands at hand and starts one when it is close enough, without waiting for the words. Everything else goes to your AI.",
+                |ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        chosen = widgets::dropdown(
+                            ui,
+                            &theme,
+                            "Embedding model",
+                            embedder.title(),
+                            240.0,
+                            &entries,
+                        );
+                    });
+                },
+            );
+            let note = format!("{}. {}.", embedder.note(), capital(embedder.licence()));
             g.row(embedder.title(), &note, |ui| {
                 if let Some((done, total)) = fetching {
                     fetch_progress(ui, &theme, done, total);
@@ -3655,20 +3056,11 @@ impl Window {
                         let label = format!("Download \u{b7} {}", size_label(missing));
                         download = widgets::button(ui, &theme, Kind::Primary, &label).clicked();
                     });
-                } else if config.router.kind == RouterKind::Embed {
-                    widgets::tag(ui, &theme, theme.accent, "In use");
+                } else {
+                    widgets::tag(ui, &theme, theme.accent, "Here");
                 }
                 if fetching.is_none() {
                     licence = widgets::button(ui, &theme, Kind::Plain, "Licence").clicked();
-                }
-            });
-            let note = format!(
-                "Runs the decision model on it, through {GPU_WAY}. How much quicker that is depends on the card."
-            );
-            g.row("Use the graphics card", &note, |ui| {
-                let mut on = gpu;
-                if widgets::toggle(ui, &theme, &mut on, "Use the graphics card").changed() {
-                    card = Some(on);
                 }
             });
         });
@@ -3678,22 +3070,22 @@ impl Window {
             self.set(&["router", "embedder"], Change::Text(one.name().into()));
         }
         if download {
-            self.start_fetch(Fetch { what: item, gpu });
+            self.start_fetch(Fetch {
+                what: item,
+                gpu: true,
+            });
         }
         if licence {
             self.open_page(embedder.licence_url());
         }
-        if let Some(on) = card {
-            self.set(&["router", "gpu"], Change::Flag(on));
-        }
-        if ready && missing > 0 && fetching.is_none() {
+        if missing > 0 && fetching.is_none() {
             ui.add_space(12.0);
             widgets::callout(
                 ui,
                 &theme,
                 Tone::Info,
-                "On the processor for now",
-                "The graphics card takes its own copy of the program that runs the model. Until it is downloaded, the processor does the work.",
+                "Downloaded when it is needed",
+                "Gesit fetches it the first time you speak. Until it is here, your AI decides about everything you say.",
             );
         }
     }
@@ -3761,7 +3153,7 @@ impl Window {
             }
             _ => return false,
         }
-        self.typing = [Typing::No; 2];
+        self.typing = Typing::No;
         true
     }
 
@@ -3843,101 +3235,15 @@ impl Window {
     }
 
     /// The second model: the one for what has to be quick.
-    fn quick_model(&mut self, ui: &mut Ui, config: &Config) {
-        let theme = self.theme.clone();
-        widgets::section(ui, &theme, "Quick model");
-        let quick = config.quick_provider.as_deref();
-        // None: nothing picked. Some(None): the same model as above.
-        let mut picked: Option<Option<String>> = None;
-        widgets::group(ui, &theme, |g| {
-            let same = quick.is_none();
-            let tag = same.then_some(("In use", theme.accent));
-            let note = "Captions, what Assist shows and the notes are worded by the model above. Fine when that one answers fast.";
-            if g.choice(same, true, "The same model", note, tag).clicked() && !same {
-                picked = Some(None);
-            }
-            for (name, provider) in &config.providers {
-                if *name == config.provider {
-                    continue;
-                }
-                let active = quick == Some(name.as_str());
-                let tag = active.then_some(("In use", theme.accent));
-                if g.choice(active, true, name, &describe(provider), tag)
-                    .clicked()
-                    && !active
-                {
-                    picked = Some(Some(name.clone()));
-                }
-            }
-            if let Some(name) = quick.filter(|name| *name != config.provider)
-                && let Some(provider) = config.providers.get(name)
-                && !matches!(provider, ProviderConfig::Command { .. })
-            {
-                self.model_row(g, name, provider, Slot::Quick);
-            }
-        });
-        match picked {
-            Some(Some(name)) => self.set(&["quick_provider"], Change::Text(name)),
-            Some(None) => self.set(&["quick_provider"], Change::Remove),
-            None => {}
-        }
-
-        // The quickest way to a second model: the small Claude, reached
-        // the same way as the one in use.
-        let kind = match config.active_provider() {
-            ProviderConfig::Anthropic { .. } => Some("anthropic"),
-            ProviderConfig::ClaudeCode { .. } => Some("claude-code"),
-            _ => None,
-        };
-        if let Some(kind) = kind
-            && !config.providers.contains_key(QUICK_NAME)
-        {
-            ui.add_space(8.0);
-            widgets::group(ui, &theme, |g| {
-                g.row(
-                    "Add a fast one",
-                    &format!(
-                        "Adds a provider called {QUICK_NAME}: {QUICK_MODEL}, reached the way {} is, and uses it for what has to be quick.",
-                        config.provider
-                    ),
-                    |ui| {
-                        if widgets::button(ui, &theme, Kind::Primary, "Add and use").clicked() {
-                            self.save(
-                                &[
-                                    (
-                                        &["providers", QUICK_NAME, "kind"],
-                                        Change::Text(kind.into()),
-                                    ),
-                                    (
-                                        &["providers", QUICK_NAME, "model"],
-                                        Change::Text(QUICK_MODEL.into()),
-                                    ),
-                                    (&["quick_provider"], Change::Text(QUICK_NAME.into())),
-                                ],
-                                true,
-                            );
-                        }
-                    },
-                );
-            });
-        }
-    }
-
     /// The model of a provider: chosen from what it offers, or typed.
-    fn model_row(&mut self, g: &mut Group<'_>, name: &str, provider: &ProviderConfig, slot: Slot) {
+    fn model_row(&mut self, g: &mut Group<'_>, name: &str, provider: &ProviderConfig) {
         let theme = self.theme.clone();
         let (current, optional) = model_of(provider);
         let listing = self.listing(provider);
-        let (title, about) = match slot {
-            Slot::Main => ("Model", "What the provider offers."),
-            Slot::Quick => (
-                "Its model",
-                "A small, fast one words a reply in about a second.",
-            ),
-        };
+        let (title, about) = ("Model", "What the provider offers.");
         let choices = model_entries(&listing, current, optional);
         let entries: Vec<Entry> = choices.iter().map(|(_, entry)| entry.clone()).collect();
-        let typing = self.typing[slot as usize];
+        let typing = self.typing;
         let shown = if typing == Typing::No {
             entries
                 .iter()
@@ -3953,54 +3259,43 @@ impl Window {
         let path = ["providers", name, "model"];
         match picked.map(|index| choices[index].0.clone()) {
             Some(Pick::Other) => {
-                self.typing[slot as usize] = Typing::Begins;
-                *self.model_field(slot) = current.to_string();
+                self.typing = Typing::Begins;
+                self.form.model = current.to_string();
             }
             Some(Pick::Own) => {
-                self.typing[slot as usize] = Typing::No;
+                self.typing = Typing::No;
                 if !current.is_empty() {
                     self.set(&path, Change::Remove);
                 }
             }
             Some(Pick::Id(id)) => {
-                self.typing[slot as usize] = Typing::No;
+                self.typing = Typing::No;
                 if id != current {
                     self.set(&path, Change::Text(id));
                 }
             }
             Some(Pick::Nothing) | None => {}
         }
-        let typing = self.typing[slot as usize];
+        let typing = self.typing;
         if typing == Typing::No {
             return;
         }
-        let title = match slot {
-            Slot::Main => "Model ID",
-            Slot::Quick => "Its model ID",
-        };
-        g.row(title, "As the provider writes it.", |ui| {
-            let field = widgets::field(ui, self.model_field(slot), "", 230.0);
+        g.row("Model ID", "As the provider writes it.", |ui| {
+            let field = widgets::field(ui, &mut self.form.model, "", 230.0);
             if typing == Typing::Begins {
                 field.request_focus();
-                self.typing[slot as usize] = Typing::Yes;
+                self.typing = Typing::Yes;
                 return;
             }
             if !field.lost_focus() {
                 return;
             }
-            self.typing[slot as usize] = Typing::No;
-            let wanted = self.model_field(slot).trim().to_string();
+            self.typing = Typing::No;
+            let wanted = self.form.model.trim().to_string();
             if !wanted.is_empty() && wanted != current {
                 self.set(&path, Change::Text(wanted));
             }
         });
-    }
-
-    fn model_field(&mut self, slot: Slot) -> &mut String {
-        match slot {
-            Slot::Main => &mut self.form.model,
-            Slot::Quick => &mut self.form.quick_model,
-        }
     }
 
     fn effort_row(
@@ -4361,9 +3656,6 @@ pub fn run(start_error: Option<String>, pictures: Option<PathBuf>) -> Result<()>
                 window.shared.lock().unwrap().start_error = error;
             }
             if window.pictures.is_some() {
-                // A strong computer that does not exist, so that the larger
-                // models can be pictured on one that cannot run them.
-                window.machine = Machine::pictured();
                 let (found, connected) = pictured_browsers();
                 let mut shared = window.shared.lock().unwrap();
                 shared.browsers = Some(Arc::new(found));
@@ -4381,35 +3673,6 @@ pub fn run(start_error: Option<String>, pictures: Option<PathBuf>) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_graphics_card_switch_is_live_where_the_engine_can_use_it() {
-        assert!(gpu_note(Engine::Qwen).0 && gpu_note(Engine::Parakeet).0);
-        assert!(gpu_note(Engine::Parakeet).1.contains(GPU_WAY));
-        assert!(gpu_note(Engine::FunAsr).0 && !gpu_note(Engine::System).0);
-        assert!(!gpu_note(Engine::Endpoint).0);
-        assert!(gpu_note(Engine::Large).0);
-    }
-
-    #[test]
-    fn the_language_list_reads_and_switches() {
-        let codes = |list: &str| config::languages(list);
-        assert_eq!(language_summary(&codes("")), "Any language");
-        assert_eq!(language_summary(&codes("id")), "Indonesian");
-        assert_eq!(language_summary(&codes("en,id")), "English, Indonesian");
-        assert_eq!(language_summary(&codes("en,id,jv")), "English and 2 more");
-        // A code with no name here is shown as it is written.
-        assert_eq!(language_summary(&codes("jv")), "jv");
-
-        assert_eq!(toggle_language(&codes(""), "en"), "en");
-        assert_eq!(toggle_language(&codes("en"), "id"), "en,id");
-        assert_eq!(toggle_language(&codes("en,id"), "en"), "id");
-        assert_eq!(toggle_language(&codes("id"), "id"), "");
-        for (code, _) in LANGUAGES {
-            assert!(!code.is_empty());
-            assert_eq!(config::languages(code), [*code]);
-        }
-    }
 
     fn running(activity: &str) -> Shared {
         Shared {
@@ -4510,8 +3773,6 @@ mod tests {
         let form = Form::of(&config);
         assert_eq!(form.model, "");
         assert_eq!(form.wake_word, "computer");
-        assert_eq!(form.endpoint, "http://127.0.0.1:9000/v1");
-        assert_eq!(form.endpoint_model, "whisper-1");
         assert_eq!(form.threshold, 0.015);
     }
 
@@ -4528,34 +3789,16 @@ mod tests {
     }
 
     #[test]
-    fn every_engine_the_config_knows_is_offered() {
-        let strong = Machine::pictured();
-        for engine in [
-            Engine::Parakeet,
-            Engine::Qwen,
-            Engine::FunAsr,
-            Engine::Endpoint,
-            Engine::Large,
-        ] {
-            assert!(engines(&strong).any(|(offered, ..)| *offered == engine));
-        }
+    fn parakeet_and_the_systems_own_are_offered() {
         // The one Gesit starts with is the first, and the system's own is
         // there only where there is one.
         assert_eq!(
             ENGINES[0].0,
             Config::parse(config::EXAMPLE).unwrap().voice.engine()
         );
-        let system = engines(&strong).any(|(engine, ..)| *engine == Engine::System);
+        assert!(engines().any(|(engine, ..)| *engine == Engine::Parakeet));
+        let system = engines().any(|(engine, ..)| *engine == Engine::System);
         assert_eq!(system, !cfg!(target_os = "linux"));
-        // A computer the larger models do not fit is not shown them at all.
-        let mut weak = strong;
-        weak.cards = vec![hardware::Card::new("Intel(R) Iris(R) Xe Graphics", None)];
-        assert!(!engines(&weak).any(|(engine, ..)| *engine == Engine::Large));
-        assert_eq!(
-            engines(&weak).count() + 1,
-            engines(&Machine::pictured()).count()
-        );
-        assert!(LANGUAGES.iter().any(|(code, _)| *code == "id"));
     }
 
     fn apps(installed: &[&str]) -> Vec<catalog::Seen> {

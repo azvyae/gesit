@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use crate::actions::{Action, shorten};
 use crate::agent::{self, AbortOnDrop, Ctx, Event, Gate, TaskInput, screen_list};
 use crate::calls::{self, Work};
-use crate::config::{Autonomy, Config, Pace};
+use crate::config::{Autonomy, Config};
 use crate::crossing::{Crossing, Step};
 use crate::desktop::Desktop;
 use crate::echo::{Cleaner, Reference};
@@ -81,8 +81,6 @@ enum Fate {
     NotCalled,
     Nothing,
     Echo,
-    /// The router took it for talk that is not for Gesit.
-    Ignored,
     Short,
     Failed,
 }
@@ -152,7 +150,6 @@ fn heard_line(ms: u64, fate: Fate) -> String {
         Fate::NotCalled => "not addressed to Gesit",
         Fate::Nothing => "nothing recognised",
         Fate::Echo => "echo of the computer",
-        Fate::Ignored => "dropped by the router as talk not meant for Gesit",
         Fate::Short => "too short",
         Fate::Failed => "speech to text failed",
     };
@@ -305,8 +302,6 @@ enum Settled {
     Talk(String),
     /// The answer to the question of an AI app, if it ends there.
     Answer(String),
-    /// The router took it for talk that is not for Gesit.
-    Ignored(String),
     /// A request that has to wait for the running one.
     Request(Wish),
     /// The router made it out to be this command: done once it is known that
@@ -319,16 +314,11 @@ enum Settled {
 #[derive(Debug, Clone, PartialEq)]
 struct Wish {
     text: String,
-    /// The router took it for a text to be written.
-    writing: bool,
 }
 
 impl Wish {
     fn new(text: String) -> Self {
-        Self {
-            text,
-            writing: false,
-        }
+        Self { text }
     }
 
     fn is_empty(&self) -> bool {
@@ -462,8 +452,7 @@ pub struct Daemon {
     /// Code is being written for what was heard, and more was heard since.
     coding: AtomicBool,
     code_again: AtomicBool,
-    /// Wait for shorter silences before what was said counts as said.
-    fast: AtomicBool,
+
     /// The last help failed: said once in the log, not for every line.
     help_failed: AtomicBool,
     /// What was asked for by voice while a request was running, oldest
@@ -632,7 +621,7 @@ pub async fn run() -> Result<()> {
         tokio::spawn(async move { ctx.provider.prewarm(SYSTEM).await });
     }
     tell_of_retired_engine(&daemon.ctx.config.voice);
-    tell_of_unfit_models(&daemon.ctx.config);
+
     tell_of_cloud_ended(&daemon.ctx.config);
     daemon.write_device();
     // A speech server left by the Gesit before this one is used again when
@@ -643,11 +632,8 @@ pub async fn run() -> Result<()> {
             log!("stopped a speech server that was left running");
         }
     }
-    // The router's server is never left for the next Gesit, so one that runs
-    // now is of a Gesit that was killed.
-    if route::reap() {
-        log!("stopped a router's server that was left running");
-    }
+    // The embedder's server is never left for the next Gesit, so one that
+    // runs now is of a Gesit that was killed.
     if crate::embed::reap() {
         log!("stopped an embedder's server that was left running");
     }
@@ -718,7 +704,6 @@ pub async fn run() -> Result<()> {
     ctx.pad.unplug();
     daemon.router.lock().unwrap().take();
     // Also when something still holds it, or it was only starting.
-    route::reap();
     crate::embed::reap();
     // Gone before a new process is started, which wants the same address.
     drop(listener);
@@ -770,7 +755,7 @@ impl Daemon {
         to_translate: UnboundedSender<String>,
     ) -> Self {
         let ears = Ears::new(&ctx.config.hearing);
-        let fast = ctx.config.voice.pace == Pace::Fast;
+
         let board = Board {
             transcript: ctx.config.hearing.transcript,
             replies: ctx.config.hearing.reply,
@@ -814,7 +799,7 @@ impl Daemon {
             about: Mutex::new(String::new()),
             coding: AtomicBool::new(false),
             code_again: AtomicBool::new(false),
-            fast: AtomicBool::new(fast),
+
             help_failed: AtomicBool::new(false),
             waiting: Mutex::new(VecDeque::new()),
             turn: tokio::sync::Mutex::new(()),
@@ -1010,14 +995,6 @@ impl Daemon {
                 }
                 .to_string()
             }
-            Control::Pace(pace) => {
-                self.fast.store(pace == Pace::Fast, Ordering::Relaxed);
-                match pace {
-                    Pace::Fast => "Listening faster.",
-                    Pace::Normal => "Listening at the normal pace.",
-                }
-                .to_string()
-            }
         };
         self.sync_ears();
         if announce && !self.overlay.say(Scene::Hint, Caption::new(said.as_str())) {
@@ -1110,9 +1087,8 @@ impl Daemon {
         if let Some(scribe) = &*held {
             return Ok(scribe.clone());
         }
-        // The quick model, where one is named: wording a reply must not
-        // wait for a model that thinks long.
-        let provider = Provider::new(self.ctx.config.quick_provider(), self.http.clone())?;
+        // The one provider does everything, in a session of its own.
+        let provider = Provider::new(self.ctx.config.active_provider(), self.http.clone())?;
         let scribe = Arc::new(Scribe::new(provider));
         *held = Some(scribe.clone());
         Ok(scribe)
@@ -1399,8 +1375,9 @@ impl Daemon {
         self.code_turn.store(0, Ordering::Relaxed);
         self.coding.store(false, Ordering::Relaxed);
         self.code_again.store(false, Ordering::Relaxed);
-        // The quick model is started now, so the first help does not wait
-        // for it. The one for code is started when there is code to write.
+        // The session that words help is started now, so the first help
+        // does not wait for it. The one for code is started when there is
+        // code to write.
         let daemon = self.clone();
         tokio::spawn(async move {
             let about = daemon.about.lock().unwrap().clone();
@@ -1528,7 +1505,7 @@ impl Daemon {
     fn languages(&self) -> (String, String) {
         let language = self.board.lock().unwrap().language.clone();
         let translate = self.ears.lock().unwrap().translate.clone();
-        let own = hearing::own_language(&translate, &self.ctx.config.voice.language, &language);
+        let own = hearing::own_language(&translate, &language);
         (language, own)
     }
 
@@ -1620,9 +1597,9 @@ impl Daemon {
         });
     }
 
-    /// Helps with what was said last, or with what the user `typed`. The quick
-    /// model says what fits; code is worked out by the one that does
-    /// everything. `asked`: it was clicked or typed, so it does not wait for a
+    /// Helps with what was said last, or with what the user `typed`. The
+    /// scribe says what fits; code is worked out by the coach, in a session
+    /// of its own. `asked`: it was clicked or typed, so it does not wait for a
     /// pause and says so when there is nothing to help with.
     fn help(self: &Arc<Self>, want: Want, typed: String, asked: bool) {
         if want == Want::Code {
@@ -1798,7 +1775,6 @@ impl Daemon {
                 attachments: Vec::new(),
                 use_screen: true,
                 spoken: false,
-                writing: false,
             };
             self.start_task(input, Gate::Go, None).await;
             return Reply::Done("on it".into());
@@ -2717,12 +2693,11 @@ impl Daemon {
                             speaking = vad.in_speech();
                         }
                         if !vad.in_speech() {
+                            // Gesit always listens the quick way.
                             vad.set_manner(if daemon.ctx.live().is_some() {
                                 Manner::Words
-                            } else if daemon.fast.load(Ordering::Relaxed) {
-                                Manner::Fast
                             } else {
-                                Manner::Settings
+                                Manner::Fast
                             });
                         }
                         let event = senses.feed(&mut vad, &frame).await;
@@ -2994,10 +2969,6 @@ impl Daemon {
                                         let fate = self.take_request(wish).await;
                                         tell(length.ms, fate);
                                     }
-                                    Some(Settled::Ignored(text)) => {
-                                        self.overheard(&text);
-                                        tell(length.ms, Fate::Ignored);
-                                    }
                                     Some(Settled::Direct(command, Some(wish))) => {
                                         let fate = self.take_direct(&command, wish, length).await;
                                         tell(length.ms, fate);
@@ -3251,7 +3222,6 @@ impl Daemon {
                         // Taken or kept above.
                         Some(
                             Settled::Told
-                            | Settled::Ignored(_)
                             | Settled::Request(_)
                             | Settled::Answer(_)
                             | Settled::Direct(..),
@@ -3280,8 +3250,7 @@ impl Daemon {
                         // The user went on speaking: more than this was said.
                         continue;
                     }
-                    let writing = route == Route::Write;
-                    let wish = text.map(|text| Wish { text, writing });
+                    let wish = text.map(|text| Wish { text });
                     if let Some(said) = ended {
                         let of = said.length;
                         let fate = match (route, wish) {
@@ -3305,17 +3274,10 @@ impl Daemon {
                                 Fate::Nothing
                             }
                             (_, None) => Fate::Nothing,
-                            (Route::Ignore, Some(wish)) => {
-                                self.rest_bar();
-                                self.overheard(&wish.text);
-                                Fate::Ignored
-                            }
                             (Route::Direct(command), Some(wish)) => {
                                 self.take_direct(&command, wish, of).await
                             }
-                            (Route::Write | Route::Think, Some(wish)) => {
-                                self.take_request(wish).await
-                            }
+                            (Route::Think, Some(wish)) => self.take_request(wish).await,
                         };
                         tell(of.ms, fate);
                     } else {
@@ -3324,11 +3286,7 @@ impl Daemon {
                         settled = match (route, wish) {
                             (Route::Direct(command), wish) => Some(Settled::Direct(command, wish)),
                             (_, None) => None,
-                            (Route::Ignore, Some(wish)) => {
-                                self.rest_bar();
-                                Some(Settled::Ignored(wish.text))
-                            }
-                            (Route::Write | Route::Think, Some(wish)) => {
+                            (Route::Think, Some(wish)) => {
                                 match self.guess(wish).await {
                                     Ok(started) => {
                                         speculative = Some(started);
@@ -3525,11 +3483,11 @@ impl Daemon {
 
     // --- The router ---------------------------------------------------------
 
-    /// Gets the router ready, where the settings ask for one. What is said
-    /// meanwhile goes to the model.
+    /// Gets the embedder ready, downloading it first where it is not here
+    /// yet. What is said meanwhile, and whenever it fails, goes to the
+    /// user's AI.
     fn start_router(self: &Arc<Self>) {
-        let off = self.ctx.config.router.kind == crate::config::RouterKind::Off;
-        if off || self.router_started.swap(true, Ordering::Relaxed) {
+        if self.router_started.swap(true, Ordering::Relaxed) {
             return;
         }
         let daemon = self.clone();
@@ -3537,11 +3495,11 @@ impl Daemon {
             let config = &daemon.ctx.config;
             match route::open(&config.router, &daemon.http).await {
                 Ok(router) => {
-                    log!("the router is ready");
-                    *daemon.router.lock().unwrap() = router;
+                    log!("the embedder is ready");
+                    *daemon.router.lock().unwrap() = Some(router);
                 }
                 Err(e) => {
-                    log!("no router, so the model decides: {e:#}");
+                    log!("no embedder, so the user's AI decides: {e:#}");
                     // Listening anew tries again.
                     daemon.router_started.store(false, Ordering::Relaxed);
                 }
@@ -3635,16 +3593,6 @@ impl Daemon {
             state.audio = made.await.ok();
         }
         state
-    }
-
-    /// Keeps talk that the router found not to be for Gesit, so that a later
-    /// request can ask about it.
-    fn overheard(self: &Arc<Self>, text: &str) {
-        if self.ctx.in_meeting.load(Ordering::Relaxed) {
-            self.on_heard(Who::Mic, text);
-        } else {
-            self.ctx.heard.lock().unwrap().push(Who::Mic, text);
-        }
     }
 
     /// Carries out a command the router named, like any live command and with
@@ -3871,7 +3819,6 @@ impl Daemon {
             attachments,
             use_screen: screen,
             spoken: false,
-            writing: false,
         })
     }
 
@@ -3989,44 +3936,8 @@ fn tell_of_retired_engine(voice: &crate::config::Voice) {
     if first_time(&crate::config::state_dir().join("told-engine-retired"), was) {
         notify(
             "Gesit hears you with another engine now",
-            &stt::retired_note(voice, was),
+            &stt::retired_note(was),
         );
-    }
-}
-
-/// A larger model the settings name that this computer cannot run: the
-/// default of its kind runs instead, and the user is told once for each.
-fn tell_of_unfit_models(config: &Config) {
-    let unfit = &config.unfit;
-    if let Some(why) = &unfit.voice {
-        log!("the settings name a speech model this computer cannot run: using Parakeet");
-        let key = format!("voice {}", config.voice.large_model.key());
-        if first_time(&crate::config::state_dir().join("told-voice-unfit"), &key) {
-            notify(
-                "Gesit hears you with Parakeet",
-                &format!(
-                    "{why} Parakeet listens instead. You can choose another engine in the settings, under Voice."
-                ),
-            );
-        }
-    }
-    if let Some(why) = unfit
-        .router
-        .as_ref()
-        .filter(|_| config.router.kind == crate::config::RouterKind::Local)
-    {
-        log!("the settings name a decision model this computer cannot run: using d1-omni-600M");
-        if first_time(
-            &crate::config::state_dir().join("told-router-unfit"),
-            "router",
-        ) {
-            notify(
-                "Gesit decides with d1-omni-600M",
-                &format!(
-                    "{why} d1-omni-600M decides instead. You can choose another on the Model page of the settings."
-                ),
-            );
-        }
     }
 }
 
@@ -4079,7 +3990,6 @@ fn spoken(wish: Wish) -> TaskInput {
         attachments: Vec::new(),
         use_screen: true,
         spoken: true,
-        writing: wish.writing,
     }
 }
 
@@ -4180,7 +4090,6 @@ mod tests {
             "heard 0.8 s: sent to the model"
         );
         assert_eq!(heard_line(40, Fate::Short), "heard 0.0 s: too short");
-        assert!(heard_line(900, Fate::Ignored).contains("dropped by the router"));
         assert_eq!(
             heard_line(1100, Fate::Waiting),
             "heard 1.1 s: waiting behind the running request"

@@ -91,8 +91,6 @@ pub struct TaskInput {
     pub use_screen: bool,
     /// The request was heard through the microphone, not typed.
     pub spoken: bool,
-    /// The router took it for a text to be written.
-    pub writing: bool,
 }
 
 /// What a request is told with besides the request, in two parts.
@@ -129,15 +127,10 @@ pub fn system_note(os: &str, desktop: Option<&str>) -> String {
 /// How a request is put to the model. A spoken one is marked, because what
 /// a microphone picks up may be misheard or not meant for Gesit at all.
 pub fn request_text(input: &TaskInput) -> String {
-    let text = if input.spoken {
+    if input.spoken {
         format!("Heard through the microphone: \"{}\"", input.text)
     } else {
         input.text.clone()
-    };
-    if input.writing {
-        format!("This is a writing job: what counts is the text the user gets.\n{text}")
-    } else {
-        text
     }
 }
 
@@ -602,7 +595,7 @@ impl Ctx {
     }
 
     /// What the model is told before a request about who it works for and
-    /// on what: its name, the user's languages, what it remembers, what
+    /// on what: its name, what it remembers, what
     /// other assistants remember, and what is on the computer. `front` and
     /// `view` are what is on the screen now.
     pub async fn knowledge(
@@ -615,13 +608,6 @@ impl Ctx {
         tokio::task::spawn_blocking(move || {
             let config = &ctx.config;
             let mut steady = format!("You are called {}.\n", config.app.name.trim());
-            let languages = config.voice.languages();
-            if languages.len() > 1 {
-                steady.push_str(&format!(
-                    "The user speaks these languages, often several in one sentence: {}. Answer in the language they used.\n",
-                    languages.join(", ")
-                ));
-            }
             steady.push_str(&ctx.world.note());
             let mut text = ctx.world.time_note();
             if ctx.companions.browser().is_some() {
@@ -2271,7 +2257,6 @@ pub(crate) mod tests {
                 attachments: vec![],
                 use_screen: true,
                 spoken: false,
-                writing: false,
             };
             let handle = tokio::spawn(async move {
                 let mut tally = Tally::new();
@@ -2499,7 +2484,6 @@ pub(crate) mod tests {
             attachments: vec![],
             use_screen: true,
             spoken: true,
-            writing: false,
         };
         let (hands, mut tally) = (Some(&*rig1.hands), Tally::new());
         let result = run_inner(&rig1.ctx, 1, input, hands, gate_rx, &events, &mut tally).await;
@@ -2609,7 +2593,6 @@ pub(crate) mod tests {
             attachments: vec![],
             use_screen: true,
             spoken: true,
-            writing: false,
         };
         assert_eq!(
             request_text(&input),
@@ -2617,10 +2600,6 @@ pub(crate) mod tests {
         );
         input.spoken = false;
         assert_eq!(request_text(&input), "open the browser");
-        input.writing = true;
-        let text = request_text(&input);
-        assert!(text.starts_with("This is a writing job"), "{text}");
-        assert!(text.ends_with("\nopen the browser"), "{text}");
     }
 
     #[test]
@@ -2650,7 +2629,6 @@ pub(crate) mod tests {
                     attachments: vec![],
                     use_screen: true,
                     spoken: true,
-                    writing: false,
                 };
                 let frame = Frame {
                     seq: 1,
@@ -2710,7 +2688,6 @@ pub(crate) mod tests {
             attachments: vec![],
             use_screen: true,
             spoken: false,
-            writing: false,
         };
         let steady = |changing: &str, recent: &str| {
             let knowledge = Knowledge {
@@ -2846,7 +2823,6 @@ pub(crate) mod tests {
                 attachments: vec![],
                 use_screen: true,
                 spoken: false,
-                writing: false,
             };
             let handle = tokio::spawn(async move {
                 let Provider::Harness(harness) = &ctx.provider else {
@@ -3695,7 +3671,6 @@ pub(crate) mod tests {
                 attachments: vec![],
                 use_screen: true,
                 spoken: false,
-                writing: false,
             };
             run(self.ctx.clone(), input, gate, mpsc::unbounded_channel().0).await;
         }
