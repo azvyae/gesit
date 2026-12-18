@@ -616,6 +616,9 @@ pub async fn run() -> Result<()> {
     if route::reap() {
         log!("stopped a router's server that was left running");
     }
+    if crate::embed::reap() {
+        log!("stopped an embedder's server that was left running");
+    }
     daemon
         .wants_listening
         .store(daemon.ctx.config.voice.listen_on_start, Ordering::Relaxed);
@@ -684,6 +687,7 @@ pub async fn run() -> Result<()> {
     daemon.router.lock().unwrap().take();
     // Also when something still holds it, or it was only starting.
     route::reap();
+    crate::embed::reap();
     // Gone before a new process is started, which wants the same address.
     drop(listener);
     if !restarting {

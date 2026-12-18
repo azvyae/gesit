@@ -57,6 +57,7 @@ mod desktop;
 mod desktop;
 mod echo;
 mod edit;
+mod embed;
 mod frames;
 mod front;
 mod funasr;
@@ -169,6 +170,13 @@ Usage:
                             off until router.kind = \"local\"): d1-omni-600M by
                             Liquid AI, 410 MB, LFM Open License v1.0
                             (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE)
+  gesit setup --embedder [name]
+                            download the embedder that matches the sound of what
+                            was said to the commands at hand (experimental, off
+                            until router.kind = \"embed\"): clap2-xxs, clap2-xs,
+                            clap2-small, clap2-medium (by LAION, with clap.cpp)
+                            or embeddinggemma-2 (by Google, with llama.cpp);
+                            without a name, the one in the settings
   gesit setup --mcp [app]   say how Gesit is registered in your AI app: claude,
                             codex, opencode, antigravity, t3code, amp, herdr or
                             other; without a name, in all of them. It only says
@@ -204,6 +212,10 @@ Usage:
   gesit route \"<text>\" [--app <title>] [--commands a,b,c]
                             what the local router would do with something said,
                             and how long it takes to decide; nothing is done
+  gesit route --sound <file.wav> --commands a,b,c
+                            the same for the embedder of the settings, on a
+                            recording: the two nearest commands, how near, what
+                            it would do and how long it took; nothing is done
 ";
 
 /// What the command line asked for.
@@ -232,6 +244,8 @@ enum Command {
     SetupPad,
     /// Downloads the local router's model.
     SetupRouter,
+    /// Downloads an embedder, or the one in the settings.
+    SetupEmbedder(Option<embed::Embedder>),
     /// Says how an AI app is told about `gesit mcp`.
     SetupMcp(Option<String>),
     /// Connects a browser and says how the companion is loaded.
@@ -242,6 +256,11 @@ enum Command {
     BrowserHost,
     /// Asks the local router about something said, and does nothing.
     Route(route::RouteState),
+    /// Asks the embedder about a recording, and does nothing.
+    RouteSound {
+        file: String,
+        state: route::RouteState,
+    },
     /// Says what the user wants help with, and turns Assist on.
     Assist {
         about: String,
@@ -375,6 +394,11 @@ fn parse_args(args: &[String]) -> Result<Command> {
         // By itself: it only says something and changes nothing.
         "setup" if rest == ["--pad"] => Ok(Command::SetupPad),
         "setup" if rest == ["--router"] => Ok(Command::SetupRouter),
+        "setup" if rest.first().is_some_and(|flag| flag == "--embedder") => match rest {
+            [_] => Ok(Command::SetupEmbedder(None)),
+            [_, name] => Ok(Command::SetupEmbedder(Some(embed::Embedder::named(name)?))),
+            _ => bail!("setup --embedder takes one name at most"),
+        },
         "setup" if rest.first().is_some_and(|flag| flag == "--mcp") => {
             let name = rest[1..].join(" ");
             Ok(Command::SetupMcp((!name.is_empty()).then_some(name)))
@@ -387,10 +411,13 @@ fn parse_args(args: &[String]) -> Result<Command> {
         "browser-host" => Ok(Command::BrowserHost),
         "route" => {
             let mut state = route::RouteState::default();
-            let mut words = Vec::new();
+            let (mut words, mut sound) = (Vec::new(), None);
             let mut rest = rest.iter();
             while let Some(arg) = rest.next() {
                 match arg.as_str() {
+                    "--sound" => {
+                        sound = Some(rest.next().context("--sound needs a WAV file")?.clone());
+                    }
                     "--app" => {
                         state.app =
                             Some(rest.next().context("--app needs a window title")?.clone());
@@ -410,6 +437,14 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 }
             }
             state.transcript = words.join(" ");
+            if let Some(file) = sound {
+                if state.commands.is_empty() {
+                    bail!(
+                        "route --sound needs the commands, e.g. --commands \"new tab,close tab\""
+                    );
+                }
+                return Ok(Command::RouteSound { file, state });
+            }
             if state.transcript.trim().is_empty() {
                 bail!("route what? e.g. gesit route \"go left\" --commands left,right");
             }
@@ -426,7 +461,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
                     "--qwen-1.7b" => engine = Some(stt::Download::Qwen(config::QwenSize::Large)),
                     "--fun-asr" => engine = Some(stt::Download::FunAsr),
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b or --fun-asr, or --pad, --router, --mcp or --browser by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b or --fun-asr, or --pad, --router, --embedder, --mcp or --browser by itself, not \"{other}\""
                     ),
                 }
             }
@@ -849,11 +884,13 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::SetupPad => println!("{}", setup::pad_steps()),
         Command::SetupRouter => setup::fetch_router()?,
+        Command::SetupEmbedder(embedder) => setup::fetch_embedder(embedder)?,
         Command::SetupMcp(app) => println!("{}", connect::mcp_steps(app.as_deref())?),
         Command::SetupBrowser(browser) => println!("{}", connect::set_up_browser(browser)?),
         Command::Mcp => mcp::serve()?,
         Command::BrowserHost => browser_host::serve()?,
         Command::Route(state) => route::command(&state)?,
+        Command::RouteSound { file, state } => embed::command(std::path::Path::new(&file), state)?,
         Command::Cloud(wanted) => link::command(wanted)?,
         Command::Launch { background } => launch(background)?,
         Command::Settings { pictures } => {
@@ -1116,6 +1153,15 @@ mod tests {
             parse_args(&args("setup --router")).unwrap(),
             Command::SetupRouter
         );
+        assert_eq!(
+            parse_args(&args("setup --embedder")).unwrap(),
+            Command::SetupEmbedder(None)
+        );
+        assert_eq!(
+            parse_args(&args("setup --embedder clap2-small")).unwrap(),
+            Command::SetupEmbedder(Some(embed::Embedder::Clap2Small))
+        );
+        assert!(parse_args(&args("setup --embedder clap3")).is_err());
     }
 
     #[test]
@@ -1159,6 +1205,18 @@ mod tests {
         assert!(parse_args(&args("route")).is_err());
         assert!(parse_args(&args("route --app")).is_err());
         assert!(parse_args(&args("route left --loud")).is_err());
+        assert_eq!(
+            parse_args(&args("route --sound a.wav --commands new,close")).unwrap(),
+            Command::RouteSound {
+                file: "a.wav".into(),
+                state: route::RouteState {
+                    commands: vec!["new".into(), "close".into()],
+                    ..route::RouteState::default()
+                }
+            }
+        );
+        assert!(parse_args(&args("route --sound a.wav")).is_err());
+        assert!(parse_args(&args("route --sound")).is_err());
     }
 
     #[test]

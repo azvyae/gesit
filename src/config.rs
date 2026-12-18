@@ -609,6 +609,9 @@ pub enum RouterKind {
     /// Gesit Cloud's, for a computer that is linked to it. It hears the
     /// recording itself.
     Remote,
+    /// An embedding model on this machine that compares the sound of what
+    /// was said with the commands at hand (`embed.rs`).
+    Embed,
 }
 
 impl RouterKind {
@@ -618,6 +621,7 @@ impl RouterKind {
             RouterKind::Off => "off",
             RouterKind::Local => "local",
             RouterKind::Remote => "remote",
+            RouterKind::Embed => "embed",
         }
     }
 }
@@ -639,8 +643,10 @@ pub struct Routing {
     pub screen: bool,
     /// The local router's model: `d1-omni-600m`, or the path of a `.gguf`.
     pub model: String,
-    /// Run it on the graphics card.
+    /// Run it on the graphics card. The embedder too.
     pub gpu: bool,
+    /// The embedding model of `kind = "embed"`: one of `embed::NAMES`.
+    pub embedder: String,
 }
 
 impl Default for Routing {
@@ -653,6 +659,7 @@ impl Default for Routing {
             screen: false,
             model: crate::route::MODEL_NAME.into(),
             gpu: false,
+            embedder: crate::embed::DEFAULT.into(),
         }
     }
 }
@@ -951,6 +958,7 @@ impl Config {
             bail!("router.timeout_ms and router.cloud_timeout_ms must be at least 1");
         }
         crate::route::model_path(&self.router.model)?;
+        crate::embed::Embedder::named(&self.router.embedder)?;
         if self.voice.speculate_ms >= self.voice.silence_ms {
             bail!("voice.speculate_ms must be shorter than voice.silence_ms");
         }
@@ -1145,10 +1153,19 @@ mod tests {
             "timeout_ms = 0",
             "model = \"gpt\"",
             "kind = \"cloud\"",
+            "embedder = \"clap3\"",
         ] {
             assert!(with(wrong).is_err(), "{wrong}");
         }
         assert!(with("model = \"/models/router.gguf\"").is_ok());
+        assert_eq!(router.embedder, "clap2-xs");
+        let embed = with("kind = \"embed\"\nembedder = \"embeddinggemma-2\"")
+            .unwrap()
+            .router;
+        assert_eq!(embed.kind, RouterKind::Embed);
+        assert_eq!(embed.embedder, "embeddinggemma-2");
+        let message = format!("{:#}", with("embedder = \"clap3\"").unwrap_err());
+        assert!(message.contains("clap2-xxs") && message.contains("embeddinggemma-2"));
     }
 
     #[test]

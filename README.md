@@ -148,7 +148,7 @@ The window that opens with Gesit, also under **Settings…** in the tray menu an
 | Voice | The speech engine and its model, with downloads; the microphone, language, wake word, names to expect, speech level |
 | Assist | Requests or Assist, the panel and whether it stays on top; the language you talk in, what Assist shows by itself, whether the panel shows the conversation; listen to what the computer plays, captions, the language to translate them into |
 | Memory | What Gesit remembers about you and the names it learned, each with a button to drop it and a field to add one; its files about this computer and each application, to open or forget; whether it learns by itself; whether it also reads what Claude Code remembers |
-| Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it; the decision model: none, a small one on this computer with its download and the graphics card, or Gesit Cloud with your credits left and whether it may look at the screen |
+| Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it; the decision model: none, a small one on this computer with its download and the graphics card, one by sound on this computer with its model, download and the graphics card, or Gesit Cloud with your credits left and whether it may look at the screen |
 | Safety | Ask before risky actions, how long to wait for an answer, screen access, the detailed log |
 | About | The settings file and the log, a button that checks for updates, and a check of what Gesit needs on this computer |
 
@@ -286,20 +286,22 @@ Without a wake word Gesit treats everything it hears as meant for it. The model 
 
 ### Decision model (off by default)
 
-Without a wake word, every sentence near the microphone becomes a model call. The router is a smaller model that is asked first and picks one of four: one of the commands at hand (the live commands that are on, or those kept for the window in front), which is done at once; a text to write; something to think about; or talk that was not meant for Gesit, with which nothing is done. Words Gesit knows already never wait for it. It cannot act: a risky command is asked about as always. When it is unsure, slow or broken, your AI decides as it does without one. Choose it on the Model page of the settings, under *Decision model*; in the settings file it is `[router]`. There are two:
+Without a wake word, every sentence near the microphone becomes a model call. The router is a smaller model that is asked first and picks one of four: one of the commands at hand (the live commands that are on, or those kept for the window in front), which is done at once; a text to write; something to think about; or talk that was not meant for Gesit, with which nothing is done. Words Gesit knows already never wait for it. It cannot act: a risky command is asked about as always. When it is unsure, slow or broken, your AI decides as it does without one. Choose it on the Model page of the settings, under *Decision model*; in the settings file it is `[router]`. There are three:
 
 - **`"remote"`, Gesit Cloud's decision model.** It hears the recording itself, at the same moment your computer turns it into text. It costs credits; see [Your own AI does the work](#your-own-ai-does-the-work).
 - **`"local"`, a small model on your own computer.** Experimental. It sees the words only, after they are made out, and never the screen. It starts a command when it is sure of it and leaves everything else, talk that was not for Gesit included, to your AI. The settings have a button to download it and a switch for the graphics card.
+- **`"embed"`, by sound, on your own computer.** Experimental. An embedding model compares the sound of what was said with the commands at hand and starts one when it is close enough and clearly ahead of the next one, without waiting for the words. It never writes and never drops talk: everything else goes to your AI. No decision model is involved. Choose the model with `embedder`, or in the settings, which also have its download and the graphics card switch.
 
 ```toml
 [router]
-kind = "off"             # "local" or "remote"
+kind = "off"             # "local", "embed" or "remote"
 threshold = 0.8          # how sure the local one has to be, 0 to 1; below that your AI decides
 timeout_ms = 800         # after this long without the local one's answer your AI decides
 cloud_timeout_ms = 1500  # the same for "remote"
 screen = false           # true: "remote" also gets a small picture of the screen
 model = "d1-omni-600m"   # for "local"; or the path of another .gguf model
-gpu = false              # run the local one on the graphics card (Vulkan)
+gpu = false              # run the local one or the embedder on the graphics card (Vulkan)
+embedder = "clap2-xs"    # for "embed": clap2-xxs, clap2-xs, clap2-small, clap2-medium or embeddinggemma-2
 ```
 
 The local model is not part of Gesit. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB), and llama.cpp's server if it is not here yet. The model is under the [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE): free to use, except commercially by organisations with a yearly revenue of 10 million US dollars or more. Its makers do not list Indonesian among its languages. Any other instruction-following model in a `.gguf` file works too; it is then asked for a short JSON answer.
@@ -307,6 +309,12 @@ The local model is not part of Gesit. `gesit setup --router` downloads d1-omni-6
 On 120 sentences, 80 written ones and 40 that were read aloud, it ran 9 of the 43 commands by itself, 7 of the 16 in English, and none that nobody asked for. The limits were set on those same sentences. An answer took about 0.2 seconds on an Intel Iris Xe graphics card and 0.3 on the processor of the same laptop. The larger d1-3B, named by its file as `model`, ran 14 of the 43 and took about 1.3 seconds, so it needs `timeout_ms = 2000`.
 
 Try it before you turn it on, since nothing is done: `gesit route "go left" --commands left,right` prints what it would do, how sure it is and how long it took. A slow processor may need a higher `timeout_ms`, or the graphics card.
+
+The embedder is not part of Gesit either. `gesit setup --embedder [name]` downloads it, the one in the settings when no name is given. CLAP2 by [LAION](https://huggingface.co/laion/clap2-xs-audioxl-s1B) (Apache 2.0) comes in four sizes, XXS, XS, Small and Medium (56 to 307 MB); its text side knows English only, so it is for commands said in English. It runs in [clap.cpp](https://github.com/gorse-io/clap.cpp) v0.1.2 (Apache 2.0), one fixed program of 4 to 46 MB for each system, checked against its checksum. [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) by Google (Apache 2.0, 865 MB) puts text, pictures and sound of over 100 languages in one space and runs in the llama.cpp server Gesit has for Qwen3-ASR. Each command at hand is turned into a sentence ("A person says "new tab".") whose vector is kept; the recording is compared with each, and the nearest command is started when its similarity reaches a limit (0.25 for CLAP2, 0.70 for EmbeddingGemma 2) and leads the second one by 0.02. Without a recording EmbeddingGemma 2 may compare the words the same way; CLAP2 then leaves it to your AI. `router.threshold` does not apply to it, `timeout_ms` does.
+
+On 40 recordings of one person on one laptop microphone, 15 of them commands, by the sound alone: CLAP2 XS started 6 of the 15 commands by itself, and none that was not asked for. For the nine commands said in English its nearest command was the right one 9 times; Small the same, XXS 7 times. EmbeddingGemma 2 started 9 of the 15, none of them wrong. Commands said in Indonesian were mostly not recognised. The limits were set on those same recordings. One recording took about 50 ms with XXS, 70 ms with XS and 110 ms with Small through clap.cpp on the processor of that laptop (Intel 13th generation class); EmbeddingGemma 2 about 0.39 seconds on the processor and 0.17 on Intel Iris Xe graphics. CLAP2 Medium was only run outside Gesit, not through clap.cpp.
+
+`gesit route --sound clip.wav --commands "new tab,close tab"` asks the embedder of the settings about a 16 kHz WAV file, whatever `kind` is, and prints the two nearest commands with their similarity, what it would do and how long it took. Nothing is done.
 
 ### Game controller
 
@@ -343,6 +351,7 @@ gesit memory                   # what Gesit remembers; `show <app>`, `forget <ap
 gesit transcribe speech.wav    # try speech to text on a 16 kHz mono WAV, with timing
 gesit transcribe speech.wav --words up,down   # the same for live commands
 gesit route "go left" --commands left,right   # what the local router would do with it; nothing is done
+gesit route --sound clip.wav --commands "new tab,close tab"   # the same for the embedder, on a recording
 gesit screens                  # list the screens Gesit can look at
 gesit screens --reshare        # have the desktop ask again which ones to share
 gesit setup --pad              # say what the game controller needs on this computer
@@ -355,6 +364,7 @@ gesit setup --fun-asr          # the same for Fun-ASR (31 languages, 1.3 GB)
 gesit setup --mcp              # say how to register Gesit in your AI app
 gesit setup --browser chrome   # connect a browser and say how to load the companion
 gesit setup --router           # download the experimental local router's model; turns nothing on
+gesit setup --embedder         # download the experimental embedder of the settings (or name one); turns nothing on
 gesit cloud connect            # link this computer to Gesit Cloud (or `status`, or `disconnect`)
 gesit update                   # look whether there is a newer Gesit; installs nothing
 ```
@@ -601,6 +611,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
 | Memory of this computer and of each application | Unit tests and scripted end to end tests with a made-up computer and window: the files read back as written, the caps, the order and the room of an answer, what is refused, notes of tasks, a place that is dropped. **Not yet run with a live model**; reading where a window stands is not yet tried on X11, macOS or Windows; the new rows of the Memory page are not yet pictured |
 | Settings window: Assist and Memory pages, decision model on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the choice of decision model pictured with the one on this computer in use; its Gesit Cloud part and the Assist page as they are now not yet pictured. Not yet clicked through |
+| Decision by sound (`kind = "embed"`) | CLAP2 XXS, XS and Small through clap.cpp and EmbeddingGemma 2 through llama.cpp's server asked about 40 recordings outside Gesit, on the processor of one Linux laptop, and EmbeddingGemma 2 also on Intel Iris Xe graphics; `gesit setup --embedder` and `gesit route --sound` run there. Unit tests against a stand-in server. **Not yet run:** inside Gesit with a person speaking, CLAP2 Medium through clap.cpp, the settings part pictured, any other graphics card, Windows and macOS |
 | Local decision model and prompt-cache order | The model itself was asked about 120 sentences outside Gesit. **Not yet run:** a person speaking to Gesit with it on, and how much of a request real providers take from their cache |
 | macOS and Windows | Unit tests run on both. The release workflow installs the `.exe` on Windows Server 2025 and the `.dmg` on macOS 15, runs `gesit setup` and starts the background process, which answers. **Not yet run:** the settings window, seeing the screen, the microphone, pointer and keyboard, and any request |
 | Linux packages | The release workflow installs the `.deb` on Debian 13, Ubuntu 22.04 and 24.04 and the `.rpm` on Fedora, and starts the program there and from the AppImage. Not yet opened from a desktop's menu |

@@ -27,6 +27,7 @@ use crate::config::{
     Theme as BarTheme,
 };
 use crate::edit::{self, Change};
+use crate::embed::{self, Embedder};
 use crate::ipc::{ListenMode, Reply, Request, State};
 use crate::memory::device::Device;
 use crate::memory::{Keep, Memory, Store};
@@ -86,7 +87,7 @@ const ENGINES: [(Engine, &str, &str); 5] = [
 ];
 
 /// What can decide before the user's own AI is asked.
-const DECIDERS: [(RouterKind, &str, &str); 3] = [
+const DECIDERS: [(RouterKind, &str, &str); 4] = [
     (
         RouterKind::Off,
         "None",
@@ -96,6 +97,11 @@ const DECIDERS: [(RouterKind, &str, &str); 3] = [
         RouterKind::Local,
         "d1-omni, on this computer",
         "Experimental and free. A small model reads the words you said and starts a command it is sure of. Everything else goes to your own AI. It misses many commands, and Indonesian is not one of its languages.",
+    ),
+    (
+        RouterKind::Embed,
+        "By sound, on this computer",
+        "Experimental and free. Compares the sound of what you said with the commands at hand and starts one when it is close enough, without waiting for the words. Everything else goes to your own AI.",
     ),
     (
         RouterKind::Remote,
@@ -222,6 +228,8 @@ enum Item {
     Speech(Download),
     /// The decision model for this computer.
     Decider,
+    /// An embedder that compares sounds, and what runs it.
+    Embedder(Embedder),
 }
 
 impl Item {
@@ -229,6 +237,7 @@ impl Item {
         match self {
             Item::Speech(engine) => engine.missing_bytes(gpu),
             Item::Decider => route::missing_bytes(gpu),
+            Item::Embedder(embedder) => embed::missing_bytes(embedder, gpu),
         }
     }
 }
@@ -414,6 +423,9 @@ fn fetch(wanted: Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<(
         match wanted.what {
             Item::Speech(engine) => engine.install(&http, wanted.gpu, &mut report).await,
             Item::Decider => route::install(&http, wanted.gpu, &mut report).await,
+            Item::Embedder(embedder) => {
+                embed::install(&http, embedder, wanted.gpu, &mut report).await
+            }
         }
     })
 }
@@ -1513,6 +1525,7 @@ impl Window {
                 Ok(()) => match what.what {
                     Item::Speech(engine) => self.put_to_use(engine),
                     Item::Decider => self.decide_with(RouterKind::Local),
+                    Item::Embedder(_) => self.decide_with(RouterKind::Embed),
                 },
                 Err(e) => {
                     self.notice = Some(format!("The download did not finish. {}", sentence(&e)));
@@ -2826,6 +2839,10 @@ impl Window {
                 ui.add_space(12.0);
                 self.local_decider(ui, config, shared);
             }
+            RouterKind::Embed => {
+                ui.add_space(12.0);
+                self.embed_decider(ui, config, shared);
+            }
             RouterKind::Remote => {
                 ui.add_space(12.0);
                 self.cloud(ui, config, shared);
@@ -2842,6 +2859,7 @@ impl Window {
         let ready = match kind {
             RouterKind::Off => true,
             RouterKind::Local => route::ready(&config.router),
+            RouterKind::Embed => embed::ready(&config.router),
             RouterKind::Remote => self.linked && self.agreed,
         };
         if ready && config.router.kind != kind {
@@ -2921,6 +2939,85 @@ impl Window {
             self.set(&["router", "gpu"], Change::Flag(on));
         }
         if ready && !own_file && missing > 0 && fetching.is_none() {
+            ui.add_space(12.0);
+            widgets::callout(
+                ui,
+                &theme,
+                Tone::Info,
+                "On the processor for now",
+                "The graphics card takes its own copy of the program that runs the model. Until it is downloaded, the processor does the work.",
+            );
+        }
+    }
+
+    /// The embedder on this computer: which one, downloading it, and the
+    /// graphics card.
+    fn embed_decider(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
+        let theme = self.theme.clone();
+        let gpu = config.router.gpu;
+        let embedder = Embedder::named(&config.router.embedder).unwrap_or(Embedder::Clap2Xs);
+        let ready = embed::ready(&config.router);
+        let missing = embed::missing_bytes(embedder, gpu);
+        let item = Item::Embedder(embedder);
+        let fetching = shared
+            .fetch
+            .as_ref()
+            .filter(|fetching| fetching.what.what == item)
+            .map(|fetching| (fetching.done, fetching.total));
+        let busy = shared.fetch.is_some();
+        let (mut chosen, mut download, mut licence, mut card) = (None, false, false, None);
+        widgets::group(ui, &theme, |g| {
+            let entries: Vec<Entry> = Embedder::ALL
+                .iter()
+                .map(|one| Entry::new(one.title(), one.note(), *one == embedder))
+                .collect();
+            g.row("Model", embedder.note(), |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    chosen =
+                        widgets::dropdown(ui, &theme, "Model", embedder.title(), 240.0, &entries);
+                });
+            });
+            let note = format!("{} {}.", embedder.title(), embedder.licence());
+            g.row(embedder.title(), &note, |ui| {
+                if let Some((done, total)) = fetching {
+                    fetch_progress(ui, &theme, done, total);
+                } else if missing > 0 {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        let label = format!("Download \u{b7} {}", size_label(missing));
+                        download = widgets::button(ui, &theme, Kind::Primary, &label).clicked();
+                    });
+                } else if config.router.kind == RouterKind::Embed {
+                    widgets::remark(ui, theme.accent, "In use");
+                }
+                if fetching.is_none() {
+                    licence = widgets::button(ui, &theme, Kind::Plain, "Licence").clicked();
+                }
+            });
+            let note = format!(
+                "Runs the decision model on it, through {GPU_WAY}. How much quicker that is depends on the card."
+            );
+            g.row("Use the graphics card", &note, |ui| {
+                let mut on = gpu;
+                if widgets::toggle(ui, &theme, &mut on, "Use the graphics card").changed() {
+                    card = Some(on);
+                }
+            });
+        });
+        if let Some(one) = chosen.and_then(|index| Embedder::ALL.get(index).copied())
+            && one != embedder
+        {
+            self.set(&["router", "embedder"], Change::Text(one.name().into()));
+        }
+        if download {
+            self.start_fetch(Fetch { what: item, gpu });
+        }
+        if licence {
+            self.open_page(embedder.licence_url());
+        }
+        if let Some(on) = card {
+            self.set(&["router", "gpu"], Change::Flag(on));
+        }
+        if ready && missing > 0 && fetching.is_none() {
             ui.add_space(12.0);
             widgets::callout(
                 ui,

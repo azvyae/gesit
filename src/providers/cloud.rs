@@ -384,6 +384,11 @@ impl Router for Remote {
         !self.old_server.load(Ordering::Relaxed)
     }
 
+    /// The recording travels while the speech engine works on it.
+    fn time_limit(&self, config: &crate::config::Routing) -> Duration {
+        Duration::from_millis(config.cloud_timeout_ms)
+    }
+
     fn rests(&self) -> bool {
         self.resting
             .lock()
