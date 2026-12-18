@@ -154,7 +154,7 @@
     "not_2": "Used by a person on a Windows or Mac computer.",
     "not_3": "Codex and Antigravity CLI with a real account as the AI behind Gesit, and OpenCode on a real screen.",
     "dl_h2": "Download Gesit",
-    "dl_p": "From version 0.4.0 your AI app can use Gesit, your own browser can be connected, and Parakeet is the speech engine it starts with.",
+    "dl_p": "Your AI app can use Gesit through MCP, your own browser can be connected, and Parakeet is the speech engine it starts with. Every file is free, and nothing is sold.",
     "dl_win_h3": "Windows",
     "dl_win_req": "Windows 10/11 x64",
     "dl_win_p": "On first start this `.exe` version downloads its speech engine once, about 450 MB. The tray icon and edge bar are not on Windows yet, with notifications used instead.",
