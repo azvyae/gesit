@@ -985,7 +985,8 @@ mod tests {
             assert!(!said.contains("Run this again"), "{said}");
             if let Some(registry) = &done.registry {
                 assert!(registry.key.starts_with(r"HKCU\Software\"));
-                assert_eq!(registry.value, file.display().to_string());
+                // Compared as paths: Windows writes both kinds of separator.
+                assert_eq!(Path::new(&registry.value), file.as_path());
                 let written = steps(browser, &done, Some(&Ok(())));
                 assert!(!written.contains("reg add") && written.contains("Gesit wrote it"));
             }
