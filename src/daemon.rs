@@ -16,13 +16,13 @@ use tokio::task::JoinHandle;
 
 use crate::actions::{Action, shorten};
 use crate::agent::{self, AbortOnDrop, Ctx, Event, Gate, TaskInput, screen_list};
+use crate::bubbles::{self, Bubble};
 use crate::calls::{self, Work};
 use crate::config::{Autonomy, Config};
 use crate::crossing::{Crossing, Step};
 use crate::desktop::Desktop;
 use crate::echo::{Cleaner, Reference};
 use crate::frames::FrameHub;
-use crate::bubbles::{self, Bubble};
 use crate::hearing::{self, Board, Card, CardKind, Meeting, Scribe, Who};
 use crate::ipc::{ListenMode, Reply, Request, State};
 use crate::live::{self, Clip, Next, Said, Takes, after_done};
@@ -45,6 +45,9 @@ use crate::wishes::{Control, Mode};
 /// arrive.
 const REQUEST_ROOM: u64 = 4 << 20;
 const REQUEST_WAIT: Duration = Duration::from_secs(10);
+/// The vectors of `bubbles::ANCHORS`, and the model that made them.
+type Anchors = (String, Arc<Vec<Vec<f32>>>);
+
 /// How long the talk has to pause before the bubbles are chosen again.
 const BUBBLE_PAUSE: Duration = Duration::from_millis(700);
 /// How often, with Assist on, Gesit looks which window is in front: the
@@ -440,7 +443,7 @@ pub struct Daemon {
     /// How many pieces of help are being worded.
     helping: AtomicU64,
     /// The vectors of `bubbles::ANCHORS`, and the model that made them.
-    anchors: Arc<Mutex<Option<(String, Arc<Vec<Vec<f32>>>)>>>,
+    anchors: Arc<Mutex<Option<Anchors>>>,
     /// Those vectors are being made.
     making_anchors: Arc<AtomicBool>,
     /// The window in front as last seen with Assist on: its application
@@ -1428,7 +1431,9 @@ impl Daemon {
         if context.trim().is_empty() {
             return None;
         }
-        let (model, said) = vectors::question(context).await?;
+        let (model, mut said) =
+            vectors::embed(&[context.to_string()], true, bubbles::PATIENCE).await?;
+        let said = said.pop()?;
         let made = self
             .anchors
             .lock()
@@ -3953,8 +3958,11 @@ mod tests {
         let mut ears = super::Ears::new(&crate::config::Hearing::default());
         assert!(!ears.computer && !ears.wants_computer());
         let dir = std::env::temp_dir().join(format!("gesit-ears-test-{}", std::process::id()));
-        ears.meeting = Some(Meeting::start(&dir, "2026-12-18 10.00").unwrap());
-        assert_eq!(ears.wants_computer(), Microphone::HEARS_COMPUTER);
+        ears.meeting = Some(crate::hearing::Meeting::start(&dir, "2026-12-18 10.00").unwrap());
+        assert_eq!(
+            ears.wants_computer(),
+            crate::mic::Microphone::HEARS_COMPUTER
+        );
         // It could not be heard: not tried again in this Assist.
         ears.assist_failed = true;
         assert!(!ears.wants_computer());

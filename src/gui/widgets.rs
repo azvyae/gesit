@@ -532,6 +532,71 @@ pub fn button(ui: &mut Ui, theme: &Theme, kind: Kind, text: &str) -> Response {
     response
 }
 
+/// A bubble of help to click: a rounded chip. `working` marks the one whose
+/// help is being worded; with `ui` disabled it is drawn off. Hover,
+/// pressing and keyboard focus all show, and it never takes the focus by
+/// itself.
+pub fn chip(ui: &mut Ui, theme: &Theme, text: &str, working: bool) -> Response {
+    let font = FontId::new(
+        13.5,
+        if working {
+            theme::bold()
+        } else {
+            FontFamily::Proportional
+        },
+    );
+    let ink = if working { theme.accent } else { theme.text };
+    let shown = if working {
+        format!("{text}\u{2026}")
+    } else {
+        text.to_string()
+    };
+    let label = ui.painter().layout_no_wrap(shown, font, ink);
+    let size = vec2(label.size().x + 26.0, CHIP_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let pressed = response.is_pointer_button_down_on();
+    let shape = if pressed { rect.shrink(1.0) } else { rect };
+    let radius = CHIP_HEIGHT / 2.0;
+    let fill = if pressed {
+        theme.press(theme.raised)
+    } else if response.hovered() {
+        theme.hover(theme.raised)
+    } else {
+        theme.raised
+    };
+    let edge = if working || response.hovered() {
+        Theme::blend(theme.hairline, theme.accent, 0.7)
+    } else {
+        theme.hairline
+    };
+    let painter = ui.painter();
+    let corner = CornerRadius::same(radius as u8);
+    painter.rect_filled(shape, corner, fill);
+    painter.rect_stroke(
+        shape,
+        corner,
+        Stroke::new(1.0_f32, edge),
+        StrokeKind::Inside,
+    );
+    let at = pos2(
+        (rect.center().x - label.size().x / 2.0).round(),
+        (rect.center().y - label.size().y / 2.0).round(),
+    );
+    painter.galley(at, label, Color32::PLACEHOLDER);
+    if response.has_focus() {
+        focus_ring(ui, theme, rect, radius);
+    }
+    response
+}
+
+/// The height of a bubble.
+pub const CHIP_HEIGHT: f32 = 28.0;
+
 /// A few options side by side, one of them chosen. Returns true when the
 /// choice changed.
 pub fn segmented<T: PartialEq + Copy>(

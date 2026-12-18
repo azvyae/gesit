@@ -1,7 +1,8 @@
 //! The panel: a small window that stays above the others while Assist is on.
-//! It shows what helps: what to say, what was just said in plain words, the
-//! code to write. It takes what the user wants to say and what they are busy
-//! with. It shrinks to a dot, which a click opens again.
+//! It shows the conversation as it is said, the bubbles of help that fit it
+//! (a reply, the code, a side in a debate, the word the user looks for), the
+//! card a clicked bubble brings, and a field to ask anything about the talk.
+//! It shrinks to a dot, which a click opens again.
 //!
 //! It is an ordinary window. Whoever sees the user's screen, in a shared
 //! screen or a recording, sees the panel as well.
@@ -23,10 +24,9 @@ use super::theme::{self, Theme};
 use super::widgets::{self, Kind};
 use super::window;
 use crate::actions::shorten;
-use crate::config::Replies;
-use crate::edit::{self, Change};
+use crate::bubbles::Bubble;
 use crate::hearing::{Board, Card, CardKind, Said};
-use crate::ipc::{Reply, Request, Want};
+use crate::ipc::{Reply, Request};
 use crate::wishes::{Control, Mode};
 
 const WIDTH: f32 = 440.0;
@@ -147,55 +147,82 @@ struct Sample {
 /// Made-up boards, for pictures of the panel: how its design is looked at
 /// without a meeting.
 fn samples() -> Vec<Sample> {
-    let line = |mine: bool, text: &str, translated: &str| Said {
+    let line = |mine: bool, text: &str| Said {
         mine,
         text: text.into(),
-        translated: translated.into(),
     };
     let talk = Board {
         mode: Mode::Assist,
         on_top: true,
         about: "The weekly about moving the database. I own the last tables.".into(),
         path: "~/Documents/agenda.md".into(),
-        now: "Mereka bertanya kapan tabel terakhir selesai dipindahkan.".into(),
-        transcript: true,
-        replies: Replies::Suggest,
-        language: "English".into(),
         call: "Gesit".into(),
         lines: vec![
             line(
                 false,
                 "Thanks for joining. Before we start, can you tell us where the migration stands?",
-                "Terima kasih sudah bergabung. Sebelum mulai, bisa ceritakan migrasinya sampai mana?",
             ),
-            line(true, "Eh, migrasinya sudah sembilan puluh persen.", ""),
+            line(true, "We are at ninety percent."),
             line(
                 false,
                 "Great. And when do you expect the last tables to be moved?",
-                "Bagus. Kapan kira-kira tabel terakhir dipindahkan?",
             ),
         ],
+        bubbles: vec![Bubble::Reply, Bubble::Ask],
         card: Some(Card {
             kind: CardKind::Say,
             text: "We expect to move the last tables by [date]. The remaining ten percent are the audit logs, which we are copying in the background.".into(),
-            gloss: "Kami perkirakan tabel terakhir pindah pada [tanggal]. Sepuluh persen sisanya log audit, yang sedang disalin di latar belakang.".into(),
             about: "Great. And when do you expect the last tables to be moved?".into(),
+            bubble: Some(Bubble::Reply),
             ..Card::default()
         }),
         ..Board::default()
+    };
+    let debate = Board {
+        lines: vec![
+            line(false, "I think we should drop the old API this quarter."),
+            line(false, "Half the clients still call it, so I disagree."),
+        ],
+        bubbles: vec![Bubble::Agree, Bubble::Disagree, Bubble::Ask, Bubble::Neutral],
+        card: Some(Card {
+            kind: CardKind::Say,
+            text: "I see both sides. Could we keep the old API for one more quarter and tell the remaining clients the date now?".into(),
+            about: "Half the clients still call it, so I disagree.".into(),
+            bubble: Some(Bubble::Neutral),
+            ..Card::default()
+        }),
+        ..talk.clone()
+    };
+    let word = Board {
+        lines: vec![
+            line(false, "How did the rollout go?"),
+            line(
+                true,
+                "Well, we did it in, um, uh, small steps, what's the word",
+            ),
+        ],
+        bubbles: vec![Bubble::Word, Bubble::Reply],
+        card: Some(Card {
+            kind: CardKind::Word,
+            text: "incrementally".into(),
+            gloss: "In small steps, one after another. Also: gradually, in stages, step by step."
+                .into(),
+            about: "Well, we did it in, um, uh, small steps, what's the word".into(),
+            bubble: Some(Bubble::Word),
+            ..Card::default()
+        }),
+        ..talk.clone()
     };
     let code = Board {
         mode: Mode::Assist,
         on_top: true,
         path: "~/projects/numbers".into(),
-        transcript: true,
-        language: "English".into(),
         call: "Gesit".into(),
         lines: vec![line(
             false,
             "Given a list of numbers and a target, return the indices of the two numbers that add up to the target.",
-            "",
         )],
+        bubbles: vec![Bubble::Code, Bubble::Reply],
         card: Some(Card {
             kind: CardKind::Code,
             text: "Walk the list once and remember each number's index. For every number, look up whether the one that completes the target was seen already.".into(),
@@ -203,6 +230,7 @@ fn samples() -> Vec<Sample> {
             code_language: "python".into(),
             gloss: "O(n) time, O(n) space.".into(),
             about: "Return the indices of the two numbers that add up to the target.".into(),
+            bubble: Some(Bubble::Code),
         }),
         ..Board::default()
     };
@@ -219,20 +247,22 @@ fn samples() -> Vec<Sample> {
     let waiting = Board {
         mode: Mode::Assist,
         on_top: true,
-        transcript: true,
-        replies: Replies::Suggest,
-        language: "English".into(),
         call: "Gesit".into(),
-        busy: true,
         ..Board::default()
     };
-    let plain = Board {
+    let working = Board {
+        card: None,
+        busy: true,
+        working_on: Some(Bubble::Reply),
+        ..talk.clone()
+    };
+    let typed = Board {
         card: Some(Card {
             kind: CardKind::Plain,
-            text: "Mereka membahas pemindahan basis data. Yang ditanyakan sekarang: kapan tabel-tabel terakhir selesai dipindahkan.".into(),
+            text: "A schema migration changes the shape of the tables; a data migration moves the rows. Theirs is the second.".into(),
+            about: "what is the difference between a schema and a data migration".into(),
             ..Card::default()
         }),
-        now: String::new(),
         ..talk.clone()
     };
     let look = |name, board: &Board| Sample {
@@ -243,8 +273,11 @@ fn samples() -> Vec<Sample> {
     };
     vec![
         look("assist", &talk),
-        look("assist-plain", &plain),
+        look("assist-debate", &debate),
+        look("assist-word", &word),
         look("assist-code", &code),
+        look("assist-typed", &typed),
+        look("assist-working", &working),
         look("assist-empty", &waiting),
         Sample {
             editing: true,
@@ -354,15 +387,6 @@ impl Panel {
 
     fn send(&self, request: Request) {
         let _ = self.requests.send(request);
-    }
-
-    /// Changes one of the settings the panel carries: now, in the Gesit
-    /// that runs, and in the config, so that it holds.
-    fn set(&self, key: &'static str, change: Change, control: Control) {
-        if let Err(e) = edit::save(&[(&["hearing", key], change)]) {
-            self.shared.lock().unwrap().notice = format!("{e:#}");
-        }
-        self.send(Request::Hear { control });
     }
 
     /// Opens, comes forward and resizes as what there is to show asks.
@@ -607,7 +631,7 @@ impl Panel {
     fn entry(&mut self, ui: &mut Ui, board: &Board, notice: &str) {
         let theme = self.theme.clone();
         let (hint, action) = match board.mode {
-            Mode::Assist => ("Type what you want to say, or ask something", "Help"),
+            Mode::Assist => ("Ask anything about the talk", "Ask"),
             Mode::Assistant => ("Type what you want done", "Do it"),
         };
         egui::TopBottomPanel::bottom("gesit-panel-entry")
@@ -647,85 +671,58 @@ impl Panel {
 
     fn switches(&mut self, ui: &mut Ui, board: &Board) {
         let theme = self.theme.clone();
-        if board.mode == Mode::Assistant {
+        if board.mode == Mode::Assistant || board.call.is_empty() {
             return;
         }
-        let mut replies = board.replies;
-        let kinds = [
-            (Replies::Suggest, "Help by itself"),
-            (Replies::Translate, "Only word mine"),
-            (Replies::Off, "Off"),
-        ];
-        if widgets::segmented(ui, &theme, &mut replies, &kinds) {
-            self.set(
-                "reply",
-                Change::Text(replies.key().into()),
-                Control::Replies(replies),
-            );
-        }
-        ui.horizontal(|ui| {
-            let mut shown = board.transcript;
-            if widgets::toggle(ui, &theme, &mut shown, "Show the conversation").changed() {
-                self.set(
-                    "transcript",
-                    Change::Flag(shown),
-                    Control::Transcript(shown),
-                );
-            }
-            ui.label(RichText::new("Conversation").color(theme.text));
-        });
-        if !board.call.is_empty() {
-            widgets::remark(
-                ui,
-                theme.quiet,
-                &format!(
-                    "Say or type \u{201c}{}, \u{2026}\u{201d} to have Gesit do something.",
-                    board.call
-                ),
-            );
-        }
+        widgets::remark(
+            ui,
+            theme.quiet,
+            &format!(
+                "Say or type \u{201c}{}, \u{2026}\u{201d} to have Gesit do something.",
+                board.call
+            ),
+        );
     }
 
     fn assist(&mut self, ui: &mut Ui, board: &Board) {
-        let theme = self.theme.clone();
         self.context(ui, board);
-        if !board.now.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(
-                    RichText::new("Just now")
-                        .font(FontId::new(12.5, theme::bold()))
-                        .color(theme.accent),
-                );
-                ui.label(RichText::new(&board.now).color(theme.text));
-            });
-        }
+        self.bubbles(ui, board);
         let room = ui.available_height();
-        // What helps comes first: the talk has what is left. Code gets more.
+        // The help comes first: the talk has what is left. Code gets more.
         let code = board
             .card
             .as_ref()
             .is_some_and(|card| !card.code.is_empty());
-        let share = match (board.transcript, code) {
-            (false, _) => 1.0,
-            (true, true) => 0.8,
-            (true, false) => 0.62,
-        };
-        self.card(ui, board, room * share - widgets::CONTROL_HEIGHT - 8.0);
-        ui.horizontal(|ui| {
-            for (label, want) in [
-                ("What to say", Want::Reply),
-                ("Plain words", Want::Plain),
-                ("The code", Want::Code),
-            ] {
-                if widgets::button(ui, &theme, Kind::Plain, label).clicked() {
-                    self.send(Request::Help { want });
-                }
-            }
-        });
-        if board.transcript {
-            self.talk(ui, board, &theme);
+        let share = if code { 0.75 } else { 0.55 };
+        self.card(ui, board, room * share);
+        let theme = self.theme.clone();
+        self.talk(ui, board, &theme);
+    }
+
+    /// The bubbles that fit the talk now. They change quietly as it goes,
+    /// never take the focus, and word nothing until one is clicked.
+    fn bubbles(&mut self, ui: &mut Ui, board: &Board) {
+        let theme = self.theme.clone();
+        if board.bubbles.is_empty() {
+            widgets::remark_line(
+                ui,
+                theme.quiet,
+                "Help to click shows here as the talk goes.",
+            );
+            return;
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            // While one is worded, the others wait.
+            ui.add_enabled_ui(!board.busy, |ui| {
+                for bubble in &board.bubbles {
+                    let working = board.working_on == Some(*bubble);
+                    if widgets::chip(ui, &theme, bubble.label(), working).clicked() {
+                        self.send(Request::Help { want: *bubble });
+                    }
+                }
+            });
+        });
     }
 
     /// What the user is busy with: a line about it, or the fields for it.
@@ -805,13 +802,7 @@ impl Panel {
     fn card(&mut self, ui: &mut Ui, board: &Board, room: f32) {
         let theme = self.theme.clone();
         let card = board.card.as_ref();
-        let title = match (board.mode, card.map(|card| card.kind)) {
-            (_, Some(CardKind::Note)) | (Mode::Assistant, _) => "Gesit",
-            (Mode::Assist, Some(CardKind::Say)) => "Say this",
-            (Mode::Assist, Some(CardKind::Plain)) => "In plain words",
-            (Mode::Assist, Some(CardKind::Code)) => "Write this",
-            (Mode::Assist, None) => "Help",
-        };
+        let title = card_title(board.mode, card);
         let edge = if card.is_some() {
             Theme::blend(theme.hairline, theme.accent, 0.55)
         } else {
@@ -860,8 +851,9 @@ impl Panel {
     fn card_body(&self, ui: &mut Ui, card: &Card, theme: &Theme) {
         // Large enough to read aloud from at a glance.
         let size = match card.kind {
+            CardKind::Word => 22.0,
             CardKind::Say => 19.0,
-            CardKind::Plain => 17.0,
+            CardKind::Plain => 16.0,
             CardKind::Code | CardKind::Note => 15.0,
         };
         if !card.text.is_empty() {
@@ -903,7 +895,7 @@ impl Panel {
         }
         if !card.about.is_empty() {
             let lead = match card.kind {
-                CardKind::Say | CardKind::Code => "For",
+                CardKind::Say | CardKind::Code | CardKind::Word => "For",
                 CardKind::Plain | CardKind::Note => "You asked",
             };
             widgets::remark(
@@ -956,9 +948,6 @@ impl Panel {
                 let width = ui.available_width();
                 for line in &board.lines {
                     ui.label(said(line, theme, width));
-                    if !line.translated.is_empty() {
-                        widgets::remark(ui, theme.quiet, &line.translated);
-                    }
                 }
             });
     }
@@ -1006,19 +995,27 @@ impl Panel {
     }
 }
 
+/// The card's title: what kind of help it is.
+fn card_title(mode: Mode, card: Option<&Card>) -> &'static str {
+    match (mode, card.map(|card| (card.kind, card.bubble))) {
+        (_, Some((CardKind::Note, _))) | (Mode::Assistant, _) => "Gesit",
+        (Mode::Assist, Some((CardKind::Say, Some(Bubble::Ask)))) => "Ask this",
+        (Mode::Assist, Some((CardKind::Say, _))) => "Say this",
+        (Mode::Assist, Some((CardKind::Word, _))) => "The word",
+        (Mode::Assist, Some((CardKind::Plain, _))) => "Answer",
+        (Mode::Assist, Some((CardKind::Code, _))) => "Write this",
+        (Mode::Assist, None) => "Help",
+    }
+}
+
 /// What the card says while there is no help on it yet.
 fn waiting(board: &Board) -> &'static str {
-    match (board.mode, board.replies) {
-        (Mode::Assist, Replies::Suggest) => {
-            "What helps shows here: what you can answer, or the code to write. Or type below what you want to say, in your own language, or ask something."
+    match board.mode {
+        _ if board.busy => "Your AI is working on it.",
+        Mode::Assist => {
+            "Click a bubble above for a reply, the code, a side to take or the word you are looking for, or ask below. Nothing goes to your AI until you do."
         }
-        (Mode::Assist, Replies::Translate) => {
-            "Say or type what you want to say, in your own language. It shows here in the language of the talk."
-        }
-        (Mode::Assist, Replies::Off) => {
-            "Gesit only writes down what is said. The buttons below and the field still help."
-        }
-        (Mode::Assistant, _) => "Say or type what you want done. What Gesit answers shows here.",
+        Mode::Assistant => "Say or type what you want done. What Gesit answers shows here.",
     }
 }
 
@@ -1202,6 +1199,7 @@ mod tests {
             CardKind::Say,
             CardKind::Plain,
             CardKind::Code,
+            CardKind::Word,
             CardKind::Note,
         ];
         for kind in kinds {
@@ -1209,6 +1207,20 @@ mod tests {
             assert!(samples.iter().any(has), "{kind:?}");
         }
         assert!(samples.iter().any(|sample| sample.small));
+        // Every bubble, and one being worded, is pictured.
+        for bubble in Bubble::ALL {
+            assert!(
+                samples
+                    .iter()
+                    .any(|sample| sample.board.bubbles.contains(&bubble)),
+                "{bubble:?}"
+            );
+        }
+        assert!(
+            samples
+                .iter()
+                .any(|sample| sample.board.working_on.is_some())
+        );
         assert!(samples.iter().any(|sample| sample.editing));
         // No sample says nothing where a card should be.
         for sample in &samples {
@@ -1294,7 +1306,6 @@ mod tests {
             &Said {
                 mine: true,
                 text: "Sudah sembilan puluh persen.".into(),
-                translated: String::new(),
             },
             &theme,
             300.0,
@@ -1305,7 +1316,6 @@ mod tests {
             &Said {
                 mine: false,
                 text: "When is it done?".into(),
-                translated: String::new(),
             },
             &theme,
             300.0,

@@ -203,11 +203,7 @@ pub const GEMMA_LIMITS: Limits = Limits {
 };
 
 pub fn limits(clap: bool) -> Limits {
-    if clap {
-        CLAP_LIMITS
-    } else {
-        GEMMA_LIMITS
-    }
+    if clap { CLAP_LIMITS } else { GEMMA_LIMITS }
 }
 
 /// The context the bubbles are chosen by: the newest lines of `talk`
@@ -435,7 +431,12 @@ pub fn kinds(near: Option<&Near>, talk: &str, app: &str, title: &str) -> Vec<Kin
 /// but a debate is one bubble; a debate takes the room that is left, at
 /// least Agree and Disagree, so the others give way to it from the last.
 pub fn bubbles(kinds: &[Kind]) -> Vec<Bubble> {
-    const STANCE: [Bubble; 4] = [Bubble::Agree, Bubble::Disagree, Bubble::Ask, Bubble::Neutral];
+    const STANCE: [Bubble; 4] = [
+        Bubble::Agree,
+        Bubble::Disagree,
+        Bubble::Ask,
+        Bubble::Neutral,
+    ];
     let mut ordered: Vec<Kind> = Vec::new();
     for kind in kinds {
         if !ordered.contains(kind) {
@@ -473,7 +474,9 @@ mod tests {
 
     #[test]
     fn the_context_is_the_newest_talk_and_the_window_in_front() {
-        let talk = (1..=9).map(|n| format!("Them: line {n}\n")).collect::<String>();
+        let talk = (1..=9)
+            .map(|n| format!("Them: line {n}\n"))
+            .collect::<String>();
         let context = context(&talk, "Google Chrome", "Meet - Weekly");
         assert!(context.starts_with("Them: line 4\n"), "{context}");
         assert!(
@@ -538,7 +541,11 @@ mod tests {
         assert!(Near::of("x.gguf", &anchors[1..], &[1.0, 0.0]).is_none());
         let made = Near::of("embeddinggemma-2-Q8_0.gguf", &anchors, &[2.0, 0.0]).unwrap();
         assert!(!made.clap && made.scores.iter().all(|s| (s - 1.0).abs() < 1e-6));
-        assert!(Near::of("clap2-xs.gguf", &anchors, &[0.0, 3.0]).unwrap().clap);
+        assert!(
+            Near::of("clap2-xs.gguf", &anchors, &[0.0, 3.0])
+                .unwrap()
+                .clap
+        );
         assert_eq!(anchor_sentences().len(), ANCHORS.len());
     }
 

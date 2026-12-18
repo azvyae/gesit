@@ -36,7 +36,7 @@ The material of a job: what was said lately as speech recognition wrote it down 
 
 "ASK": reply with one good, short question the user can ask the others now, one that moves the talk on or makes the point under debate clearer.
 
-"WORD": the user is looking for an English word or term and cannot think of it; what they said trails off or describes it. Reply with three lines: "WORD: " and the word or term that fits best, "ALSO: " and two to four other words that could fit, separated by commas, "MEANS: " and its meaning in one short line. If you cannot tell what they look for, reply with a single hyphen.
+"WORD": the user is looking for an English word or term and cannot think of it; what they said trails off or describes it. Reply with three lines: "WORD: " and the word or term that fits best, "ALSO: " and two to four other words that could fit, separated by commas, "MEANS: " and what it means, in one short line. If you cannot tell what they look for, reply with a single hyphen.
 
 "CODE": work out the code the user needs for the problem in the talk or on the screen. First one or two plain sentences with the idea, short enough to say aloud. Then the code in one fenced block: complete, correct, as short as it can be while staying clear, in the programming language the screen or the talk calls for (Python when nothing says). Then one line with its time and space cost when that matters. For a question that needs no code, answer in two or three sentences and no block. If nothing is being asked, reply with a single hyphen.
 
@@ -316,7 +316,11 @@ pub fn word_card(answer: &str, about: &str) -> Option<Card> {
         return None;
     }
     let (mut word, mut also, mut means) = (String::new(), String::new(), String::new());
-    for line in answer.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in answer
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
         let upper = line.to_uppercase();
         let take = |label: &str| {
             upper
@@ -665,7 +669,11 @@ impl Scribe {
     /// `front`. None when the model found nothing to offer.
     pub async fn bubble(&self, bubble: Bubble, talk: &str, front: &str) -> Result<Option<Card>> {
         let answer = self
-            .job(message(bubble.job(), talk, front, ""), None, Duration::from_secs(30))
+            .job(
+                message(bubble.job(), talk, front, ""),
+                None,
+                Duration::from_secs(30),
+            )
             .await?;
         Ok(bubble_card(bubble, &answer, last_of_them(talk)))
     }
@@ -673,7 +681,11 @@ impl Scribe {
     /// The answer to what the user typed, with the talk as background.
     pub async fn typed(&self, talk: &str, front: &str, typed: &str) -> Result<Option<Card>> {
         let answer = self
-            .job(message("TYPED", talk, front, typed), None, Duration::from_secs(60))
+            .job(
+                message("TYPED", talk, front, typed),
+                None,
+                Duration::from_secs(60),
+            )
             .await?;
         Ok(typed_card(&answer, typed))
     }
@@ -776,32 +788,57 @@ mod tests {
         let bare = word_card("\"benchmark\"\n", "").unwrap();
         assert_eq!((bare.text.as_str(), bare.gloss.as_str()), ("benchmark", ""));
         let lower = word_card("word: latency\nalso: delay", "").unwrap();
-        assert_eq!((lower.text.as_str(), lower.gloss.as_str()), ("latency", "Also: delay."));
+        assert_eq!(
+            (lower.text.as_str(), lower.gloss.as_str()),
+            ("latency", "Also: delay.")
+        );
         assert_eq!(word_card("-", ""), None);
         assert_eq!(word_card("WORD: -", ""), None);
     }
 
     #[test]
     fn each_bubble_has_its_card() {
-        for bubble in [Bubble::Reply, Bubble::Agree, Bubble::Disagree, Bubble::Neutral, Bubble::Ask] {
+        for bubble in [
+            Bubble::Reply,
+            Bubble::Agree,
+            Bubble::Disagree,
+            Bubble::Neutral,
+            Bubble::Ask,
+        ] {
             let card = bubble_card(bubble, "I see it the same way.", "x").unwrap();
             assert_eq!((card.kind, card.bubble), (CardKind::Say, Some(bubble)));
         }
         let code = bubble_card(Bubble::Code, "Idea.\n```py\nprint(1)\n```", "").unwrap();
-        assert_eq!((code.kind, code.code.as_str()), (CardKind::Code, "print(1)"));
+        assert_eq!(
+            (code.kind, code.code.as_str()),
+            (CardKind::Code, "print(1)")
+        );
         let word = bubble_card(Bubble::Word, "WORD: scope", "").unwrap();
         assert_eq!(word.kind, CardKind::Word);
         assert_eq!(bubble_card(Bubble::Reply, "-", ""), None);
         // What was typed is answered in words, or with code.
-        assert_eq!(typed_card("A mutex lets one in.", "what is a mutex").unwrap().kind, CardKind::Plain);
-        assert_eq!(typed_card("Like so:\n```\nx\n```", "").unwrap().kind, CardKind::Code);
+        assert_eq!(
+            typed_card("A mutex lets one in.", "what is a mutex")
+                .unwrap()
+                .kind,
+            CardKind::Plain
+        );
+        assert_eq!(
+            typed_card("Like so:\n```\nx\n```", "").unwrap().kind,
+            CardKind::Code
+        );
         assert_eq!(typed_card(" - ", ""), None);
     }
 
     #[test]
     fn a_job_names_its_material() {
         assert_eq!(
-            message("REPLY", "Them: Ready?\n", "In front: \"Meet\" (Chrome).", ""),
+            message(
+                "REPLY",
+                "Them: Ready?\n",
+                "In front: \"Meet\" (Chrome).",
+                ""
+            ),
             "REPLY:\nSaid lately:\nThem: Ready?\nIn front: \"Meet\" (Chrome).\n"
         );
         assert_eq!(
@@ -908,7 +945,11 @@ mod tests {
             dir.clone(),
         ));
         let card = scribe
-            .bubble(Bubble::Agree, "Them: Do you agree?\nMe: hmm\n", "In front: Slack.")
+            .bubble(
+                Bubble::Agree,
+                "Them: Do you agree?\nMe: hmm\n",
+                "In front: Slack.",
+            )
             .await
             .unwrap()
             .unwrap();
@@ -933,27 +974,46 @@ mod tests {
         let prompt = std::fs::read_to_string(dir.join("prompt.txt")).unwrap();
         assert!(prompt.contains("The weekly about the move"), "{prompt}");
         assert!(prompt.contains("TYPED:\nSaid lately:"), "{prompt}");
-        assert!(prompt.contains("Typed by the user:\nsay yes politely"), "{prompt}");
+        assert!(
+            prompt.contains("Typed by the user:\nsay yes politely"),
+            "{prompt}"
+        );
 
         // Nothing to say: no card.
         let quiet = Scribe::new(Provider::command(
             vec!["sh".into(), "-c".into(), "cat > /dev/null; echo -".into()],
             dir.clone(),
         ));
-        assert_eq!(quiet.bubble(Bubble::Reply, "Them: Hm.\n", "").await.unwrap(), None);
-        assert_eq!(quiet.code("Them: nice weather\n", "", None).await.unwrap(), None);
+        assert_eq!(
+            quiet
+                .bubble(Bubble::Reply, "Them: Hm.\n", "")
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            quiet.code("Them: nice weather\n", "", None).await.unwrap(),
+            None
+        );
 
         let code = "cat > prompt.txt; printf 'Use a set.\\n```python\\nprint(1)\\n```\\n'";
         let coach = Scribe::new(Provider::command(
             vec!["sh".into(), "-c".into(), code.into()],
             dir.clone(),
         ));
-        let card = coach.code("Them: print one\n", "", None).await.unwrap().unwrap();
+        let card = coach
+            .code("Them: print one\n", "", None)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(card.code, "print(1)");
         assert_eq!(card.text, "Use a set.");
         assert_eq!(card.about, "Them: print one");
         let prompt = std::fs::read_to_string(dir.join("prompt.txt")).unwrap();
-        assert!(prompt.contains("CODE:\nSaid lately:\nThem: print one"), "{prompt}");
+        assert!(
+            prompt.contains("CODE:\nSaid lately:\nThem: print one"),
+            "{prompt}"
+        );
         assert!(!prompt.contains("The picture is"), "{prompt}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1056,7 +1116,9 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("**Computer** [00:00:00]: Shall we start?\n\n**Microphone** [00:00:00]: Yes.\n\n"),
+            text.contains(
+                "**Computer** [00:00:00]: Shall we start?\n\n**Microphone** [00:00:00]: Yes.\n\n"
+            ),
             "{text}"
         );
         assert!(text.ends_with("## Summary\n\nThey started.\n"), "{text}");

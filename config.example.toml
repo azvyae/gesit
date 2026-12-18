@@ -14,7 +14,7 @@
 # debug = true
 
 # Which [providers.<name>] table drives the agent.
-# It does everything: requests, captions, what Assist shows you, the notes.
+# It does everything: requests, the help Assist offers, the notes.
 provider = "claude"
 
 # --- Providers: define as many as you like, pick one above. ------------------
@@ -160,29 +160,22 @@ smart_turn = false
 # here, or by saying so ("listen to the computer too", "I am in a meeting").
 # Hearing the computer is also asked on Home, beside the screen share.
 #
-# Gesit does what you say. With Assist on it stays beside you while you talk with
-# people or work on code: it follows the talk and the screen and shows in a panel
-# what helps, such as what you can answer, what was just said in plain words, or
-# the code to write. What is said is written down, and Gesit acts only when
-# called by name. Turn it on in the tray, the panel, on Home, with `gesit
-# mode assist` or by saying so. It is always off when Gesit starts.
+# Gesit does what you say. With Assist on it is beside you in a conversation:
+# a meeting, an interview, a call or a chat, in Meet, Slack, WhatsApp or
+# anything else. It always listens to the computer's sound then, shows the talk
+# in a panel and offers bubbles of help that fit it: a reply to say, the code
+# solution, agree or disagree, the word you are looking for. Nothing goes to
+# your AI until you click one or ask in the panel. What is said is written
+# down, and Gesit acts only when called by name. Turn it on in the tray, the
+# panel, on Home, with `gesit mode assist` or by saying so. It is always off
+# when Gesit starts.
 [hearing]
-computer = false       # listen to what the computer plays: a call, a video.
-                       # The last minutes go along with each request, so you
+computer = false       # also listen to what the computer plays outside Assist:
+                       # the last minutes go along with each request, so you
                        # can ask about what was said. Linux only so far
-captions = false       # show it as text on the bar, a sentence at a time
-translate = ""         # a language, such as "Indonesian": captions are shown
-                       # in it, and Assist tells you in it what a suggested
-                       # reply means and what was just said. Each line goes to
-                       # your AI to be translated
-meeting_language = "English"   # the language you talk with others in: what
-                       # you can say is worded in it
-reply = "suggest"      # what Assist shows by itself. "suggest": what fits as
-                       # the talk goes, and what you say yourself put into the
-                       # language above. "translate": only what you say.
-                       # "off": it only writes down. The buttons always work
-transcript = true      # show the conversation in the panel as it goes
-panel_on_top = true    # keep the panel above the other windows
+# captions, translate, meeting_language, reply and transcript are read and
+# ignored: Gesit hears English, Assist always shows the talk and helps when
+# you click, and the panel is always on top (panel_on_top is ignored too).
 
 # What Gesit keeps between requests: one table, ~/.local/share/gesit/
 # memory.jsonl, one row a line. `gesit memory` lists it, `gesit memory clear`
