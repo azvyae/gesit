@@ -1,6 +1,9 @@
 //! Connecting Gesit to what the user has: how `gesit mcp` is registered in an
 //! AI app (said, never done), and the browser companion (its files are laid
-//! out, and the browser told which program to start for it).
+//! out, and the browser told which program to start for it), from the
+//! Connect page or `gesit setup --browser`; which browsers are here, and
+//! the companion's files renewed when the daemon starts after an update.
+//! Nothing is put into a browser: the user loads the companion there.
 
 use std::path::{Path, PathBuf};
 
@@ -214,7 +217,7 @@ impl Browser {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Browser::Chrome => "Chrome",
             Browser::Chromium => "Chromium",
@@ -348,61 +351,486 @@ struct Places {
     home: PathBuf,
     config: PathBuf,
     data: PathBuf,
+    /// Where applications are installed: `/Applications` on macOS, the
+    /// program folders on Windows; nothing on Linux, where PATH says.
+    apps: Vec<PathBuf>,
     program: String,
 }
 
-/// What `gesit setup --browser` does and then says.
-pub fn set_up_browser(browser: Browser) -> Result<String> {
-    set_up_in(
-        browser,
-        &Places {
-            system: System::here(),
-            home: config::home(),
+impl Places {
+    /// This computer's.
+    fn here() -> Result<Self> {
+        let system = System::here();
+        let home = config::home();
+        let apps = match system {
+            System::Linux => Vec::new(),
+            System::Mac => vec![PathBuf::from("/Applications"), home.join("Applications")],
+            System::Windows => ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+                .iter()
+                .filter_map(std::env::var_os)
+                .map(PathBuf::from)
+                .collect(),
+        };
+        Ok(Self {
+            system,
+            home,
             config: config::config_home(),
             data: config::data_dir(),
+            apps,
             program: program()?,
-        },
-    )
+        })
+    }
+
+    /// The file that tells this browser where Gesit is.
+    fn host_file(&self, browser: Browser) -> PathBuf {
+        browser
+            .hosts(self.system, &self.home, &self.config, &self.data)
+            .join(format!("{HOST}.json"))
+    }
+
+    /// The folder the companion is loaded from.
+    fn folder(&self, browser: Browser) -> PathBuf {
+        self.data.join("companion").join(browser.flavour())
+    }
 }
 
-fn set_up_in(browser: Browser, places: &Places) -> Result<String> {
-    let dir = lay_out(browser, &places.data)?;
-    let file = browser
-        .hosts(places.system, &places.home, &places.config, &places.data)
-        .join(format!("{HOST}.json"));
-    write(&file, host_manifest(browser, &places.program).as_bytes())?;
+/// What the browsers' native messaging asks for on Windows: a value in the
+/// registry that names the manifest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Registry {
+    pub key: String,
+    pub value: String,
+}
 
-    let (name, dir, shown) = (browser.name(), dir.display(), file.display());
+/// What setting a browser up wrote.
+#[derive(Debug, Clone, PartialEq)]
+struct SetUp {
+    folder: PathBuf,
+    manifest: PathBuf,
+    registry: Option<Registry>,
+}
+
+fn set_up_in(browser: Browser, places: &Places) -> Result<SetUp> {
+    let folder = lay_out(browser, &places.data)?;
+    let manifest = places.host_file(browser);
+    write(
+        &manifest,
+        host_manifest(browser, &places.program).as_bytes(),
+    )?;
+    let registry = (places.system == System::Windows).then(|| Registry {
+        key: browser.key(),
+        value: manifest.display().to_string(),
+    });
+    Ok(SetUp {
+        folder,
+        manifest,
+        registry,
+    })
+}
+
+/// Writes the registry value with `reg`, the path and the key as its
+/// arguments. Under HKCU: no administrator is needed.
+fn write_registry(registry: &Registry) -> Result<()> {
+    use crate::os::Quiet as _;
+    let done = std::process::Command::new("reg")
+        .args([
+            "add",
+            &registry.key,
+            "/ve",
+            "/t",
+            "REG_SZ",
+            "/d",
+            &registry.value,
+            "/f",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .quiet()
+        .status()
+        .context("could not run reg")?;
+    if !done.success() {
+        bail!("reg could not write {}", registry.key);
+    }
+    Ok(())
+}
+
+/// What `gesit setup --browser` says after it set a browser up.
+/// `registry` is what became of writing the registry value, on Windows.
+fn steps(browser: Browser, done: &SetUp, registry: Option<&Result<()>>) -> String {
+    let (name, dir, shown) = (
+        browser.name(),
+        done.folder.display(),
+        done.manifest.display(),
+    );
     let mut text = format!("{name} may now start Gesit for the companion: {shown}\n");
-    if places.system == System::Windows {
-        text.push_str(&format!(
-            "\nWindows looks that up in the registry. Run this once yourself:\n\n  reg add \"{}\" /ve /t REG_SZ /d \"{shown}\" /f\n",
-            browser.key()
-        ));
+    match (&done.registry, registry) {
+        (Some(_), Some(Ok(()))) => {
+            text.push_str("Windows looks that up in the registry, and Gesit wrote it there.\n");
+        }
+        (Some(value), _) => text.push_str(&format!(
+            "\nWindows looks that up in the registry, and Gesit could not write it there. Run this once yourself:\n\n  reg add \"{}\" /ve /t REG_SZ /d \"{}\" /f\n",
+            value.key, value.value
+        )),
+        (None, _) => {}
     }
     text.push_str(&match browser {
         Browser::Firefox => format!(
             "\nLoad the companion:\n\
-             1. Open about:debugging#/runtime/this-firefox\n\
+             1. Open {}\n\
              2. Press \"Load Temporary Add-on\" and pick {dir}/manifest.json\n\
              3. Open the companion from the toolbar and allow it to use pages.\n\n\
-             Firefox keeps an add-on that is loaded this way until it is closed."
+             Firefox keeps an add-on that is loaded this way until it is closed.",
+            browser.extensions_page()
         ),
         _ => format!(
             "\nLoad the companion:\n\
-             1. Open {}://extensions and turn on \"Developer mode\"\n\
+             1. Open {} and turn on \"Developer mode\"\n\
              2. Press \"Load unpacked\" and pick {dir}",
-            match browser {
-                Browser::Edge => "edge",
-                Browser::Brave => "brave",
-                _ => "chrome",
-            }
+            browser.extensions_page()
         ),
     });
     text.push_str(
-        "\n\nIts popup says whether it is connected. Run this again after Gesit was updated or moved, and reload the companion.",
+        "\n\nIts popup says whether it is connected. The Connect page of Gesit's settings does the same and shows when it worked. After an update Gesit puts the new files there by itself; the browser takes them when it starts again.",
     );
-    Ok(text)
+    text
+}
+
+/// What `gesit setup --browser` does and then says.
+pub fn set_up_browser(browser: Browser) -> Result<String> {
+    let done = set_up_in(browser, &Places::here()?)?;
+    let written = done.registry.as_ref().map(write_registry);
+    Ok(steps(browser, &done, written.as_ref()))
+}
+
+/// What the Connect button does: the same as `gesit setup --browser`, and
+/// on Windows the registry value as well. The folder to load is returned.
+pub fn connect(browser: Browser) -> Result<PathBuf> {
+    let done = set_up_in(browser, &Places::here()?)?;
+    if let Some(registry) = &done.registry {
+        write_registry(registry)?;
+    }
+    Ok(done.folder)
+}
+
+// --- Which browsers are here -----------------------------------------------
+
+/// What tells that a browser is on this computer.
+#[derive(Debug, Clone, PartialEq)]
+enum Sign {
+    /// A program of this name on PATH.
+    Program(&'static str),
+    /// A folder of the browser's own, such as its settings: it is here,
+    /// though this does not say how to start it.
+    Folder(PathBuf),
+    /// The application itself: a bundle on macOS, a program on Windows.
+    App(PathBuf),
+    /// Where Windows keeps the path of a program, under App Paths.
+    Registry(String),
+}
+
+impl Browser {
+    /// Every browser Gesit can connect, in the order they are shown.
+    pub const EVERY: [Browser; 5] = [
+        Browser::Chrome,
+        Browser::Edge,
+        Browser::Brave,
+        Browser::Chromium,
+        Browser::Firefox,
+    ];
+
+    /// The address of the page where an extension is loaded by hand.
+    pub fn extensions_page(self) -> &'static str {
+        match self {
+            Browser::Chrome | Browser::Chromium => "chrome://extensions",
+            Browser::Edge => "edge://extensions",
+            Browser::Brave => "brave://extensions",
+            Browser::Firefox => "about:debugging#/runtime/this-firefox",
+        }
+    }
+
+    /// Whether the browser opens that page when another program asks.
+    /// Chrome does not: tried with a throwaway profile, it opened a new tab
+    /// instead of chrome://extensions or chrome://version. Its relatives are
+    /// taken to do the same.
+    pub fn opens_its_page(self) -> bool {
+        self == Browser::Firefox
+    }
+
+    /// The application's name on macOS, and that of its program inside.
+    fn mac_app(self) -> (&'static str, &'static str) {
+        match self {
+            Browser::Chrome => ("Google Chrome.app", "Google Chrome"),
+            Browser::Chromium => ("Chromium.app", "Chromium"),
+            Browser::Edge => ("Microsoft Edge.app", "Microsoft Edge"),
+            Browser::Brave => ("Brave Browser.app", "Brave Browser"),
+            Browser::Firefox => ("Firefox.app", "firefox"),
+        }
+    }
+
+    /// Its program on Windows, and where in a program folder it is.
+    fn windows_app(self) -> (&'static str, &'static str) {
+        match self {
+            Browser::Chrome => ("chrome.exe", r"Google\Chrome\Application"),
+            Browser::Chromium => ("chrome.exe", r"Chromium\Application"),
+            Browser::Edge => ("msedge.exe", r"Microsoft\Edge\Application"),
+            Browser::Brave => ("brave.exe", r"BraveSoftware\Brave-Browser\Application"),
+            Browser::Firefox => ("firefox.exe", "Mozilla Firefox"),
+        }
+    }
+
+    /// The signs of this browser on a system, the ones that say how to
+    /// start it first.
+    fn signs(self, places: &Places) -> Vec<Sign> {
+        let mut signs = Vec::new();
+        match places.system {
+            System::Linux => {
+                let (programs, folder): (&[&'static str], PathBuf) = match self {
+                    Browser::Chrome => (
+                        &["google-chrome", "google-chrome-stable"],
+                        places.config.join("google-chrome"),
+                    ),
+                    Browser::Chromium => (
+                        &["chromium", "chromium-browser"],
+                        places.config.join("chromium"),
+                    ),
+                    Browser::Edge => (
+                        &["microsoft-edge", "microsoft-edge-stable"],
+                        places.config.join("microsoft-edge"),
+                    ),
+                    Browser::Brave => (
+                        &["brave-browser", "brave"],
+                        places.config.join("BraveSoftware/Brave-Browser"),
+                    ),
+                    Browser::Firefox => (&["firefox"], places.home.join(".mozilla/firefox")),
+                };
+                signs.extend(programs.iter().map(|name| Sign::Program(name)));
+                signs.push(Sign::Folder(folder));
+            }
+            System::Mac => {
+                let (bundle, _) = self.mac_app();
+                signs.extend(places.apps.iter().map(|root| Sign::App(root.join(bundle))));
+            }
+            System::Windows => {
+                let (exe, inside) = self.windows_app();
+                // Chromium's program has Chrome's name: App Paths cannot
+                // tell the two apart.
+                if self != Browser::Chromium {
+                    for root in ["HKCU", "HKLM"] {
+                        signs.push(Sign::Registry(format!(
+                            r"{root}\Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}"
+                        )));
+                    }
+                }
+                signs.extend(
+                    places
+                        .apps
+                        .iter()
+                        .map(|root| Sign::App(root.join(inside).join(exe))),
+                );
+            }
+        }
+        signs
+    }
+}
+
+/// A browser that is on this computer, as the Connect page shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Here {
+    pub browser: Browser,
+    /// The program that starts it, where that is known.
+    pub program: Option<PathBuf>,
+    /// Gesit wrote its native messaging manifest.
+    pub set_up: bool,
+    /// The folder the companion is loaded from.
+    pub folder: PathBuf,
+}
+
+/// Which browsers are here. `look` says where a sign was found, if it was.
+fn find(places: &Places, look: &dyn Fn(&Sign) -> Option<PathBuf>) -> Vec<Here> {
+    let mut found = Vec::new();
+    for browser in Browser::EVERY {
+        let (mut here, mut program) = (false, None);
+        for sign in browser.signs(places) {
+            let Some(at) = look(&sign) else { continue };
+            here = true;
+            if program.is_some() {
+                continue;
+            }
+            program = match (&sign, places.system) {
+                (Sign::Folder(_), _) => None,
+                (Sign::App(_), System::Mac) => {
+                    Some(at.join("Contents/MacOS").join(browser.mac_app().1))
+                }
+                _ => Some(at),
+            };
+        }
+        if here {
+            found.push(Here {
+                browser,
+                program,
+                set_up: written_by_gesit(&places.host_file(browser)).is_some(),
+                folder: places.folder(browser),
+            });
+        }
+    }
+    found
+}
+
+/// The default value of a key, in what `reg query <key> /ve` prints. The
+/// name of that value is in the system's language; its type is not.
+fn registry_default(printed: &str) -> Option<String> {
+    printed.lines().find_map(|line| {
+        let (_, value) = line
+            .split_once("REG_SZ")
+            .or_else(|| line.split_once("REG_EXPAND_SZ"))?;
+        let value = value.trim().trim_matches('"');
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+/// Where a sign is on this computer.
+fn look_here(sign: &Sign) -> Option<PathBuf> {
+    match sign {
+        Sign::Program(name) => crate::setup::which(name),
+        Sign::Folder(path) | Sign::App(path) => path.exists().then(|| path.clone()),
+        Sign::Registry(key) => {
+            use crate::os::Quiet as _;
+            let out = std::process::Command::new("reg")
+                .args(["query", key, "/ve"])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .quiet()
+                .output()
+                .ok()?;
+            registry_default(&String::from_utf8_lossy(&out.stdout)).map(PathBuf::from)
+        }
+    }
+}
+
+/// The browsers on this computer, for the Connect page.
+pub fn browsers_here() -> Vec<Here> {
+    match Places::here() {
+        Ok(places) => find(&places, &look_here),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Starts the browser with its extensions page, where it takes that from
+/// another program.
+pub fn open_extensions(here: &Here) -> Result<()> {
+    use crate::os::Quiet as _;
+    let Some(program) = &here.program else {
+        bail!(
+            "Gesit could not tell how {} is started. Open it yourself and paste the address",
+            here.browser.name()
+        );
+    };
+    std::process::Command::new(program)
+        .arg(here.browser.extensions_page())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .quiet()
+        .spawn()
+        .with_context(|| format!("could not start {}", here.browser.name()))?;
+    Ok(())
+}
+
+/// How far a browser is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Link {
+    Off,
+    /// Set up here; the companion has not come yet.
+    Waiting,
+    Connected,
+}
+
+impl Link {
+    pub fn words(self) -> &'static str {
+        match self {
+            Link::Off => "Not connected",
+            Link::Waiting => "Waiting for the companion",
+            Link::Connected => "Connected",
+        }
+    }
+}
+
+/// How far `browser` is. `connected` are the names the running Gesit gave,
+/// which the companion takes from the browser.
+pub fn link(browser: Browser, set_up: bool, connected: &[String]) -> Link {
+    if connected.iter().any(|name| name == browser.name()) {
+        Link::Connected
+    } else if set_up {
+        Link::Waiting
+    } else {
+        Link::Off
+    }
+}
+
+// --- Fresh files after an update -------------------------------------------
+
+/// A manifest at this place that Gesit wrote.
+fn written_by_gesit(file: &Path) -> Option<serde_json::Value> {
+    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    (manifest["name"] == HOST).then_some(manifest)
+}
+
+/// What is to be written again for a browser that was set up before.
+#[derive(Debug, Default, PartialEq)]
+struct Renew {
+    files: bool,
+    manifest: bool,
+}
+
+/// `host` is the manifest that was written, `laid` the companion's own
+/// manifest in its folder, if it is there.
+fn renew(host: &serde_json::Value, program: &str, laid: Option<&serde_json::Value>) -> Renew {
+    let version = laid.and_then(|laid| laid["version"].as_str());
+    Renew {
+        files: version != Some(env!("CARGO_PKG_VERSION")),
+        manifest: host["path"].as_str() != Some(program),
+    }
+}
+
+fn refresh_in(places: &Places) -> Vec<String> {
+    let mut said = Vec::new();
+    for browser in Browser::EVERY {
+        let Some(host) = written_by_gesit(&places.host_file(browser)) else {
+            continue;
+        };
+        let laid = std::fs::read(places.folder(browser).join("manifest.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let wanted = renew(&host, &places.program, laid.as_ref());
+        let mut done = Vec::new();
+        if wanted.files {
+            done.push(lay_out(browser, &places.data).map(drop));
+        }
+        if wanted.manifest {
+            let text = host_manifest(browser, &places.program);
+            done.push(write(&places.host_file(browser), text.as_bytes()));
+        }
+        if done.is_empty() {
+            continue;
+        }
+        let name = browser.name();
+        match done.into_iter().collect::<Result<Vec<()>>>() {
+            Ok(_) => said.push(format!("the companion's files for {name} are renewed")),
+            Err(e) => said.push(format!("could not renew the companion for {name}: {e:#}")),
+        }
+    }
+    said
+}
+
+/// Run when the daemon starts: a browser that was set up before gets the
+/// companion of this version, and is told where this program is. Says what
+/// it did, for the log.
+pub fn refresh() -> Vec<String> {
+    match Places::here() {
+        Ok(places) => refresh_in(&places),
+        Err(_) => Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -484,6 +912,19 @@ mod tests {
         );
     }
 
+    impl Places {
+        fn clone_for(&self, system: System) -> Places {
+            Places {
+                system,
+                home: self.home.clone(),
+                config: self.config.clone(),
+                data: self.data.clone(),
+                apps: self.apps.clone(),
+                program: self.program.clone(),
+            }
+        }
+    }
+
     fn places(name: &str, system: System) -> Places {
         let root =
             std::env::temp_dir().join(format!("gesit-connect-{}-{name}", std::process::id()));
@@ -493,6 +934,7 @@ mod tests {
             config: root.join("config"),
             data: root.join("data"),
             home: root,
+            apps: Vec::new(),
             program: "/opt/gesit".into(),
         }
     }
@@ -522,7 +964,8 @@ mod tests {
             ),
         ] {
             let places = places(&format!("{system:?}"), system);
-            let said = set_up_in(browser, &places).unwrap();
+            let done = set_up_in(browser, &places).unwrap();
+            let said = steps(browser, &done, None);
             let file = places.home.join(file).join(format!("{HOST}.json"));
             let host = manifest(&std::fs::read(&file).unwrap());
             assert_eq!(
@@ -537,7 +980,15 @@ mod tests {
             assert_eq!(loaded.get("key").is_some(), !firefox);
             assert!(dir.join("icons/16.png").is_file() && dir.join("page.js").is_file());
             assert_eq!(said.contains("reg add"), system == System::Windows);
+            assert_eq!(done.registry.is_some(), system == System::Windows);
             assert!(said.contains(&dir.display().to_string()), "{said}");
+            assert!(!said.contains("Run this again"), "{said}");
+            if let Some(registry) = &done.registry {
+                assert!(registry.key.starts_with(r"HKCU\Software\"));
+                assert_eq!(registry.value, file.display().to_string());
+                let written = steps(browser, &done, Some(&Ok(())));
+                assert!(!written.contains("reg add") && written.contains("Gesit wrote it"));
+            }
             std::fs::remove_dir_all(&places.home).unwrap();
         }
     }
@@ -573,5 +1024,175 @@ mod tests {
         assert_eq!(Browser::named("Firefox").unwrap(), Browser::Firefox);
         assert!(Browser::named("lynx").is_err());
         assert!(Browser::Brave.key().contains(r"Google\Chrome"));
+    }
+
+    #[test]
+    fn only_the_browsers_that_are_here_are_found() {
+        let mut places = places("find", System::Linux);
+        places.home = PathBuf::from("/home/u");
+        places.config = PathBuf::from("/home/u/.config");
+        // Chrome by its program, Firefox only by its settings folder.
+        let look = |sign: &Sign| match sign {
+            Sign::Program("google-chrome-stable") => {
+                Some(PathBuf::from("/usr/bin/google-chrome-stable"))
+            }
+            Sign::Folder(path) if path.ends_with(".mozilla/firefox") => Some(path.clone()),
+            _ => None,
+        };
+        let found = find(&places, &look);
+        let names: Vec<Browser> = found.iter().map(|here| here.browser).collect();
+        assert_eq!(names, [Browser::Chrome, Browser::Firefox]);
+        assert_eq!(
+            found[0].program.as_deref(),
+            Some(Path::new("/usr/bin/google-chrome-stable"))
+        );
+        assert_eq!(found[1].program, None);
+        assert!(!found[0].set_up);
+        assert!(find(&places, &|_: &Sign| None).is_empty());
+
+        let mut mac = places.clone_for(System::Mac);
+        mac.apps = vec![PathBuf::from("/Applications")];
+        let look = |sign: &Sign| match sign {
+            Sign::App(path) if path.ends_with("Brave Browser.app") => Some(path.clone()),
+            _ => None,
+        };
+        let found = find(&mac, &look);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].program.as_deref(),
+            Some(Path::new(
+                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+            ))
+        );
+
+        let mut windows = places.clone_for(System::Windows);
+        windows.apps = vec![PathBuf::from(r"C:\Program Files")];
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        let look = |sign: &Sign| match sign {
+            Sign::Registry(key) if key.starts_with("HKLM") && key.ends_with("msedge.exe") => {
+                Some(PathBuf::from(edge))
+            }
+            Sign::App(path) if path.ends_with("firefox.exe") => Some(path.clone()),
+            _ => None,
+        };
+        let found = find(&windows, &look);
+        let names: Vec<Browser> = found.iter().map(|here| here.browser).collect();
+        assert_eq!(names, [Browser::Edge, Browser::Firefox]);
+        assert_eq!(found[0].program.as_deref(), Some(Path::new(edge)));
+        // Chromium is never looked up by Chrome's name in the registry.
+        let chromium = Browser::Chromium.signs(&windows);
+        assert!(
+            !chromium
+                .iter()
+                .any(|sign| matches!(sign, Sign::Registry(_)))
+        );
+    }
+
+    #[test]
+    fn a_browser_that_was_set_up_shows_it() {
+        let places = places("shown", System::Linux);
+        let look = |sign: &Sign| match sign {
+            Sign::Program("firefox") => Some(PathBuf::from("/usr/bin/firefox")),
+            _ => None,
+        };
+        assert!(!find(&places, &look)[0].set_up);
+        set_up_in(Browser::Firefox, &places).unwrap();
+        let found = find(&places, &look);
+        assert!(found[0].set_up);
+        assert_eq!(found[0].folder, places.data.join("companion/firefox"));
+        std::fs::remove_dir_all(&places.home).unwrap();
+    }
+
+    #[test]
+    fn the_registry_says_where_a_program_is() {
+        let printed = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe\r\n    (Standard)    REG_SZ    C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\r\n\r\n";
+        assert_eq!(
+            registry_default(printed).as_deref(),
+            Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+        );
+        let quoted = "    (Default)    REG_EXPAND_SZ    \"C:\\x\\firefox.exe\"";
+        assert_eq!(
+            registry_default(quoted).as_deref(),
+            Some(r"C:\x\firefox.exe")
+        );
+        assert_eq!(registry_default("ERROR: not found"), None);
+        assert_eq!(registry_default("    (Default)    REG_SZ    "), None);
+    }
+
+    #[test]
+    fn a_row_says_how_far_its_browser_is() {
+        let names = |list: &[&str]| -> Vec<String> { list.iter().map(|n| n.to_string()).collect() };
+        assert_eq!(link(Browser::Chrome, false, &[]), Link::Off);
+        assert_eq!(link(Browser::Chrome, true, &[]), Link::Waiting);
+        assert_eq!(
+            link(Browser::Chrome, true, &names(&["Firefox", "Chrome"])),
+            Link::Connected
+        );
+        assert_eq!(
+            link(Browser::Edge, true, &names(&["Chrome"])),
+            Link::Waiting
+        );
+        // Connected counts even where the manifest was written another way.
+        assert_eq!(
+            link(Browser::Brave, false, &names(&["Brave"])),
+            Link::Connected
+        );
+        assert_eq!(Link::Waiting.words(), "Waiting for the companion");
+        for browser in Browser::EVERY {
+            let page = browser.extensions_page();
+            assert!(page.ends_with("extensions") || page.contains("this-firefox"));
+            assert_eq!(Browser::named(browser.name()).unwrap(), browser);
+        }
+        assert!(!Browser::Chrome.opens_its_page());
+    }
+
+    #[test]
+    fn what_is_renewed_after_an_update() {
+        let host = json!({"name": HOST, "path": "/opt/gesit"});
+        let this = json!({"version": env!("CARGO_PKG_VERSION")});
+        let old = json!({"version": "0.0.1"});
+        assert_eq!(renew(&host, "/opt/gesit", Some(&this)), Renew::default());
+        assert_eq!(
+            renew(&host, "/opt/gesit", Some(&old)),
+            Renew {
+                files: true,
+                manifest: false
+            }
+        );
+        assert_eq!(
+            renew(&host, "/usr/bin/gesit", None),
+            Renew {
+                files: true,
+                manifest: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_browser_set_up_before_gets_the_files_of_this_version() {
+        let mut places = places("refresh", System::Linux);
+        // Nothing was set up: nothing is written.
+        assert!(refresh_in(&places).is_empty());
+        assert!(!places.data.exists());
+        set_up_in(Browser::Chrome, &places).unwrap();
+        assert!(refresh_in(&places).is_empty());
+        // An older companion, and Gesit moved.
+        let laid = places.folder(Browser::Chrome).join("manifest.json");
+        std::fs::write(&laid, r#"{"version":"0.0.1"}"#).unwrap();
+        places.program = "/usr/bin/gesit".into();
+        let said = refresh_in(&places);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(
+            manifest(&std::fs::read(&laid).unwrap())["version"],
+            env!("CARGO_PKG_VERSION")
+        );
+        let host = manifest(&std::fs::read(places.host_file(Browser::Chrome)).unwrap());
+        assert_eq!(host["path"], "/usr/bin/gesit");
+        // A manifest of somebody else's is left alone.
+        let firefox = places.host_file(Browser::Firefox);
+        write(&firefox, br#"{"name":"other"}"#).unwrap();
+        assert!(refresh_in(&places).is_empty());
+        assert_eq!(std::fs::read(&firefox).unwrap(), br#"{"name":"other"}"#);
+        std::fs::remove_dir_all(&places.home).unwrap();
     }
 }

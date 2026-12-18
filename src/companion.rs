@@ -241,6 +241,17 @@ impl Companions {
         })
     }
 
+    /// The names of every browser that is connected, the one in use last.
+    pub fn browsers(&self) -> Vec<String> {
+        let open = self.open.lock().unwrap();
+        open.iter()
+            .map(|open| match open.browser.as_str() {
+                "" => "Browser".to_string(),
+                name => name.to_string(),
+            })
+            .collect()
+    }
+
     /// Takes in a line that came from a browser.
     pub fn heard(&self, line: &str) {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
@@ -359,6 +370,7 @@ pub(crate) mod tests {
         let (first, _calls) = companions.connect("Chrome");
         let (second, mut calls) = companions.connect("Firefox");
         assert_eq!(companions.browser().as_deref(), Some("Firefox"));
+        assert_eq!(companions.browsers(), ["Chrome", "Firefox"]);
         let nothing = json!({});
         let (gone, ()) = tokio::join!(companions.call("get_text", &nothing), async {
             assert!(calls.recv().await.unwrap().contains("ready"));
