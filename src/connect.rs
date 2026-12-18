@@ -17,7 +17,7 @@ use crate::config;
 const HOST: &str = "io.github.azvyae.gesit";
 /// The companion's id in Chrome and its relatives. It follows from the key in
 /// its manifest; a test checks that the two agree.
-const CHROME_ID: &str = "hlgjamhgfhpnmlapapehplgamajlicag";
+pub const CHROME_ID: &str = "hlgjamhgfhpnmlapapehplgamajlicag";
 /// Its id in Firefox, as its manifest gives it.
 pub const GECKO_ID: &str = "companion@gesit.azvya.dev";
 
