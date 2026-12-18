@@ -444,64 +444,44 @@ impl Theme {
     }
 }
 
-/// How Gesit helps the user answer in a meeting.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Replies {
-    /// Words what the user could answer, whenever the talk turns to them,
-    /// and puts what they say in their own language into the meeting's.
-    #[default]
-    Suggest,
-    /// Only puts what the user says or types into the meeting's language.
-    Translate,
-    /// Neither: only what the user types is put into words.
-    Off,
-}
-
-impl Replies {
-    pub const ALL: [Replies; 3] = [Replies::Suggest, Replies::Translate, Replies::Off];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Replies::Suggest => "suggest",
-            Replies::Translate => "translate",
-            Replies::Off => "off",
-        }
-    }
-}
-
 /// What Gesit hears besides requests, and what it does with it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Hearing {
     /// Also listen to what the computer plays: a call, a video, a meeting.
+    /// With Assist on it is listened to whatever this says.
     pub computer: bool,
-    /// Show what is heard on the bar, as captions.
-    pub captions: bool,
-    /// Translate captions into this language, written as a name or a code:
-    /// `"English"`, `"id"`. Empty: show what was said as it was said. In a
-    /// meeting it is also the language the user is told what a reply means.
-    pub translate: String,
-    /// The language meetings are held in: replies are worded in it.
-    pub meeting_language: String,
-    /// How Gesit helps the user answer in a meeting.
-    pub reply: Replies,
-    /// Show the conversation in the panel as it goes.
-    pub transcript: bool,
-    /// Keep the panel above the other windows.
+    /// Keep the panel above the other windows. Read and ignored: it always
+    /// is.
     pub panel_on_top: bool,
+    /// Keys Gesit had until 0.6, read so that such a config still loads, and
+    /// ignored: captions on the bar and their translation, the language of
+    /// meetings (Gesit hears English), help that came by itself (Assist helps
+    /// when a bubble is clicked) and the switch for the conversation in the
+    /// panel (it is always shown).
+    #[serde(rename = "captions")]
+    pub _old_captions: serde::de::IgnoredAny,
+    #[serde(rename = "translate")]
+    pub _old_translate: serde::de::IgnoredAny,
+    #[serde(rename = "meeting_language")]
+    pub _old_meeting_language: serde::de::IgnoredAny,
+    #[serde(rename = "reply")]
+    pub _old_reply: serde::de::IgnoredAny,
+    #[serde(rename = "transcript")]
+    pub _old_transcript: serde::de::IgnoredAny,
 }
 
 impl Default for Hearing {
     fn default() -> Self {
+        use serde::de::IgnoredAny;
         Self {
             computer: false,
-            captions: false,
-            translate: String::new(),
-            meeting_language: "English".into(),
-            reply: Replies::Suggest,
-            transcript: true,
             panel_on_top: true,
+            _old_captions: IgnoredAny,
+            _old_translate: IgnoredAny,
+            _old_meeting_language: IgnoredAny,
+            _old_reply: IgnoredAny,
+            _old_transcript: IgnoredAny,
         }
     }
 }
@@ -955,16 +935,13 @@ mod tests {
             let config = Config::parse(&format!("{quick}\n{base}")).unwrap();
             assert_eq!(config.provider, "main");
         }
-        // Meetings are helped from the start, in English, with the talk shown.
-        assert_eq!(same.hearing.meeting_language, "English");
-        assert_eq!(same.hearing.reply, Replies::Suggest);
-        assert!(same.hearing.transcript);
-        let off = Config::parse(&format!(
-            "{base}\n[hearing]\nreply = \"off\"\ntranscript = false\n"
+        // The Assist settings of old load, and are ignored.
+        let old = Config::parse(&format!(
+            "{base}\n[hearing]\nreply = \"off\"\ntranscript = false\ncaptions = true\ntranslate = \"Indonesian\"\nmeeting_language = \"English\"\ncomputer = true\n"
         ))
         .unwrap();
-        assert_eq!(off.hearing.reply, Replies::Off);
-        assert!(!off.hearing.transcript);
+        assert!(old.hearing.computer);
+        assert!(same.hearing.panel_on_top && !same.hearing.computer);
     }
 
     #[test]

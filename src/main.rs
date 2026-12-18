@@ -41,6 +41,7 @@ pub(crate) use debug;
 
 mod actions;
 mod agent;
+mod bubbles;
 mod calls;
 mod config;
 mod context;
@@ -102,7 +103,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use ipc::{ListenMode, Reply, Request, Want};
+use bubbles::Bubble;
+use ipc::{ListenMode, Reply, Request};
 use os::Quiet;
 use wishes::Control;
 
@@ -127,24 +129,22 @@ Usage:
   gesit listen [on|off]     turn voice input on or off (toggles without argument)
   gesit mode assistant|assist
                             what Gesit is there for. assistant: what you say
-                            gets done. assist: it follows the talk and helps in
-                            a panel that stays on top: what you can answer, what
-                            was just said in plain words, the code to write; the
-                            notes are written when the mode is left. (meeting
-                            and coding, the two modes it was before, mean assist)
+                            gets done. assist: it hears the talk and the
+                            computer's sound, shows it in a panel that stays on
+                            top and offers bubbles to click: a reply, the code,
+                            agree or disagree, the word you look for; the notes
+                            are written when the mode is left. (meeting and
+                            coding, the two modes it was before, mean assist)
   gesit assist [--read <path>] [<what it is about>]
                             turn Assist on and say what you need help with: a
                             few words, a file or a folder to read, or both
   gesit meeting on|off      the same as mode assist, and back
   gesit panel               open the panel, or bring it to the front
-  gesit tell <text>         as if typed into the panel: in Assist what you want
-                            to say or a question, else a request
-  gesit suggest [reply|plain|code]
-                            in Assist: what helps now, or only what I could
-                            answer, what was just said, the code to write
-  gesit captions on|off     show what the computer plays as text on the bar
-  gesit translate <language> | off
-                            show those captions in another language
+  gesit tell <text>         as if typed into the panel: in Assist a question
+                            about the talk, else a request
+  gesit suggest [reply|code|agree|disagree|neutral|ask|word]
+                            in Assist: as if that bubble was clicked (a reply
+                            when nothing is named)
   gesit hear on|off         listen to what the computer plays, or stop
   gesit stop                stop what it is doing right now
   gesit approve | deny      answer a pending risky action
@@ -315,12 +315,12 @@ fn parse_args(args: &[String]) -> Result<Command> {
         },
         "panel" => send(Request::Panel),
         "suggest" => {
-            let want = match rest.first().map(String::as_str) {
-                None => Want::Best,
-                Some("reply") => Want::Reply,
-                Some("plain") => Want::Plain,
-                Some("code") => Want::Code,
-                Some(other) => bail!("suggest takes reply, plain or code, not \"{other}\""),
+            let want = match rest.first() {
+                None => Bubble::Reply,
+                Some(word) => Bubble::named(word).with_context(|| {
+                    let names = Bubble::ALL.map(Bubble::key).join(", ");
+                    format!("suggest takes one of {names}, not \"{word}\"")
+                })?,
             };
             send(Request::Help { want })
         }
@@ -510,28 +510,17 @@ fn parse_args(args: &[String]) -> Result<Command> {
             };
             send(Request::Listen { mode })
         }
-        "captions" | "hear" | "meeting" => {
+        "hear" | "meeting" => {
             let on = match rest.first().map(String::as_str) {
                 Some("on" | "start") => true,
                 Some("off" | "stop") => false,
                 _ => bail!("{command} takes on or off"),
             };
             let control = match command.as_str() {
-                "captions" => Control::Captions(on),
                 "hear" => Control::HearComputer(on),
                 _ => Control::Meeting(on),
             };
             send(Request::Hear { control })
-        }
-        "translate" => {
-            let language = match rest.join(" ").trim() {
-                "" => bail!("translate takes a language, such as English, or off"),
-                "off" | "stop" | "none" => String::new(),
-                language => language.to_string(),
-            };
-            send(Request::Hear {
-                control: Control::Translate(language),
-            })
         }
         "ask" => {
             let (mut files, mut words) = (Vec::new(), Vec::new());
@@ -1449,7 +1438,7 @@ mod tests {
     }
 
     #[test]
-    fn meetings_captions_and_translation_are_one_command_each() {
+    fn meetings_and_the_computers_sound_are_one_command_each() {
         let hear = |line: &str| match parse_args(&args(line)) {
             Ok(Command::Send {
                 request: Request::Hear { control },
@@ -1481,17 +1470,20 @@ mod tests {
         assert_eq!(hear("mode"), None);
         assert_eq!(hear("mode party"), None);
         assert_eq!(hear("meeting stop"), Some(Control::Meeting(false)));
-        assert_eq!(hear("captions on"), Some(Control::Captions(true)));
         assert_eq!(hear("hear off"), Some(Control::HearComputer(false)));
-        assert_eq!(
-            hear("translate Bahasa Indonesia"),
-            Some(Control::Translate("Bahasa Indonesia".into()))
-        );
-        assert_eq!(
-            hear("translate off"),
-            Some(Control::Translate(String::new()))
-        );
         assert_eq!(hear("meeting"), None);
-        assert_eq!(hear("translate"), None);
+        // Captions and their translation are gone.
+        assert!(parse_args(&args("captions on")).is_err());
+        assert!(parse_args(&args("translate English")).is_err());
+        let help = |line: &str| match parse_args(&args(line)) {
+            Ok(Command::Send {
+                request: Request::Help { want },
+                ..
+            }) => Some(want),
+            _ => None,
+        };
+        assert_eq!(help("suggest"), Some(Bubble::Reply));
+        assert_eq!(help("suggest word"), Some(Bubble::Word));
+        assert_eq!(help("suggest disagree"), Some(Bubble::Disagree));
     }
 }

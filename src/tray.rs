@@ -17,7 +17,6 @@ pub enum TrayCommand {
     SetAutoApprove(bool),
     Approve(bool),
     /// Show what the computer plays as text, or stop.
-    Captions(bool),
     /// What Gesit is there for: requests, or Assist.
     Mode(Mode),
     /// Open the panel, or bring it to the front.
@@ -43,8 +42,6 @@ pub struct Shown {
     pub listening: bool,
     pub auto_approve: bool,
     pub screen_shared: bool,
-    /// Captions are on the bar.
-    pub captions: bool,
     pub mode: Mode,
 }
 
@@ -253,17 +250,6 @@ impl ksni::Tray for Tray {
             .into(),
         );
         items.push(MenuItem::Separator);
-        items.push(
-            CheckmarkItem {
-                label: "Captions of what the computer plays".into(),
-                checked: self.shown.captions,
-                activate: Box::new(|tray: &mut Self| {
-                    tray.send(TrayCommand::Captions(!tray.shown.captions))
-                }),
-                ..Default::default()
-            }
-            .into(),
-        );
         items.push(
             StandardItem {
                 label: "Stop".into(),
