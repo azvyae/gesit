@@ -106,7 +106,7 @@ pub fn tool() -> Value {
         "why": text("What a risky action does, in a few words."),
     });
     of_a_step["tool"] = text(
-        "browser: which of the browser's tools. Only when you are told a browser is connected.",
+        "browser: which of the browser's tools. Only when you are told a browser is connected; then everything in that browser goes through them.",
     );
     of_a_step["args"] = json!({"type": "object", "description": "browser: what that tool takes."});
     let stick = json!({

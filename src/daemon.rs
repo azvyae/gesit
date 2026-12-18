@@ -632,6 +632,7 @@ pub async fn run() -> Result<()> {
         tokio::spawn(async move { ctx.provider.prewarm(SYSTEM).await });
     }
     tell_of_retired_engine(&daemon.ctx.config.voice);
+    tell_of_unfit_models(&daemon.ctx.config);
     tell_of_cloud_ended(&daemon.ctx.config);
     daemon.write_device();
     // A speech server left by the Gesit before this one is used again when
@@ -2373,7 +2374,7 @@ impl Daemon {
         mut read: impl tokio::io::AsyncBufRead + Unpin,
         mut write: impl AsyncWriteExt + Unpin,
     ) {
-        let (_connected, mut calls) = self.ctx.companions.connect(browser);
+        let (connected, mut calls) = self.ctx.companions.connect(browser);
         log!("a browser is connected");
         self.write_device();
         let sending = async {
@@ -2392,7 +2393,7 @@ impl Daemon {
                 if !matches!(got, Ok(length) if length > 0 && line.ends_with('\n')) {
                     return;
                 }
-                self.ctx.companions.heard(&line);
+                connected.heard(&line);
             }
         };
         tokio::select! {
@@ -3990,6 +3991,42 @@ fn tell_of_retired_engine(voice: &crate::config::Voice) {
             "Gesit hears you with another engine now",
             &stt::retired_note(voice, was),
         );
+    }
+}
+
+/// A larger model the settings name that this computer cannot run: the
+/// default of its kind runs instead, and the user is told once for each.
+fn tell_of_unfit_models(config: &Config) {
+    let unfit = &config.unfit;
+    if let Some(why) = &unfit.voice {
+        log!("the settings name a speech model this computer cannot run: using Parakeet");
+        let key = format!("voice {}", config.voice.large_model.key());
+        if first_time(&crate::config::state_dir().join("told-voice-unfit"), &key) {
+            notify(
+                "Gesit hears you with Parakeet",
+                &format!(
+                    "{why} Parakeet listens instead. You can choose another engine in the settings, under Voice."
+                ),
+            );
+        }
+    }
+    if let Some(why) = unfit
+        .router
+        .as_ref()
+        .filter(|_| config.router.kind == crate::config::RouterKind::Local)
+    {
+        log!("the settings name a decision model this computer cannot run: using d1-omni-600M");
+        if first_time(
+            &crate::config::state_dir().join("told-router-unfit"),
+            "router",
+        ) {
+            notify(
+                "Gesit decides with d1-omni-600M",
+                &format!(
+                    "{why} d1-omni-600M decides instead. You can choose another on the Model page of the settings."
+                ),
+            );
+        }
     }
 }
 

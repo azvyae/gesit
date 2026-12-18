@@ -63,9 +63,11 @@ mod front;
 mod funasr;
 mod gui;
 mod hands;
+mod hardware;
 mod hearing;
 mod ipc;
 mod keys;
+mod large;
 mod live;
 mod mcp;
 mod media;
@@ -156,19 +158,27 @@ Usage:
   gesit daemon              run in the foreground (normally started for you)
   gesit quit                stop the daemon
   gesit setup [--autostart | --no-autostart]
-              [--parakeet | --qwen | --qwen-1.7b | --fun-asr]
+              [--parakeet | --qwen | --qwen-1.7b | --fun-asr |
+               --vibevoice-asr | --qwen3-omni]
                             write a config, add Gesit to the application menu and
                             fetch the speech model; the flags turn starting at
                             login on or off, or download a speech engine and put
                             it to use: --parakeet (English, 450 MB, the one
                             Gesit starts with), --qwen (Qwen3-ASR 0.6B, 1 GB),
                             --qwen-1.7b (its larger model, 2.5 GB), --fun-asr
-                            (Fun-ASR, 31 languages, 1.3 GB)
+                            (Fun-ASR, 31 languages, 1.3 GB); on a computer that
+                            can run them (`gesit doctor` says), --vibevoice-asr
+                            (VibeVoice-ASR 8.3B, 9 GB) or --qwen3-omni
+                            (Qwen3-Omni 30B-A3B, 20 GB), neither tried by Gesit
   gesit setup --pad         say what the game controller needs on this computer
-  gesit setup --router      download the model of the local router (experimental,
+  gesit setup --router [name]
+                            download the model of the local router (experimental,
                             off until router.kind = \"local\"): d1-omni-600M by
                             Liquid AI, 410 MB, LFM Open License v1.0
-                            (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE)
+                            (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE);
+                            on a computer that can run them, d1-omni-2b or
+                            d1-3b, by the same makers and licence, not tried by
+                            Gesit; without a name, the one in the settings
   gesit setup --embedder [name]
                             download the embedder that matches the sound of what
                             was said to the commands at hand (experimental, off
@@ -239,7 +249,7 @@ enum Command {
     /// Says how to make the game controller possible.
     SetupPad,
     /// Downloads the local router's model.
-    SetupRouter,
+    SetupRouter(Option<route::Decider>),
     /// Downloads an embedder, or the one in the settings.
     SetupEmbedder(Option<embed::Embedder>),
     /// Says how an AI app is told about `gesit mcp`.
@@ -392,7 +402,21 @@ fn parse_args(args: &[String]) -> Result<Command> {
         }),
         // By itself: it only says something and changes nothing.
         "setup" if rest == ["--pad"] => Ok(Command::SetupPad),
-        "setup" if rest == ["--router"] => Ok(Command::SetupRouter),
+        "setup" if rest.first().is_some_and(|flag| flag == "--router") => match rest {
+            [_] => Ok(Command::SetupRouter(None)),
+            [_, name] => match route::Decider::named(name) {
+                Some(decider) => Ok(Command::SetupRouter(Some(decider))),
+                None => {
+                    let known: Vec<&str> =
+                        route::Decider::ALL.iter().map(|one| one.name()).collect();
+                    bail!(
+                        "setup --router takes {} or nothing, not \"{name}\"",
+                        known.join(", ")
+                    )
+                }
+            },
+            _ => bail!("setup --router takes one name at most"),
+        },
         "setup" if rest.first().is_some_and(|flag| flag == "--embedder") => match rest {
             [_] => Ok(Command::SetupEmbedder(None)),
             [_, name] => Ok(Command::SetupEmbedder(Some(embed::Embedder::named(name)?))),
@@ -459,8 +483,14 @@ fn parse_args(args: &[String]) -> Result<Command> {
                     "--qwen" => engine = Some(stt::Download::Qwen(config::QwenSize::Small)),
                     "--qwen-1.7b" => engine = Some(stt::Download::Qwen(config::QwenSize::Large)),
                     "--fun-asr" => engine = Some(stt::Download::FunAsr),
+                    "--vibevoice-asr" => {
+                        engine = Some(stt::Download::Large(config::LargeAsr::VibeVoice))
+                    }
+                    "--qwen3-omni" => {
+                        engine = Some(stt::Download::Large(config::LargeAsr::QwenOmni))
+                    }
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b or --fun-asr, or --pad, --router, --embedder, --mcp or --browser by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b, --fun-asr, --vibevoice-asr or --qwen3-omni, or --pad, --router, --embedder, --mcp or --browser by itself, not \"{other}\""
                     ),
                 }
             }
@@ -1022,13 +1052,18 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Help => print!("{USAGE}"),
         Command::Version => println!("gesit {}", env!("CARGO_PKG_VERSION")),
         Command::Setup { autostart, engine } => {
+            // A larger model this computer cannot run is refused before
+            // anything is written.
+            if let Some(engine) = engine {
+                setup::may_fetch(engine)?;
+            }
             setup::setup(autostart)?;
             if let Some(engine) = engine {
                 setup::fetch_engine(engine)?;
             }
         }
         Command::SetupPad => println!("{}", setup::pad_steps()),
-        Command::SetupRouter => setup::fetch_router()?,
+        Command::SetupRouter(wanted) => setup::fetch_router(wanted)?,
         Command::SetupEmbedder(embedder) => setup::fetch_embedder(embedder)?,
         Command::SetupMcp(app) => println!("{}", connect::mcp_steps(app.as_deref())?),
         Command::SetupBrowser(browser) => println!("{}", connect::set_up_browser(browser)?),
@@ -1283,7 +1318,12 @@ mod tests {
                 engine: Some(stt::Download::Qwen(config::QwenSize::Large))
             }
         );
-        for wanted in [stt::Download::Parakeet, stt::Download::FunAsr] {
+        for wanted in [
+            stt::Download::Parakeet,
+            stt::Download::FunAsr,
+            stt::Download::Large(config::LargeAsr::VibeVoice),
+            stt::Download::Large(config::LargeAsr::QwenOmni),
+        ] {
             assert_eq!(
                 parse_args(&args(&format!("setup {}", wanted.flag()))).unwrap(),
                 Command::Setup {
@@ -1297,8 +1337,13 @@ mod tests {
         assert!(parse_args(&args("setup --pad --qwen")).is_err());
         assert_eq!(
             parse_args(&args("setup --router")).unwrap(),
-            Command::SetupRouter
+            Command::SetupRouter(None)
         );
+        assert_eq!(
+            parse_args(&args("setup --router d1-3b")).unwrap(),
+            Command::SetupRouter(Some(route::Decider::D1x3b))
+        );
+        assert!(parse_args(&args("setup --router d1-27b")).is_err());
         assert_eq!(
             parse_args(&args("setup --embedder")).unwrap(),
             Command::SetupEmbedder(None)

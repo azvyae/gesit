@@ -21,6 +21,7 @@ use crate::actions::{
     Action, Line, LineSplitter, ScreenInfo, Step, Unwrap, parse_line, screens_note, shorten,
 };
 use crate::calls::Work;
+use crate::companion::{By, InFront, Instead};
 use crate::config::Config;
 use crate::context::World;
 use crate::desktop::Desktop;
@@ -1671,6 +1672,31 @@ async fn execute(
         _ => {}
     }
 
+    // While a browser is connected, everything in it goes through the
+    // companion, whoever wrote the step.
+    let action = match browser_rule(ctx, &action, By::Model).await {
+        Instead::Keep => action,
+        Instead::Call(call) => {
+            crate::debug!(
+                "{} goes to the browser: {}",
+                action.describe(),
+                call.describe()
+            );
+            call
+        }
+        Instead::Refuse(text) => {
+            outcome
+                .problems
+                .push(format!("{} was not done: {text}", action.describe()));
+            ctx.trail
+                .lock()
+                .unwrap()
+                .note(&action, ctx.picture(), Some("refused"));
+            *skipping = true;
+            return;
+        }
+    };
+
     if action.acts_on_desktop() && hands.is_none() {
         outcome
             .problems
@@ -1725,7 +1751,8 @@ async fn execute(
         use_browser(ctx, tool, args, mark, outcome).await;
         let failed = (outcome.problems.len() > before).then_some("failed");
         ctx.trail.lock().unwrap().note(&action, (0, 0), failed);
-        *skipping = true;
+        // What only acted can be followed by more in the same turn.
+        *skipping = failed.is_some() || crate::companion::ends_turn(tool);
         return;
     }
 
@@ -1818,6 +1845,26 @@ async fn use_browser(
     outcome.last_action_at = Some(Instant::now());
 }
 
+/// What becomes of a step while a browser is connected
+/// ([`crate::companion::instead`]). Where the companion says where the keys
+/// are, the system is not asked.
+async fn browser_rule(ctx: &Ctx, action: &Action, by: By) -> Instead {
+    let Some(browser) = ctx.companions.browser() else {
+        return Instead::Keep;
+    };
+    let front = match (
+        crate::companion::needs_front(action),
+        ctx.companions.focus(),
+    ) {
+        (false, _) => InFront::Unknown,
+        (true, Some(focus)) => crate::companion::in_front(&browser, Some(focus), None),
+        (true, None) => {
+            crate::companion::in_front(&browser, None, ctx.world.front().await.as_ref())
+        }
+    };
+    crate::companion::instead(action, &browser, front, by)
+}
+
 /// Whether a live command has to wait for the user's yes, which only the
 /// model asks for. Only the user's own requests set them up (see `execute`).
 pub fn live_needs_yes(ctx: &Ctx, action: &Action) -> bool {
@@ -1827,6 +1874,14 @@ pub fn live_needs_yes(ctx: &Ctx, action: &Action) -> bool {
 /// Carries out a live command. False when the user has to be asked first,
 /// which takes the long way round, through the model.
 pub async fn act_live(ctx: &Ctx, action: &Action) -> Result<bool> {
+    match browser_rule(ctx, action, By::Live).await {
+        Instead::Keep => {}
+        Instead::Refuse(text) => anyhow::bail!(text),
+        Instead::Call(Action::Browser { tool, args }) => {
+            return live_in_browser(ctx, &tool, args).await;
+        }
+        Instead::Call(other) => anyhow::bail!("{} cannot be a live command", other.describe()),
+    }
     if live_needs_yes(ctx, action) {
         return Ok(false);
     }
@@ -1834,6 +1889,25 @@ pub async fn act_live(ctx: &Ctx, action: &Action) -> Result<bool> {
     ctx.hub.attend(LINGER);
     carry_out(ctx, desktop.as_ref(), action).await?;
     ctx.watch.lock().unwrap().did(action);
+    if let Some((_, used)) = &mut *ctx.live.lock().unwrap() {
+        *used = Instant::now();
+    }
+    Ok(true)
+}
+
+/// Carries out a live command with the browser's companion, without a model.
+/// What has to be asked about first takes the long way round, as any other.
+async fn live_in_browser(ctx: &Ctx, tool: &str, mut args: serde_json::Value) -> Result<bool> {
+    if ctx.asks(Origin::Gesit) && crate::risk::needs_target(tool, &args) {
+        let target = ctx.companions.target(tool, &args).await?;
+        if crate::risk::browser_reason(tool, &args, target.as_ref()).is_some() {
+            return Ok(false);
+        }
+        if let (Some(target), Some(args)) = (target, args.as_object_mut()) {
+            args.insert("mark".into(), target.mark.into());
+        }
+    }
+    ctx.companions.call(tool, &args).await?;
     if let Some((_, used)) = &mut *ctx.live.lock().unwrap() {
         *used = Instant::now();
     }
@@ -2184,6 +2258,112 @@ pub(crate) mod tests {
             }
             (result, seen)
         }
+    }
+
+    /// A browser for the tests that answers every call, and the calls it got.
+    type Asked = Arc<std::sync::Mutex<Vec<String>>>;
+
+    fn a_browser() -> (
+        Asked,
+        impl FnMut(&str, &serde_json::Value) -> Result<String, String>,
+    ) {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let page = {
+            let asked = asked.clone();
+            move |tool: &str, args: &serde_json::Value| {
+                if tool == "describe" {
+                    return Ok(r#"{"label":"Send","kind":"button","submits":true,"site":"a.example","mark":"m"}"#.into());
+                }
+                asked.lock().unwrap().push(format!("{tool} {args}"));
+                Ok(format!("{tool} done"))
+            }
+        };
+        (asked, page)
+    }
+
+    #[tokio::test]
+    async fn while_a_browser_is_connected_its_window_is_worked_through_the_companion() {
+        let script = two_turns(
+            r#"echo '{"do":"open","url":"https://example.com"}'; echo '{"do":"key","keys":"ctrl+t"}'; echo '{"do":"click","x":3,"y":4}'; echo '{"do":"key","keys":"f5"}'"#,
+            DONE,
+        );
+        let rig = rig("browser-rule", &script, Autonomy::Ask);
+        let (connected, calls) = rig.ctx.companions.connect("Chrome");
+        connected.heard(r#"{"type":"front","focused":true,"page":true,"own":true}"#);
+        let (asked, page) = a_browser();
+        let (result, _) = tokio::select! {
+            ran = rig.run() => ran,
+            () = crate::companion::tests::browse(&rig.ctx.companions, calls, page) => panic!("the browser went"),
+        };
+        assert_eq!(result.unwrap().as_deref(), Some("finished"));
+        // Opened as a tab in the group, not by the system; the click was
+        // refused, and nothing after it was done.
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [r#"tab_open {"url":"https://example.com"}"#, "tab_open {}"]
+        );
+        let World::Made { opened, .. } = &rig.ctx.world else {
+            unreachable!()
+        };
+        assert!(opened.lock().unwrap().is_empty());
+        assert!(rig.performed().is_empty());
+        let prompt = std::fs::read_to_string(rig.dir.join("prompt.txt")).unwrap();
+        assert!(prompt.contains("click at 3,4 was not done"), "{prompt}");
+        assert!(prompt.contains("read_page or find for a ref"), "{prompt}");
+        drop(connected);
+    }
+
+    #[tokio::test]
+    async fn a_live_command_for_the_browser_goes_to_the_companion_without_a_model() {
+        let rig = rig("browser-live", "true", Autonomy::Ask);
+        let (connected, calls) = rig.ctx.companions.connect("Chrome");
+        connected.heard(r#"{"type":"front","focused":true,"page":true,"own":true}"#);
+        let (asked, page) = a_browser();
+        let key = |keys: &str| Action::Key {
+            keys: keys.into(),
+            ms: None,
+        };
+        let work = async {
+            assert!(act_live(&rig.ctx, &key("ctrl+w")).await.unwrap());
+            assert!(act_live(&rig.ctx, &key("pagedown")).await.unwrap());
+            // Enter on a button that sends: the user is asked, through the
+            // model.
+            assert!(!act_live(&rig.ctx, &key("enter")).await.unwrap());
+            let click = Action::Click {
+                x: 1.0,
+                y: 1.0,
+                button: None,
+                count: None,
+                ms: None,
+            };
+            let refused = act_live(&rig.ctx, &click).await.unwrap_err();
+            assert!(
+                refused.to_string().contains("Chrome is connected"),
+                "{refused}"
+            );
+            // A game in a tab of the user's own: its keys are pressed with
+            // the keyboard, while "new tab" still goes to the companion.
+            connected.heard(r#"{"type":"front","focused":true,"page":true,"own":false}"#);
+            let game = act_live(&rig.ctx, &key("left")).await.unwrap_err();
+            assert!(game.to_string().contains("screen is not shared"), "{game}");
+            assert!(act_live(&rig.ctx, &key("ctrl+t")).await.unwrap());
+            // Another application in front: keys are keys again.
+            connected.heard(r#"{"type":"front","focused":false,"page":true,"own":true}"#);
+            let keys = act_live(&rig.ctx, &key("ctrl+w")).await.unwrap_err();
+            assert!(keys.to_string().contains("screen is not shared"), "{keys}");
+        };
+        tokio::select! {
+            () = work => {}
+            () = crate::companion::tests::browse(&rig.ctx.companions, calls, page) => panic!("the browser went"),
+        }
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [
+                r#"tab_close {"front":true}"#,
+                r#"press_key {"front":true,"key":"PageDown"}"#,
+                "tab_open {}"
+            ]
+        );
     }
 
     const CLICK: &str = r#"echo '{"do":"click","x":3,"y":4}'"#;

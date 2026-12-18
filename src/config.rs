@@ -47,6 +47,21 @@ pub struct Config {
     /// [`leave_cloud`].
     #[serde(skip)]
     pub ended: Ended,
+    /// A larger model the file names that this computer cannot run: see
+    /// [`Config::fit_to`].
+    #[serde(skip)]
+    pub unfit: Unfit,
+}
+
+/// The larger models a settings file names where they do not fit
+/// (`hardware::fits`): the file loads, the default of each kind is used,
+/// and these say why, in words, to be told once.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Unfit {
+    /// The speech model: Parakeet listens instead.
+    pub voice: Option<String>,
+    /// The decision model: d1-omni-600M decides instead.
+    pub router: Option<String>,
 }
 
 /// What a settings file written for Gesit Cloud, a paid service that has
@@ -242,6 +257,8 @@ pub enum EngineChoice {
     FunAsr,
     System,
     Endpoint,
+    /// One of the larger models (`large.rs`), in `large_model`.
+    Large,
     /// Engines Gesit had until 0.3. A config that still names one loads, and
     /// Parakeet takes its place: see [`Voice::retired`].
     Whisper,
@@ -271,6 +288,30 @@ impl QwenSize {
     }
 }
 
+/// Which larger speech model the `large` engine runs. Offered only where it
+/// fits (`large::fits`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+pub enum LargeAsr {
+    /// Microsoft's VibeVoice-ASR, 8.3B.
+    #[default]
+    #[serde(rename = "vibevoice-asr")]
+    VibeVoice,
+    /// Qwen3-Omni 30B-A3B Instruct, which also transcribes.
+    #[serde(rename = "qwen3-omni-30b")]
+    QwenOmni,
+}
+
+impl LargeAsr {
+    pub const ALL: [LargeAsr; 2] = [LargeAsr::VibeVoice, LargeAsr::QwenOmni];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            LargeAsr::VibeVoice => "vibevoice-asr",
+            LargeAsr::QwenOmni => "qwen3-omni-30b",
+        }
+    }
+}
+
 /// The speech-to-text engine in use, once `auto` is resolved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Engine {
@@ -285,6 +326,8 @@ pub enum Engine {
     System,
     /// An OpenAI-compatible speech-to-text endpoint.
     Endpoint,
+    /// A larger model through llama.cpp's server, where it fits.
+    Large,
 }
 
 impl Engine {
@@ -295,6 +338,7 @@ impl Engine {
             Engine::FunAsr => "fun-asr",
             Engine::System => "system",
             Engine::Endpoint => "endpoint",
+            Engine::Large => "large",
         }
     }
 }
@@ -304,11 +348,14 @@ impl Engine {
 pub struct Voice {
     /// Listen from the moment Gesit starts.
     pub listen_on_start: bool,
-    /// `parakeet`, `qwen`, `fun-asr`, `system` or `endpoint`. Left out: see
+    /// `parakeet`, `qwen`, `fun-asr`, `system`, `endpoint` or `large`. Left out: see
     /// [`EngineChoice::Auto`].
     pub engine: EngineChoice,
     /// Which Qwen3-ASR model the `qwen` engine runs: `0.6b` or `1.7b`.
     pub qwen_model: QwenSize,
+    /// Which model the `large` engine runs: `vibevoice-asr` or
+    /// `qwen3-omni-30b`. Used only where the computer can run it.
+    pub large_model: LargeAsr,
     /// The Whisper model of Gesit until 0.3. Read so that such a config still
     /// loads; that it is there says the config is from then.
     #[serde(rename = "model")]
@@ -371,6 +418,7 @@ impl Default for Voice {
             listen_on_start: true,
             engine: EngineChoice::Auto,
             qwen_model: QwenSize::Small,
+            large_model: LargeAsr::VibeVoice,
             old_model: None,
             _old_cohere_model: serde::de::IgnoredAny,
             wake_word: String::new(),
@@ -401,6 +449,7 @@ impl Voice {
             EngineChoice::FunAsr => Engine::FunAsr,
             EngineChoice::System => Engine::System,
             EngineChoice::Endpoint => Engine::Endpoint,
+            EngineChoice::Large => Engine::Large,
             EngineChoice::Auto if self.stt_base_url.is_some() => Engine::Endpoint,
             EngineChoice::Parakeet
             | EngineChoice::Whisper
@@ -638,7 +687,8 @@ pub struct Routing {
     pub threshold: f32,
     /// How long it may take. After that the model decides.
     pub timeout_ms: u64,
-    /// The local router's model: `d1-omni-600m`, or the path of a `.gguf`.
+    /// The local router's model: `d1-omni-600m`, where it fits `d1-omni-2b`
+    /// or `d1-3b` (`route::Decider`), or the path of a `.gguf`.
     pub model: String,
     /// Run it on the graphics card. The embedder too.
     pub gpu: bool,
@@ -852,6 +902,7 @@ impl Config {
         Ok(config)
     }
 
+    /// The settings file, fitted to this computer ([`Config::fit_to`]).
     pub fn load() -> Result<Self> {
         let path = config_path();
         let text = std::fs::read_to_string(&path).with_context(|| {
@@ -860,7 +911,35 @@ impl Config {
                 path.display()
             )
         })?;
-        Self::parse(&text).with_context(|| format!("in {}", path.display()))
+        let mut config = Self::parse(&text).with_context(|| format!("in {}", path.display()))?;
+        config.fit_to(crate::hardware::Machine::here);
+        Ok(config)
+    }
+
+    /// A larger model the file names that `machine` cannot run gives way to
+    /// the default of its kind, and [`Unfit`] says why. The file is left as
+    /// it is: on a computer that can run it, it is used again. `machine` is
+    /// asked for only when the file names a larger model.
+    pub fn fit_to<'a>(&mut self, machine: impl FnOnce() -> &'a crate::hardware::Machine) {
+        use crate::hardware::Fit;
+        let large = (self.voice.engine() == Engine::Large).then_some(self.voice.large_model);
+        let decider = crate::route::Decider::named(&self.router.model).filter(|one| one.is_large());
+        if large.is_none() && decider.is_none() {
+            return;
+        }
+        let machine = machine();
+        if let Some(model) = large
+            && let Fit::No(why) = crate::large::fits(model, machine)
+        {
+            self.unfit.voice = Some(why);
+            self.voice.engine = EngineChoice::Parakeet;
+        }
+        if let Some(decider) = decider
+            && let Fit::No(why) = decider.fits(machine)
+        {
+            self.unfit.router = Some(why);
+            self.router.model = crate::route::MODEL_NAME.into();
+        }
     }
 
     fn validate(&self) -> Result<()> {
@@ -1291,6 +1370,57 @@ mod tests {
             assert_eq!(voice.qwen_model, size);
         }
         assert!(with_voice("qwen_model = \"7b\"").is_err());
+    }
+
+    #[test]
+    fn a_larger_model_that_does_not_fit_gives_way_and_says_why() {
+        let text = format!(
+            "{}\n[voice]\nengine = \"large\"\nlarge_model = \"qwen3-omni-30b\"\n[router]\nmodel = \"d1-3b\"\n",
+            "provider = \"p\"\n[providers.p]\nkind = \"claude-code\""
+        );
+        let strong = crate::hardware::Machine::pictured();
+        let mut weak = strong.clone();
+        weak.cards.clear();
+
+        let mut kept = Config::parse(&text).unwrap();
+        kept.fit_to(|| &strong);
+        assert_eq!(kept.voice.engine(), Engine::Large);
+        assert_eq!(kept.voice.large_model, LargeAsr::QwenOmni);
+        assert_eq!(kept.router.model, "d1-3b");
+        assert_eq!(kept.unfit, Unfit::default());
+
+        let mut fitted = Config::parse(&text).unwrap();
+        fitted.fit_to(|| &weak);
+        assert_eq!(fitted.voice.engine(), Engine::Parakeet);
+        assert_eq!(fitted.router.model, crate::route::MODEL_NAME);
+        let voice = fitted.unfit.voice.unwrap();
+        assert!(voice.starts_with("Qwen3-Omni 30B-A3B needs"), "{voice}");
+        assert!(
+            fitted
+                .unfit
+                .router
+                .unwrap()
+                .starts_with("d1-3B by Liquid AI needs")
+        );
+
+        // Nothing larger named: the computer is not even looked at.
+        let mut plain = Config::parse(EXAMPLE).unwrap();
+        plain.fit_to(|| panic!("asked about the computer"));
+        assert_eq!(plain.unfit, Unfit::default());
+    }
+
+    #[test]
+    fn every_larger_speech_model_has_a_key() {
+        for model in LargeAsr::ALL {
+            let voice = with_voice(&format!(
+                "engine = \"large\"\nlarge_model = \"{}\"",
+                model.key()
+            ))
+            .unwrap()
+            .voice;
+            assert_eq!((voice.engine(), voice.large_model), (Engine::Large, model));
+        }
+        assert!(with_voice("large_model = \"whisper-9b\"").is_err());
     }
 
     #[test]

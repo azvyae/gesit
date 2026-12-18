@@ -33,20 +33,146 @@ use serde_json::{Value, json};
 use crate::actions::shorten;
 use crate::agent::normalize;
 use crate::config::{self, RouterKind, Routing};
+use crate::hardware::{self, Fit, Machine, Need};
 use crate::qwen;
 use crate::sidecar::{self, GGUF_MAGIC, Server};
 use crate::stt::{Expect, download};
 
-/// What `router.model` calls the model that can be downloaded.
+/// What `router.model` calls the model Gesit starts with.
 pub const MODEL_NAME: &str = "d1-omni-600m";
-pub const MODEL_TITLE: &str = "d1-omni-600M by Liquid AI";
+/// The licence of all three decision models: the same text in each of their
+/// repositories.
 pub const LICENCE: &str = "LFM Open License v1.0";
-pub const LICENCE_URL: &str = "https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE";
 pub const LICENCE_LIMIT: &str = "Free to use, except commercially by organisations with a yearly revenue of 10 million US dollars or more.";
-const MODEL_FILE: &str = "d1-omni-600M-Q8_0.gguf";
-const MODEL_HOST: &str = "https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/resolve/8eb2d2a1c5404bba8a34a88bd8e159c242197d51";
-const MODEL_BYTES: u64 = 407_207_584;
-const MODEL_SHA256: &str = "cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3";
+
+/// The decision models that can be downloaded: d1-omni-600M everywhere, and
+/// two larger ones from the same makers where the computer can run them
+/// (`fits`). The wording of the questions and the limit `ELSE` were measured
+/// with d1-omni-600M only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decider {
+    Omni600m,
+    /// d1-Omni-2B: 1.85 GB. Its makers say it needs llama.cpp b13377 or newer.
+    Omni2b,
+    /// d1-3B: 2.9 GB, the largest Liquid AI publishes.
+    D1x3b,
+}
+
+impl Decider {
+    pub const ALL: [Decider; 3] = [Decider::Omni600m, Decider::Omni2b, Decider::D1x3b];
+
+    /// The one `router.model` names. None for a file of the user's own.
+    pub fn named(name: &str) -> Option<Self> {
+        let name = name.trim();
+        Self::ALL
+            .into_iter()
+            .find(|one| one.name().eq_ignore_ascii_case(name))
+    }
+
+    /// How the settings file writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Decider::Omni600m => MODEL_NAME,
+            Decider::Omni2b => "d1-omni-2b",
+            Decider::D1x3b => "d1-3b",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Decider::Omni600m => "d1-omni-600M by Liquid AI",
+            Decider::Omni2b => "d1-Omni-2B by Liquid AI",
+            Decider::D1x3b => "d1-3B by Liquid AI",
+        }
+    }
+
+    /// One line beside its name: what is known of it here, and what its
+    /// makers say, as theirs.
+    pub fn note(self) -> &'static str {
+        match self {
+            Decider::Omni600m => "600M. The one measured on this project's recordings.",
+            Decider::Omni2b => {
+                "2B, 1.8 GB. Not tried by Gesit: the questions and limits were measured with d1-omni-600M. Liquid AI says it scores above d1-omni-600M on every benchmark they ran."
+            }
+            Decider::D1x3b => {
+                "3B, 2.9 GB. Run on the 120 sentences of d1-omni-600M on a laptop processor: 14 of the 43 commands, about 1.3 seconds an answer, so give it router.timeout_ms = 2000 until it is measured on a graphics card. Liquid AI states 48.57 on their Decision Index 0.2.1."
+            }
+        }
+    }
+
+    pub fn licence_url(self) -> &'static str {
+        match self {
+            Decider::Omni600m => {
+                "https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE"
+            }
+            Decider::Omni2b => "https://huggingface.co/LiquidAI/d1-Omni-2B-GGUF/blob/main/LICENSE",
+            Decider::D1x3b => "https://huggingface.co/LiquidAI/d1-3B-GGUF/blob/main/LICENSE",
+        }
+    }
+
+    /// Its file, at a fixed revision: name, address, size and SHA-256 as
+    /// the Hub lists them.
+    pub fn file(self) -> crate::embed::File {
+        match self {
+            Decider::Omni600m => crate::embed::File {
+                name: "d1-omni-600M-Q8_0.gguf",
+                url: "https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/resolve/8eb2d2a1c5404bba8a34a88bd8e159c242197d51/d1-omni-600M-Q8_0.gguf",
+                bytes: 407_207_584,
+                sha256: "cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3",
+            },
+            Decider::Omni2b => crate::embed::File {
+                name: "d1-Omni-2B-Q8_0.gguf",
+                url: "https://huggingface.co/LiquidAI/d1-Omni-2B-GGUF/resolve/7caa4b216831f7bc2db635f1a8e996c4b0e2d2d7/d1-Omni-2B-Q8_0.gguf",
+                bytes: 1_846_242_656,
+                sha256: "a8c0c2ecddd5276b3301c1065f0a65b6146ac237864e6efdf778d70815160d53",
+            },
+            Decider::D1x3b => crate::embed::File {
+                name: "d1-3B-Q8_0.gguf",
+                url: "https://huggingface.co/LiquidAI/d1-3B-GGUF/resolve/bb1e436ea78eb96a3f1acb6da865f70c2fbeb563/d1-3B-Q8_0.gguf",
+                bytes: 2_874_781_280,
+                sha256: "2f0942d5a5f64cf69c3356d2be439b71644b1f0eb3a580912a5a0179eeaba77d",
+            },
+        }
+    }
+
+    /// Offered only where it fits.
+    pub fn is_large(self) -> bool {
+        self != Decider::Omni600m
+    }
+
+    /// What it asks of the computer. Worked out from the file and not
+    /// measured: the file, plus about 0.6 GB (2B) or 0.8 GB (3B) for what
+    /// the server holds beside it with a window and batch of 2048 tokens,
+    /// words only, no picture or sound reader loaded.
+    pub fn need(self) -> Option<Need> {
+        let beside = match self {
+            Decider::Omni600m => return None,
+            Decider::Omni2b => 600_000_000,
+            Decider::D1x3b => 800_000_000,
+        };
+        let bytes = self.file().bytes + beside;
+        Some(match self {
+            Decider::Omni2b => Need {
+                bytes,
+                card_gb: 4,
+                mac_gb: 8,
+            },
+            _ => Need {
+                bytes,
+                card_gb: 6,
+                mac_gb: 8,
+            },
+        })
+    }
+
+    /// Whether this computer can run it. The one Gesit starts with always.
+    pub fn fits(self, machine: &Machine) -> Fit {
+        match self.need() {
+            Some(need) => hardware::fits(self.title(), &need, machine),
+            None => Fit::Yes,
+        }
+    }
+}
 
 /// Room for one question. A decision model reads it in one piece, so the
 /// batch is as large.
@@ -470,11 +596,15 @@ fn dir() -> PathBuf {
 /// Where the model named in the settings is, or should be.
 pub fn model_path(name: &str) -> Result<PathBuf> {
     let name = name.trim();
-    if name.eq_ignore_ascii_case(MODEL_NAME) {
-        return Ok(dir().join(MODEL_FILE));
+    if let Some(decider) = Decider::named(name) {
+        return Ok(dir().join(decider.file().name));
     }
     if !name.ends_with(".gguf") {
-        bail!("router.model \"{name}\" is neither {MODEL_NAME} nor the path of a .gguf file");
+        let known: Vec<&str> = Decider::ALL.iter().map(|one| one.name()).collect();
+        bail!(
+            "router.model \"{name}\" is neither one of {} nor the path of a .gguf file",
+            known.join(", ")
+        );
     }
     Ok(match name.strip_prefix("~/") {
         Some(rest) => config::home().join(rest),
@@ -487,48 +617,46 @@ pub fn ready(config: &Routing) -> bool {
     model_path(&config.model).is_ok_and(|path| path.is_file()) && qwen::server_path(false).is_some()
 }
 
-/// The settings name the model on offer, not a file of the user's own.
-pub fn is_on_offer(config: &Routing) -> bool {
-    config.model.trim().eq_ignore_ascii_case(MODEL_NAME)
-}
-
-/// The bytes `gesit setup --router` still has to download.
-pub fn missing_bytes(gpu: bool) -> u64 {
+/// The bytes `gesit setup --router` still has to download for `decider`.
+pub fn missing_bytes(decider: Decider, gpu: bool) -> u64 {
     let mut bytes = 0;
     if qwen::server_path(gpu).is_none() {
         bytes += qwen::server_bytes(gpu);
     }
-    if !dir().join(MODEL_FILE).is_file() {
-        bytes += MODEL_BYTES;
+    let file = decider.file();
+    if !dir().join(file.name).is_file() {
+        bytes += file.bytes;
     }
     bytes
 }
 
-/// Downloads the model on offer, and llama.cpp's server where it is not here
+/// Downloads a model on offer, and llama.cpp's server where it is not here
 /// for speech already. `progress` gets the bytes so far and the total.
 pub async fn install(
     http: &reqwest::Client,
+    decider: Decider,
     gpu: bool,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<()> {
-    let total = missing_bytes(gpu);
+    let total = missing_bytes(decider, gpu);
     let mut before = 0;
     if qwen::server_path(gpu).is_none() {
         let size = qwen::server_bytes(gpu);
         qwen::install_server(http, gpu, &mut |done, _| progress(done.min(size), total)).await?;
         before = size;
     }
-    let path = dir().join(MODEL_FILE);
+    let file = decider.file();
+    let path = dir().join(file.name);
     if !path.is_file() {
         download(
             http,
-            &format!("{MODEL_HOST}/{MODEL_FILE}"),
+            file.url,
             &path,
-            Expect::exactly(GGUF_MAGIC, MODEL_SHA256),
+            Expect::exactly(GGUF_MAGIC, file.sha256),
             |done, _| progress((before + done).min(total), total),
         )
         .await
-        .with_context(|| format!("could not download {MODEL_FILE}"))?;
+        .with_context(|| format!("could not download {}", file.name))?;
     }
     Ok(())
 }
@@ -1030,5 +1158,51 @@ mod tests {
             assert!(args.contains(needed), "{args}");
         }
         assert!(server_args(Path::new("/m.gguf"), 1, 4, true).ends_with(&["all".to_string()]));
+    }
+
+    #[test]
+    fn each_decision_model_is_one_fixed_file_with_a_name_of_its_own() {
+        for (at, one) in Decider::ALL.iter().enumerate() {
+            assert_eq!(Decider::named(&one.name().to_uppercase()), Some(*one));
+            assert!(
+                Decider::ALL[..at]
+                    .iter()
+                    .all(|other| other.name() != one.name())
+            );
+            let file = one.file();
+            assert!(file.url.starts_with("https://huggingface.co/LiquidAI/"));
+            assert!(!file.url.contains("/resolve/main/") && file.url.ends_with(file.name));
+            assert_eq!(file.sha256.len(), 64);
+            assert!(model_path(one.name()).unwrap().ends_with(file.name));
+            assert_eq!(one.need().is_some(), one.is_large());
+            if let Some(need) = one.need() {
+                assert!(need.is_sound(), "{one:?}: {need:?}");
+                assert!(
+                    one.note().contains("measured with d1-omni-600M")
+                        || one.note().contains("until it is measured")
+                );
+            }
+        }
+        assert_eq!(Decider::named("/m/own.gguf"), None);
+        let refused = format!("{:#}", model_path("d1-9b").unwrap_err());
+        assert!(
+            refused.contains("d1-omni-600m, d1-omni-2b, d1-3b"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn the_larger_decision_models_fit_only_a_strong_computer() {
+        let strong = Machine::pictured();
+        let mut weak = strong.clone();
+        weak.cards = vec![hardware::Card::new("Intel graphics", None)];
+        for one in Decider::ALL {
+            assert!(one.fits(&strong).yes());
+            assert_eq!(one.fits(&weak).yes(), !one.is_large(), "{one:?}");
+        }
+        // An M3 with 8 GB holds both; an M2 neither.
+        let m3 = hardware::mac("Apple M3", &(8u64 << 30).to_string());
+        let m2 = hardware::mac("Apple M2 Max", &(96u64 << 30).to_string());
+        assert!(Decider::D1x3b.fits(&m3).yes() && !Decider::D1x3b.fits(&m2).yes());
     }
 }

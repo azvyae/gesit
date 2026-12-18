@@ -30,14 +30,16 @@ use crate::config::{
 use crate::connect::{self, Browser, Link};
 use crate::edit::{self, Change};
 use crate::embed::{self, Embedder};
+use crate::hardware::{self, Machine};
 use crate::ipc::{ListenMode, Reply, Request, State};
 use crate::memory::device::Device;
 use crate::memory::{Keep, Memory, Store};
 use crate::overlay::{Badge, Mood};
 use crate::providers::{catalog, harness};
+use crate::route::Decider;
 use crate::stt::{self, Download};
 use crate::wishes::{Control, Mode};
-use crate::{pipe, route, setup, system_stt, update};
+use crate::{large, pipe, route, setup, system_stt, update};
 use theme::Theme;
 use widgets::{Entry, Group, Kind, Tone};
 
@@ -60,8 +62,9 @@ const COMPANIONS: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_millis(450);
 
 /// The speech engines, the one Gesit starts with first. The system's own is
-/// shown only where there is one ([`engines`]).
-const ENGINES: [(Engine, &str, &str); 5] = [
+/// shown only where there is one, the larger models only where they fit
+/// ([`engines`]).
+const ENGINES: [(Engine, &str, &str); 6] = [
     (
         Engine::Parakeet,
         "Parakeet",
@@ -91,6 +94,11 @@ const ENGINES: [(Engine, &str, &str); 5] = [
         "A speech server",
         "Any OpenAI-compatible transcription service, on your network or online. Your voice leaves this computer.",
     ),
+    (
+        Engine::Large,
+        "Larger models",
+        "Offered because this computer's graphics can hold them. Run on this computer, on the graphics card. Not tried by Gesit yet: what each needs is worked out from its files.",
+    ),
 ];
 
 /// What can decide before the user's own AI is asked.
@@ -112,11 +120,17 @@ const DECIDERS: [(RouterKind, &str, &str); 3] = [
     ),
 ];
 
-/// The engines this system can be offered.
-fn engines() -> impl Iterator<Item = &'static (Engine, &'static str, &'static str)> {
-    ENGINES
-        .iter()
-        .filter(|(engine, ..)| system_stt::OFFERED || *engine != Engine::System)
+/// The engines this computer can be offered: the system's own where there is
+/// one, the larger models where one fits. Elsewhere they are not shown.
+fn engines(
+    machine: &Machine,
+) -> impl Iterator<Item = &'static (Engine, &'static str, &'static str)> {
+    let larger = !large::fitting(machine).is_empty();
+    ENGINES.iter().filter(move |(engine, ..)| match engine {
+        Engine::System => system_stt::OFFERED,
+        Engine::Large => larger,
+        _ => true,
+    })
 }
 
 /// Notes that say where Gesit is when its window is closed: in the tray on
@@ -259,8 +273,8 @@ enum Act {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Item {
     Speech(Download),
-    /// The decision model for this computer.
-    Decider,
+    /// A decision model for this computer.
+    Decider(Decider),
     /// An embedder that compares sounds, and what runs it.
     Embedder(Embedder),
 }
@@ -269,7 +283,7 @@ impl Item {
     fn missing_bytes(self, gpu: bool) -> u64 {
         match self {
             Item::Speech(engine) => engine.missing_bytes(gpu),
-            Item::Decider => route::missing_bytes(gpu),
+            Item::Decider(decider) => route::missing_bytes(decider, gpu),
             Item::Embedder(embedder) => embed::missing_bytes(embedder, gpu),
         }
     }
@@ -316,6 +330,13 @@ struct Shared {
     connected: Vec<String>,
     /// A page that shows them is open: they are asked for every two seconds.
     watch: bool,
+    /// Whether Gesit is registered in each AI app that has a command for
+    /// it, by its key. None until they were asked.
+    registered: Option<Arc<BTreeMap<&'static str, connect::Registered>>>,
+    /// The app Gesit is being registered in.
+    registering: Option<&'static str>,
+    /// Why registering failed.
+    register_error: Option<String>,
 }
 
 enum Job {
@@ -331,6 +352,10 @@ enum Job {
     Updates,
     /// Look which browsers are here and which were set up.
     Browsers,
+    /// Ask the AI apps whether Gesit is registered in them.
+    Registered,
+    /// Register Gesit in this AI app, with its own command.
+    Register(&'static str),
 }
 
 /// Sends one request to the Gesit in the tray. Unlike the command line,
@@ -358,6 +383,35 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?)
+}
+
+/// Asks the AI apps that have a command for it, or the one named, whether
+/// Gesit is registered in them, all at once.
+fn ask_registered(only: Option<&str>) -> Result<BTreeMap<&'static str, connect::Registered>> {
+    let apps: Vec<connect::App> = connect::known_apps()
+        .into_iter()
+        .filter(|app| app.register.is_some() && only.is_none_or(|key| key == app.key))
+        .collect();
+    runtime()?.block_on(async {
+        let mut asking = tokio::task::JoinSet::new();
+        for app in apps {
+            asking.spawn(async move { (app.key, connect::registered(&app).await) });
+        }
+        let mut found = BTreeMap::new();
+        while let Some(Ok((key, registered))) = asking.join_next().await {
+            found.insert(key, registered);
+        }
+        Ok(found)
+    })
+}
+
+/// Registers Gesit in one AI app, with the app's own command.
+fn register_in(key: &str) -> Result<()> {
+    let app = connect::known_apps()
+        .into_iter()
+        .find(|app| app.key == key)
+        .ok_or_else(|| anyhow!("Gesit does not know {key}"))?;
+    runtime()?.block_on(connect::register(&app))
 }
 
 /// Looks at the AI apps on this computer.
@@ -402,7 +456,7 @@ fn fetch(wanted: Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<(
     runtime()?.block_on(async {
         match wanted.what {
             Item::Speech(engine) => engine.install(&http, wanted.gpu, &mut report).await,
-            Item::Decider => route::install(&http, wanted.gpu, &mut report).await,
+            Item::Decider(decider) => route::install(&http, decider, wanted.gpu, &mut report).await,
             Item::Embedder(embedder) => {
                 embed::install(&http, embedder, wanted.gpu, &mut report).await
             }
@@ -485,6 +539,29 @@ fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
                 std::thread::spawn(move || {
                     let found = connect::browsers_here();
                     shared.lock().unwrap().browsers = Some(Arc::new(found));
+                    ctx.request_repaint();
+                });
+            }
+            Ok(Job::Registered) => {
+                let (shared, ctx) = (shared.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let found = ask_registered(None).unwrap_or_default();
+                    shared.lock().unwrap().registered = Some(Arc::new(found));
+                    ctx.request_repaint();
+                });
+            }
+            Ok(Job::Register(key)) => {
+                let (shared, ctx) = (shared.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let done = register_in(key);
+                    let found = ask_registered(Some(key)).unwrap_or_default();
+                    let mut shared = shared.lock().unwrap();
+                    let mut all = shared.registered.as_deref().cloned().unwrap_or_default();
+                    all.extend(found);
+                    shared.registered = Some(Arc::new(all));
+                    shared.registering = None;
+                    shared.register_error = done.err().map(|e| format!("{e:#}"));
+                    drop(shared);
                     ctx.request_repaint();
                 });
             }
@@ -663,12 +740,15 @@ fn language_note(engine: Engine) -> &'static str {
         Engine::Endpoint => {
             "The language you speak. It is sent to the speech server when exactly one is chosen."
         }
+        Engine::Large => {
+            "The languages you speak. Qwen3-Omni is told them; VibeVoice-ASR finds out by itself. English is the language Gesit is made for; others may work."
+        }
     }
 }
 
 /// What an engine, or a size of one, costs and gives.
-fn download_note(what: Download) -> &'static str {
-    match what {
+fn download_note(what: Download) -> String {
+    let note = match what {
         Download::Parakeet => {
             "Runs beside Gesit and uses about 600 MB of memory. It hears English only; other languages come out wrong."
         }
@@ -679,7 +759,16 @@ fn download_note(what: Download) -> &'static str {
             "The larger model: spells names better, takes about twice as long and about 3 GB of memory. For a computer with memory to spare."
         }
         Download::FunAsr => "Runs beside Gesit and uses about 1.6 GB of memory.",
-    }
+        Download::Large(model) => {
+            return format!(
+                "{} {}. Needs about {} of the card's memory, worked out from its files, not measured.",
+                large::note(model),
+                capital(large::licence(model)),
+                hardware::gb(large::need(model).bytes)
+            );
+        }
+    };
+    note.to_string()
 }
 
 /// What reaches the graphics card on this system.
@@ -697,6 +786,12 @@ fn gpu_note(engine: Engine) -> (bool, String) {
         Engine::Parakeet | Engine::Qwen | Engine::FunAsr => (
             true,
             format!("Runs the speech model on it, through {GPU_WAY}. {gain}"),
+        ),
+        Engine::Large => (
+            true,
+            format!(
+                "Runs the speech model on it, through {GPU_WAY}. The larger models are offered for the graphics card; on the processor they have not been tried."
+            ),
         ),
         Engine::System => (
             false,
@@ -1197,6 +1292,9 @@ struct Shot {
     name: String,
     steps: Option<Browser>,
     activity: Option<&'static str>,
+    /// The larger models shown: the Voice page with their panel open, the
+    /// Model page with the decision model on this computer open.
+    larger: bool,
 }
 
 /// What is pictured: every page, Home once more as if Gesit listened and
@@ -1207,6 +1305,7 @@ fn shots() -> Vec<Shot> {
         name: name.to_string(),
         steps,
         activity,
+        larger: false,
     };
     let mut shots: Vec<Shot> = Page::ALL
         .iter()
@@ -1220,6 +1319,12 @@ fn shots() -> Vec<Shot> {
         Some(Browser::Chrome),
         None,
     ));
+    for (page, name) in [(Page::Voice, "voice-larger"), (Page::Model, "model-larger")] {
+        shots.push(Shot {
+            larger: true,
+            ..shot(page, name, None, None)
+        });
+    }
     shots
 }
 
@@ -1319,6 +1424,10 @@ struct Window {
     pictures: Option<Pictures>,
     /// The microphones the system has, as they were when last looked for.
     microphones: Vec<crate::voice::Source>,
+    /// What this computer can run: which larger models are offered.
+    machine: Machine,
+    /// For a picture: the decision model on this computer is scrolled to.
+    show_larger: bool,
     /// What Gesit remembers, as the files say now: of the user, of this
     /// computer and of the applications.
     memory: Memory,
@@ -1402,6 +1511,8 @@ impl Window {
             mark_mood: None,
             pictures: None,
             microphones: crate::mic::sources(),
+            machine: Machine::here().clone(),
+            show_larger: false,
             memory: Memory::load(),
             device: store().device(),
             pages: store().pages(),
@@ -1440,6 +1551,11 @@ impl Window {
                     self.go(next.page);
                     self.steps = next.steps;
                     self.made_up = next.activity.map(pictured_state);
+                    if next.larger {
+                        self.engine = Engine::Large;
+                        self.decider = Some(RouterKind::Local);
+                    }
+                    self.show_larger = next.larger;
                 }
                 None => {
                     // A picture run changes nothing: not even what closing
@@ -1466,7 +1582,9 @@ impl Window {
             _ => true,
         };
         pictures.frames += 1;
-        if ready && pictures.frames >= 8 && !pictures.asked {
+        // A page scrolled to its end moves for a moment first.
+        let settled = pictures.frames >= if self.show_larger { 30 } else { 8 };
+        if ready && settled && !pictures.asked {
             pictures.asked = true;
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
         }
@@ -1585,7 +1703,7 @@ impl Window {
                 // over and picks up the build that was just downloaded.
                 Ok(()) => match what.what {
                     Item::Speech(engine) => self.put_to_use(engine),
-                    Item::Decider => self.decide_with(RouterKind::Local),
+                    Item::Decider(_) => self.decide_with(RouterKind::Local),
                     Item::Embedder(_) => self.decide_with(RouterKind::Embed),
                 },
                 Err(e) => {
@@ -2250,7 +2368,7 @@ impl Window {
         widgets::section(ui, &theme, "Speech recognition");
         let mut picked = None;
         widgets::group(ui, &theme, |g| {
-            for &(engine, title, note) in engines() {
+            for &(engine, title, note) in engines(&self.machine) {
                 let tag = (in_use == engine).then_some(("In use", theme.accent));
                 let gap = stt::gap(engine, &config.voice.languages());
                 let note = match gap {
@@ -2282,6 +2400,23 @@ impl Window {
             // Nothing to download and nothing to set.
             Engine::System => {}
             Engine::Endpoint => self.endpoint(ui, config),
+            Engine::Large => {
+                let models: Vec<Download> = large::fitting(&self.machine)
+                    .into_iter()
+                    .map(Download::Large)
+                    .collect();
+                self.downloads(ui, config, shared, "Larger model", &models);
+                if !config.voice.gpu {
+                    ui.add_space(12.0);
+                    widgets::callout(
+                        ui,
+                        &theme,
+                        Tone::Info,
+                        "Meant for the graphics card",
+                        "Turn on the graphics card below: these models are offered for it, and on the processor they have not been tried.",
+                    );
+                }
+            }
         }
 
         widgets::section(ui, &theme, "Graphics card");
@@ -2770,6 +2905,10 @@ impl Window {
             Engine::Parakeet => Download::Parakeet.ready(false),
             Engine::Qwen => Download::Qwen(config.voice.qwen_model).ready(false),
             Engine::FunAsr => Download::FunAsr.ready(false),
+            Engine::Large => {
+                let model = Download::Large(config.voice.large_model);
+                model.fits(&self.machine).yes() && model.ready(false)
+            }
             Engine::System => system_stt::OFFERED,
             Engine::Endpoint => config.voice.stt_base_url.is_some(),
         };
@@ -2809,9 +2948,9 @@ impl Window {
                 let title = match size {
                     Download::Parakeet => "Parakeet Unified English 0.6B",
                     Download::FunAsr => "Fun-ASR MLT Nano",
-                    Download::Qwen(_) => size.title(),
+                    Download::Qwen(_) | Download::Large(_) => size.title(),
                 };
-                g.row(title, download_note(size), |ui| {
+                g.row(title, &download_note(size), |ui| {
                     if let Some((done, total)) = fetching {
                         fetch_progress(ui, &theme, done, total);
                     } else if ready && chosen {
@@ -3049,9 +3188,10 @@ impl Window {
         if !self.asked_browsers {
             self.asked_browsers = true;
             self.send(Job::Browsers);
+            self.send(Job::Registered);
         }
         self.browsers(ui, shared);
-        self.other_apps(ui);
+        self.other_apps(ui, shared);
     }
 
     fn browsers(&mut self, ui: &mut Ui, shared: &Shared) {
@@ -3224,18 +3364,58 @@ impl Window {
         }
     }
 
-    /// How an AI app of the user's own gets to work through Gesit.
-    fn other_apps(&mut self, ui: &mut Ui) {
+    /// How an AI app of the user's own gets to work through Gesit: a button
+    /// that registers it with the app's own command where the app has one
+    /// and is here, the steps otherwise.
+    fn other_apps(&mut self, ui: &mut Ui, shared: &Shared) {
         let theme = self.theme.clone();
         widgets::section(ui, &theme, "AI apps");
         let mut copy = None;
+        let mut register = None;
+        let busy = shared.registering;
         widgets::group(ui, &theme, |g| {
             g.fact(
                 "Your AI app thinks, Gesit works the computer",
-                "Register Gesit in the app you already use. It can then see the screen, use your applications and ask you things. Gesit still asks you before anything risky, and has to be open.",
+                "Register Gesit in the app you already use. It can then see the screen, use your applications and ask you things, and work your browser once it is connected above. Gesit still asks you before anything risky, and has to be open.",
                 |_| {},
             );
+            if let Some(error) = &shared.register_error {
+                g.fact("Gesit could not be registered", &sentence(error), |_| {});
+            }
             for app in crate::connect::known_apps() {
+                let known = shared.registered.as_ref().and_then(|all| all.get(app.key));
+                let state = match known {
+                    Some(connect::Registered::Missing) | None => None,
+                    Some(state) => Some(state),
+                };
+                if let (Some(state), Some(_)) = (state, &app.register) {
+                    let note = match state {
+                        connect::Registered::Yes => {
+                            "Gesit is registered here, for all your projects.".to_string()
+                        }
+                        connect::Registered::Unknown(why) if !why.is_empty() => {
+                            format!("Not connected, as far as it says: {}", sentence(why))
+                        }
+                        _ => "Not connected. The button runs the app's own command for it."
+                            .to_string(),
+                    };
+                    g.row(app.name, &note, |ui| match state {
+                        connect::Registered::Yes => {
+                            widgets::status(ui, &theme, theme.accent, "Connected")
+                        }
+                        _ if busy == Some(app.key) => {
+                            widgets::status(ui, &theme, theme.quiet, "Connecting")
+                        }
+                        _ => {
+                            if widgets::button(ui, &theme, Kind::Primary, "Connect").clicked()
+                                && busy.is_none()
+                            {
+                                register = Some(app.key);
+                            }
+                        }
+                    });
+                    continue;
+                }
                 g.command(app.name, app.about, &app.copy, |ui| {
                     let label = if self.copied.as_deref() == Some(app.key) {
                         "Copied"
@@ -3251,6 +3431,13 @@ impl Window {
         if let Some((key, text)) = copy {
             ui.ctx().copy_text(text);
             self.copied = Some(key.to_string());
+        }
+        if let Some(key) = register {
+            let mut shared = self.shared.lock().unwrap();
+            shared.registering = Some(key);
+            shared.register_error = None;
+            drop(shared);
+            self.send(Job::Register(key));
         }
     }
 
@@ -3308,37 +3495,78 @@ impl Window {
         self.set(&["router", "kind"], Change::Text(kind.key().into()));
     }
 
-    /// The model on this computer: downloading it, and the graphics card.
+    /// The model on this computer: which one, where a larger one fits,
+    /// downloading it, and the graphics card.
     fn local_decider(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let theme = self.theme.clone();
         let gpu = config.router.gpu;
-        let own_file = !route::is_on_offer(&config.router);
+        let chosen = Decider::named(&config.router.model);
         let ready = route::ready(&config.router);
-        let missing = route::missing_bytes(gpu);
+        // A file of the user's own has nothing to download.
+        let missing = chosen.map_or(0, |decider| route::missing_bytes(decider, gpu));
         let fetching = shared
             .fetch
             .as_ref()
-            .filter(|fetching| fetching.what.what == Item::Decider)
+            .filter(|fetching| chosen.is_some_and(|one| fetching.what.what == Item::Decider(one)))
             .map(|fetching| (fetching.done, fetching.total));
         let busy = shared.fetch.is_some();
-        let (mut download, mut licence, mut card) = (false, false, None);
+        // The larger ones only where they fit; elsewhere there is no list.
+        let offered: Vec<Decider> = Decider::ALL
+            .into_iter()
+            .filter(|one| one.fits(&self.machine).yes())
+            .collect();
+        let (mut picked, mut download, mut licence, mut card) = (None, false, false, None);
+        if self.show_larger {
+            ui.scroll_to_cursor(Some(Align::Center));
+        }
         widgets::group(ui, &theme, |g| {
-            let title = if own_file {
-                config.router.model.as_str()
-            } else {
-                route::MODEL_TITLE
+            if offered.len() > 1 {
+                let shown = match chosen {
+                    Some(decider) => decider.title(),
+                    None => config.router.model.as_str(),
+                };
+                let entries: Vec<Entry> = offered
+                    .iter()
+                    .map(|one| Entry::new(one.title(), "", Some(*one) == chosen))
+                    .collect();
+                g.row(
+                    "Model",
+                    "This computer can also run the larger ones. They were not tried by Gesit.",
+                    |ui| {
+                        ui.add_enabled_ui(!busy, |ui| {
+                            picked = widgets::dropdown(ui, &theme, "Model", shown, 240.0, &entries)
+                                .and_then(|index| offered.get(index).copied());
+                        });
+                    },
+                );
+            }
+            let (title, note) = match chosen {
+                None => (
+                    config.router.model.clone(),
+                    "A model file of your own, named in the settings file.".to_string(),
+                ),
+                Some(decider) if decider.is_large() => (
+                    decider.title().to_string(),
+                    format!(
+                        "{} {}. Needs about {} of memory, worked out from its file, not measured.",
+                        decider.note(),
+                        route::LICENCE,
+                        decider
+                            .need()
+                            .map_or_else(String::new, |need| hardware::gb(need.bytes))
+                    ),
+                ),
+                Some(decider) => (
+                    decider.title().to_string(),
+                    format!("{}. {}", route::LICENCE, route::LICENCE_LIMIT),
+                ),
             };
-            let note = if own_file {
-                "A model file of your own, named in the settings file.".to_string()
-            } else {
-                format!("{}. {}", route::LICENCE, route::LICENCE_LIMIT)
-            };
-            g.row(title, &note, |ui| {
+            g.row(&title, &note, |ui| {
                 if let Some((done, total)) = fetching {
                     fetch_progress(ui, &theme, done, total);
-                } else if own_file && !ready {
+                } else if chosen.is_none() && !ready {
                     widgets::remark(ui, theme.quiet, "Not found");
-                } else if !own_file && missing > 0 {
+                } else if chosen.is_some() && missing > 0 {
                     ui.add_enabled_ui(!busy, |ui| {
                         let label = format!("Download \u{b7} {}", size_label(missing));
                         download = widgets::button(ui, &theme, Kind::Primary, &label).clicked();
@@ -3346,7 +3574,7 @@ impl Window {
                 } else if config.router.kind == RouterKind::Local {
                     widgets::tag(ui, &theme, theme.accent, "In use");
                 }
-                if !own_file && fetching.is_none() {
+                if chosen.is_some() && fetching.is_none() {
                     licence = widgets::button(ui, &theme, Kind::Plain, "Licence").clicked();
                 }
             });
@@ -3360,19 +3588,26 @@ impl Window {
                 }
             });
         });
-        if download {
-            self.start_fetch(Fetch {
-                what: Item::Decider,
-                gpu,
-            });
+        if let Some(one) = picked
+            && Some(one) != chosen
+        {
+            self.set(&["router", "model"], Change::Text(one.name().into()));
         }
-        if licence {
-            self.open_page(route::LICENCE_URL);
+        if let Some(decider) = chosen {
+            if download {
+                self.start_fetch(Fetch {
+                    what: Item::Decider(decider),
+                    gpu,
+                });
+            }
+            if licence {
+                self.open_page(decider.licence_url());
+            }
         }
         if let Some(on) = card {
             self.set(&["router", "gpu"], Change::Flag(on));
         }
-        if ready && !own_file && missing > 0 && fetching.is_none() {
+        if ready && chosen.is_some() && missing > 0 && fetching.is_none() {
             ui.add_space(12.0);
             widgets::callout(
                 ui,
@@ -4126,6 +4361,9 @@ pub fn run(start_error: Option<String>, pictures: Option<PathBuf>) -> Result<()>
                 window.shared.lock().unwrap().start_error = error;
             }
             if window.pictures.is_some() {
+                // A strong computer that does not exist, so that the larger
+                // models can be pictured on one that cannot run them.
+                window.machine = Machine::pictured();
                 let (found, connected) = pictured_browsers();
                 let mut shared = window.shared.lock().unwrap();
                 shared.browsers = Some(Arc::new(found));
@@ -4150,6 +4388,7 @@ mod tests {
         assert!(gpu_note(Engine::Parakeet).1.contains(GPU_WAY));
         assert!(gpu_note(Engine::FunAsr).0 && !gpu_note(Engine::System).0);
         assert!(!gpu_note(Engine::Endpoint).0);
+        assert!(gpu_note(Engine::Large).0);
     }
 
     #[test]
@@ -4290,13 +4529,15 @@ mod tests {
 
     #[test]
     fn every_engine_the_config_knows_is_offered() {
+        let strong = Machine::pictured();
         for engine in [
             Engine::Parakeet,
             Engine::Qwen,
             Engine::FunAsr,
             Engine::Endpoint,
+            Engine::Large,
         ] {
-            assert!(engines().any(|(offered, ..)| *offered == engine));
+            assert!(engines(&strong).any(|(offered, ..)| *offered == engine));
         }
         // The one Gesit starts with is the first, and the system's own is
         // there only where there is one.
@@ -4304,8 +4545,16 @@ mod tests {
             ENGINES[0].0,
             Config::parse(config::EXAMPLE).unwrap().voice.engine()
         );
-        let system = engines().any(|(engine, ..)| *engine == Engine::System);
+        let system = engines(&strong).any(|(engine, ..)| *engine == Engine::System);
         assert_eq!(system, !cfg!(target_os = "linux"));
+        // A computer the larger models do not fit is not shown them at all.
+        let mut weak = strong;
+        weak.cards = vec![hardware::Card::new("Intel(R) Iris(R) Xe Graphics", None)];
+        assert!(!engines(&weak).any(|(engine, ..)| *engine == Engine::Large));
+        assert_eq!(
+            engines(&weak).count() + 1,
+            engines(&Machine::pictured()).count()
+        );
         assert!(LANGUAGES.iter().any(|(code, _)| *code == "id"));
     }
 
@@ -4496,7 +4745,7 @@ mod tests {
 
     #[test]
     fn no_engine_is_praised_over_another() {
-        for (engine, _, note) in &ENGINES[..4] {
+        for (engine, _, note) in &ENGINES {
             let said = note.to_lowercase();
             for claim in ["faster", "accurate", "better", "best", "strong"] {
                 assert!(!said.contains(claim), "{engine:?}: {said}");

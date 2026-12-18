@@ -130,6 +130,11 @@ listen_on_start = true # listen from the moment Gesit starts
 #               language named below. Not on Linux, and not yet tried on a
 #               real machine.
 #   "endpoint"  the OpenAI-compatible service at stt_base_url
+#   "large"     a larger model, on a computer that can run it: an NVIDIA
+#               graphics card with enough memory of its own, or a Mac with an
+#               M3 chip or newer and enough memory (`gesit doctor` says which
+#               fit). Elsewhere Parakeet listens instead and you are told once.
+#               See large_model. Not tried by Gesit yet.
 # Gesit is made for English; other languages may work.
 # Left out: "endpoint" when stt_base_url is set, "parakeet" otherwise.
 # engine = "parakeet"
@@ -137,6 +142,12 @@ listen_on_start = true # listen from the moment Gesit starts
 # 2.5 GB to download (`gesit setup --qwen-1.7b`), takes about twice as long
 # and about 3 GB of memory.
 # qwen_model = "0.6b"
+# The larger model: "vibevoice-asr" (VibeVoice-ASR 8.3B by Microsoft, MIT,
+# 9 GB; needs a 12 GB card or an 18 GB Mac, `gesit setup --vibevoice-asr`) or
+# "qwen3-omni-30b" (Qwen3-Omni 30B-A3B by Qwen, Apache 2.0, 20 GB; needs a
+# 24 GB card or a 36 GB Mac, `gesit setup --qwen3-omni`). What each needs is
+# worked out from its files, not measured.
+# large_model = "vibevoice-asr"
 # Run the speech model on the graphics card. How much quicker that is
 # depends on the card and the engine: try it and compare. It takes another
 # copy of the engine's server (Vulkan; the settings window downloads it).
@@ -240,7 +251,11 @@ learn = true           # let it write down what helps next time: your name,
 # under the LFM Open License v1.0, which leaves out commercial use by
 # organisations with a yearly revenue of 10 million US dollars or more:
 # https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE
-# Its makers do not list Indonesian among its languages.
+# Its makers do not list Indonesian among its languages. On a computer that can
+# run them (an NVIDIA card with 4 or 6 GB, or a Mac with an M3 or newer and
+# 8 GB), the same makers' d1-omni-2b (1.8 GB) and d1-3b (2.9 GB), under the
+# same licence; not tried by Gesit, whose questions were measured with the
+# 600M one. Elsewhere d1-omni-600m decides instead.
 #
 # "embed": an embedding model on this computer compares the sound of what you
 # said with the commands at hand and starts one that is close enough, without
@@ -253,7 +268,8 @@ threshold = 0.8        # how sure the local one has to be, 0 to 1; below that
                        # your AI decides. "embed" has limits of its own
 timeout_ms = 800       # how long the local one may take; after that your AI
                        # decides
-model = "d1-omni-600m" # for "local"; or the path of another .gguf model
+model = "d1-omni-600m" # for "local"; d1-omni-2b or d1-3b where they fit, or
+                       # the path of another .gguf model
 gpu = false            # run the local one or the embedder on the graphics card
                        # (Vulkan)
 embedder = "clap2-xs"  # for "embed": clap2-xxs, clap2-xs, clap2-small,
