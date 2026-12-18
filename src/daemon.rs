@@ -1510,7 +1510,12 @@ impl Daemon {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .quiet();
-        crate::os::stay_on_top(&mut command);
+        // Always on top: through XWayland, where the desktop honours it.
+        if !crate::os::stay_on_top(&mut command) {
+            log!(
+                "the panel opens as a Wayland window: with no X11 display (DISPLAY) it cannot be kept above the others"
+            );
+        }
         match command.spawn() {
             Ok(child) => *panel = Some(child),
             Err(e) => log!("could not open the panel: {e}"),
@@ -1901,7 +1906,7 @@ impl Daemon {
                 if daemon.ensure_desktop().await.is_none() && wanted && first {
                     notify(
                         "Gesit cannot see the screen",
-                        "Screen sharing was not allowed or is not available. Quit Gesit and open it again to be asked once more.",
+                        "Screen sharing was not allowed or is not available. Open Gesit's window and press \"Ask to share the screen again\" on Home.",
                     );
                 }
                 daemon.refresh_tray().await;
@@ -1920,14 +1925,21 @@ impl Daemon {
 
     /// Returns the screen session, opening it if it is not open or has ended.
     async fn ensure_desktop(&self) -> Option<Arc<Desktop>> {
+        self.connect_desktop().await.ok()
+    }
+
+    /// The same, with why there is no screen session when there is none.
+    /// A session that was refused, lost or ended is asked for anew, as
+    /// often as this is called.
+    async fn connect_desktop(&self) -> Result<Arc<Desktop>> {
         if !self.ctx.config.screen.enabled {
-            return None;
+            bail!("looking at the screen is turned off in the settings");
         }
         let _one_at_a_time = self.connecting.lock().await;
         if let Some(desktop) = self.ctx.desktop.read().await.clone()
             && desktop.is_alive()
         {
-            return Some(desktop);
+            return Ok(desktop);
         }
         // One that has ended may still capture other screens.
         let ended = self.ctx.desktop.write().await.take();
@@ -1939,12 +1951,12 @@ impl Daemon {
                 log!("screen {}", shared_as(&desktop));
                 *self.ctx.desktop.write().await = Some(desktop.clone());
                 self.write_device();
-                Some(desktop)
+                Ok(desktop)
             }
             Err(e) => {
                 log!("screen not shared: {e:#}");
                 *self.ctx.desktop.write().await = None;
-                None
+                Err(e)
             }
         }
     }
@@ -1977,15 +1989,14 @@ impl Daemon {
                 old.close().await;
             }
         }
-        let desktop = self.ensure_desktop().await;
+        let desktop = self.connect_desktop().await;
         self.refresh_tray().await;
         match desktop {
-            Some(desktop) => Reply::Done(screen_list(&desktop.screens())),
-            None => Reply::Error(
-                "no screen is shared: it was not allowed or is not available. \
-                 `gesit screens --reshare` asks again"
-                    .into(),
-            ),
+            Ok(desktop) => Reply::Done(screen_list(&desktop.screens())),
+            Err(e) => Reply::Error(format!(
+                "no screen is shared ({e:#}). Ask again from Gesit's window, Home, \
+                 or with `gesit screens --reshare`"
+            )),
         }
     }
 

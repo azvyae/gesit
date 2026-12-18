@@ -21,8 +21,9 @@ use eframe::egui::{
 
 use super::theme::{self, Theme};
 use super::widgets::{self, Kind};
+use super::window;
 use crate::actions::shorten;
-use crate::config::{Config, Replies};
+use crate::config::Replies;
 use crate::edit::{self, Change};
 use crate::hearing::{Board, Card, CardKind, Said};
 use crate::ipc::{Reply, Request, Want};
@@ -61,14 +62,24 @@ fn size_for(board: &Board, small: bool) -> Vec2 {
     }
 }
 
-/// Where the panel stands among the other windows.
-fn level(on_top: bool) -> WindowLevel {
-    if on_top {
-        WindowLevel::AlwaysOnTop
-    } else {
-        WindowLevel::Normal
+/// How large the window is: the user's own size once they resized it, the
+/// dot at rest whatever it is.
+fn size_with(board: &Board, small: bool, user: Option<Vec2>) -> Vec2 {
+    match user {
+        Some(user) if !small => user,
+        _ => size_for(board, small),
     }
 }
+
+/// After how long the panel asks again to stay above the other windows,
+/// counted from when it was shown, shrunk, opened or resized: some window
+/// managers drop the request, and one sent before the window is on the
+/// screen is not heard at all.
+const LIFTS: [Duration; 3] = [
+    Duration::ZERO,
+    Duration::from_millis(300),
+    Duration::from_millis(1200),
+];
 
 /// What the panel knows of Gesit, kept by the thread that asks for it.
 #[derive(Default)]
@@ -264,12 +275,20 @@ struct Panel {
     typed: String,
     /// What the user is busy with, being typed, while that is open.
     context: Option<(String, String)>,
-    /// Whether the window was last asked to stay above the others.
-    on_top: bool,
     /// Shrunk to the dot.
     small: bool,
     /// The size the window was last asked to be.
     size: Option<Vec2>,
+    /// The size the user gave the open panel, kept from one time to the next.
+    user_size: Option<Vec2>,
+    /// The user is resizing the window: the size it has is theirs.
+    resizing: bool,
+    /// When the user's size last changed and is not written down yet.
+    unsaved: Option<Instant>,
+    /// When the window was last asked to stay on top, and how often since.
+    lift: Option<(Instant, usize)>,
+    /// Frames drawn: the window is on the screen from the second on.
+    frames: u64,
     placed: bool,
     seen_raise: u64,
     seen_card: Option<Card>,
@@ -280,7 +299,7 @@ struct Panel {
 }
 
 impl Panel {
-    fn new(cc: &eframe::CreationContext<'_>, pictures: Option<PathBuf>, on_top: bool) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, pictures: Option<PathBuf>) -> Self {
         let theme = match std::env::var("GESIT_THEME").as_deref() {
             Ok("light") => Theme::light(),
             Ok("dark") => Theme::dark(),
@@ -307,9 +326,17 @@ impl Panel {
             requests,
             typed: String::new(),
             context: None,
-            on_top,
             small: false,
             size: None,
+            // Pictures show the panel's own sizes.
+            user_size: pictures
+                .is_none()
+                .then(window::remembered_panel_size)
+                .flatten(),
+            resizing: false,
+            unsaved: None,
+            lift: Some((Instant::now(), 0)),
+            frames: 0,
             placed: false,
             seen_raise,
             seen_card: None,
@@ -360,10 +387,6 @@ impl Panel {
             }
         }
 
-        if board.on_top != self.on_top {
-            self.on_top = board.on_top;
-            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level(board.on_top)));
-        }
         // A file or a folder dropped on the panel is something to read.
         let dropped = ctx.input(|input| {
             let mut files = input.raw.dropped_files.iter();
@@ -380,7 +403,8 @@ impl Panel {
             self.small = false;
         }
 
-        let want = size_for(board, self.small);
+        self.follow_user_size(ctx);
+        let want = size_with(board, self.small, self.user_size);
         if self.size != Some(want) {
             // The right edge stays where it is: the dot sits where the
             // panel's corner was.
@@ -390,7 +414,20 @@ impl Panel {
                 let at = pos2(outer.right() - want.x, outer.top());
                 ctx.send_viewport_cmd(ViewportCommand::OuterPosition(at));
             }
+            // The smallest size first: the dot is smaller than an open
+            // panel may be made.
+            let least = if self.small {
+                Vec2::splat(DOT)
+            } else {
+                window::PANEL_MIN.min(want)
+            };
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(least));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(want));
+            if self.size.is_some() {
+                self.lift = Some((Instant::now(), 0));
+            }
+            // A size set here is not the user's.
+            self.resizing = false;
             self.size = Some(want);
         }
         if !self.placed
@@ -399,6 +436,59 @@ impl Panel {
             self.placed = true;
             let at = pos2((monitor.x - want.x - CORNER.x).max(0.0), CORNER.y);
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(at));
+        }
+    }
+
+    /// While the user resizes the window, the size it has is theirs: it
+    /// is no longer set for what is shown, and is kept for the next time
+    /// once it has stopped changing.
+    fn follow_user_size(&mut self, ctx: &egui::Context) {
+        if self.small {
+            self.resizing = false;
+        }
+        if self.resizing
+            && let Some(inner) = ctx.input(|input| input.viewport().inner_rect)
+            && let Some(size) = window::panel_size(inner.size())
+            && Some(size) != self.size
+        {
+            self.user_size = Some(size);
+            self.size = Some(size);
+            self.unsaved = Some(Instant::now());
+            self.lift = Some((Instant::now(), 0));
+        }
+        if let Some(at) = self.unsaved {
+            if at.elapsed() >= Duration::from_millis(600) {
+                self.unsaved = None;
+                if let Some(size) = self.user_size
+                    && self.pictures.is_none()
+                {
+                    window::remember_panel_size(size);
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(650));
+            }
+        }
+    }
+
+    /// Asks the window manager again to keep the panel above the others,
+    /// at the times of `LIFTS`.
+    fn stay_on_top(&mut self, ctx: &egui::Context) {
+        let Some((from, sent)) = self.lift else {
+            return;
+        };
+        // The first frame is drawn before the window is shown.
+        if self.frames < 2 {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        }
+        let since = from.elapsed();
+        if since >= LIFTS[sent] {
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
+            let sent = sent + 1;
+            self.lift = (sent < LIFTS.len()).then_some((from, sent));
+        }
+        if let Some((_, sent)) = self.lift {
+            ctx.request_repaint_after(LIFTS[sent].saturating_sub(since));
         }
     }
 
@@ -481,11 +571,9 @@ impl Panel {
 
     fn header(&mut self, ui: &mut Ui, rect: Rect, board: &Board) {
         let theme = self.theme.clone();
-        // The whole strip moves the window; its controls sit above it.
-        let grip = ui.interact(rect, Id::new("gesit-panel-grip"), Sense::click_and_drag());
-        if grip.drag_started_by(PointerButton::Primary) {
-            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-        }
+        // The whole strip moves the window, on the press itself; its
+        // controls keep theirs, and its outer edge resizes.
+        window::grab(ui.ctx(), &[rect.shrink(window::EDGE)]);
         let inside = rect.shrink2(vec2(12.0, 0.0));
         let layout = Layout::left_to_right(Align::Center);
         ui.scope_builder(UiBuilder::new().max_rect(inside).layout(layout), |ui| {
@@ -585,16 +673,6 @@ impl Panel {
                 );
             }
             ui.label(RichText::new("Conversation").color(theme.text));
-            ui.add_space(10.0);
-            let mut on_top = board.on_top;
-            if widgets::toggle(ui, &theme, &mut on_top, "Keep the panel on top").changed() {
-                self.set(
-                    "panel_on_top",
-                    Change::Flag(on_top),
-                    Control::PanelOnTop(on_top),
-                );
-            }
-            ui.label(RichText::new("On top").color(theme.text));
         });
         if !board.call.is_empty() {
             widgets::remark(
@@ -762,6 +840,7 @@ impl Panel {
                 let above = (room - 12.0 * 2.0 - 22.0 - widgets::CONTROL_HEIGHT - 24.0).max(60.0);
                 egui::ScrollArea::vertical()
                     .id_salt("gesit-panel-card")
+                    .scroll_source(window::SCROLL)
                     .max_height(above)
                     .auto_shrink([false, true])
                     .show(ui, |ui| match card {
@@ -802,6 +881,7 @@ impl Panel {
                     ui.set_width(ui.available_width());
                     egui::ScrollArea::horizontal()
                         .id_salt("gesit-panel-code")
+                        .scroll_source(window::SCROLL)
                         .show(ui, |ui| {
                             ui.add(
                                 egui::Label::new(
@@ -861,6 +941,7 @@ impl Panel {
     fn talk(&self, ui: &mut Ui, board: &Board, theme: &Theme) {
         egui::ScrollArea::vertical()
             .id_salt("gesit-panel-talk-lines")
+            .scroll_source(window::SCROLL)
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -1020,9 +1101,17 @@ impl eframe::App for Panel {
                     self.draw(ui, &board, &notice);
                 }
             });
+        if !self.small && self.pictures.is_none() {
+            let whole = ctx.content_rect();
+            if window::resize_edges(ctx, whole) {
+                self.resizing = true;
+            }
+        }
         if !self.small && ctx.input(|input| input.key_pressed(Key::Escape)) {
             self.small = true;
         }
+        self.frames += 1;
+        self.stay_on_top(ctx);
         self.picture(ctx);
     }
 }
@@ -1030,7 +1119,6 @@ impl eframe::App for Panel {
 /// Opens the panel and returns when it is closed. With `pictures`, it
 /// writes a picture of each of its looks into that directory and closes.
 pub fn run(pictures: Option<PathBuf>) -> Result<()> {
-    let on_top = Config::load().map_or(true, |config| config.hearing.panel_on_top);
     let first = Board {
         mode: Mode::Assist,
         ..Board::default()
@@ -1038,12 +1126,21 @@ pub fn run(pictures: Option<PathBuf>) -> Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("Gesit panel")
         .with_app_id("gesit")
-        .with_inner_size(size_for(&first, false))
+        .with_inner_size(size_with(
+            &first,
+            false,
+            pictures
+                .is_none()
+                .then(window::remembered_panel_size)
+                .flatten(),
+        ))
         .with_min_inner_size([DOT, DOT])
-        .with_resizable(false)
+        // Undecorated: its own edges resize it (`window::resize_edges`).
+        .with_resizable(true)
         .with_decorations(false)
         .with_transparent(true)
-        .with_window_level(level(on_top));
+        // Always, and asked again once it is on the screen: see `LIFTS`.
+        .with_window_level(WindowLevel::AlwaysOnTop);
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -1051,7 +1148,7 @@ pub fn run(pictures: Option<PathBuf>) -> Result<()> {
     eframe::run_native(
         "gesit-panel",
         options,
-        Box::new(move |cc| Ok(Box::new(Panel::new(cc, pictures, on_top)))),
+        Box::new(move |cc| Ok(Box::new(Panel::new(cc, pictures)))),
     )
     .map_err(|e| anyhow!("could not open the panel: {e}"))
 }
@@ -1079,15 +1176,19 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_on_top_unless_that_is_turned_off() {
-        assert_eq!(level(true), WindowLevel::AlwaysOnTop);
-        assert_eq!(level(false), WindowLevel::Normal);
-        assert!(
-            Config::parse(crate::config::EXAMPLE)
-                .unwrap()
-                .hearing
-                .panel_on_top
-        );
+    fn the_users_size_holds_for_the_open_panel_only() {
+        let code = Board {
+            mode: Mode::Assist,
+            card: Some(Card {
+                code: "x = 1".into(),
+                ..Card::default()
+            }),
+            ..Board::default()
+        };
+        let mine = vec2(500.0, 400.0);
+        assert_eq!(size_with(&code, false, Some(mine)), mine);
+        assert_eq!(size_with(&code, true, Some(mine)), Vec2::splat(DOT));
+        assert_eq!(size_with(&code, false, None), size_for(&code, false));
     }
 
     #[test]
@@ -1134,9 +1235,13 @@ mod tests {
                     context: sample
                         .editing
                         .then(|| (board.about.clone(), board.path.clone())),
-                    on_top: true,
                     small: false,
                     size: None,
+                    user_size: None,
+                    resizing: false,
+                    unsaved: None,
+                    lift: None,
+                    frames: 0,
                     placed: false,
                     seen_raise: 0,
                     seen_card: None,

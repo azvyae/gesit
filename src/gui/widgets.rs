@@ -879,6 +879,7 @@ fn entry_list(ui: &mut Ui, theme: &Theme, list: egui::Id, entries: &[Entry]) -> 
         .id_salt("entries")
         .max_height(LIST_HEIGHT)
         .auto_shrink([false, true])
+        .scroll_source(super::window::SCROLL)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
             for (index, entry) in entries.iter().enumerate() {

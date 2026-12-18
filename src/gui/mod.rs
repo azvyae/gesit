@@ -5,8 +5,10 @@
 
 mod orb;
 pub mod panel;
+mod share;
 mod theme;
 mod widgets;
+mod window;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -18,9 +20,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontFamily, FontId, Id, Key, Layout, PointerButton, Rect,
-    RichText, Sense, Stroke, StrokeKind, TextureOptions, Ui, UiBuilder, ViewportCommand, pos2,
-    vec2,
+    self, Align, Color32, CornerRadius, FontFamily, FontId, Id, Key, Layout, Rect, RichText, Sense,
+    Stroke, StrokeKind, TextureOptions, Ui, UiBuilder, ViewportCommand, pos2, vec2,
 };
 
 use crate::config::{
@@ -1834,21 +1835,16 @@ impl Window {
         painter.line_segment([rail.right_top(), rail.right_bottom()], line);
         painter.rect_stroke(full, CornerRadius::same(radius), line, StrokeKind::Inside);
 
-        // The top of the page and of the sidebar move the window; what is
-        // drawn on them later sits above.
-        let grip = Rect::from_min_max(full.min, pos2(full.right(), full.top() + GRIP));
-        let grab = ui.interact(grip, Id::new("gesit-grip"), Sense::click_and_drag());
-        if grab.drag_started_by(PointerButton::Primary) {
-            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-        }
-
         let watch = matches!(self.page, Page::Home | Page::Connect) && self.pictures.is_none();
         if shared.watch != watch {
             self.shared.lock().unwrap().watch = watch;
         }
 
         self.rail(ui, rail, shared);
-        self.content(ui, content.shrink(1.0), shared);
+        // The page starts under the top strip, so that nothing scrolled
+        // under it takes the press that moves the window.
+        let page = Rect::from_min_max(pos2(content.left(), content.top() + GRIP), content.max);
+        self.content(ui, page.shrink(1.0), shared);
 
         let corner = Rect::from_min_size(
             pos2(content.right() - 48.0, content.top() + 8.0),
@@ -1866,6 +1862,11 @@ impl Window {
         {
             self.wants_close = true;
         }
+
+        // The top strip and the free room of the sidebar move the window;
+        // the controls on them keep their press.
+        let grip = Rect::from_min_max(full.min, pos2(full.right(), full.top() + GRIP));
+        window::grab(ui.ctx(), &[grip, rail]);
     }
 
     /// The sidebar: Gesit and what it is doing at the top, the pages in
@@ -1999,13 +2000,14 @@ impl Window {
         egui::ScrollArea::vertical()
             .id_salt(self.page.name())
             .auto_shrink([false, false])
+            .scroll_source(window::SCROLL)
             .show(&mut area, |ui| {
                 ui.add_space((1.0 - come) * 6.0);
                 egui::Frame::new()
                     .inner_margin(egui::Margin {
                         left: MARGIN as i8,
                         right: MARGIN as i8,
-                        top: 40,
+                        top: 0,
                         bottom: 48,
                     })
                     .show(ui, |ui| {
@@ -2163,6 +2165,11 @@ impl Window {
         if let Some(page) = went {
             self.go(page);
         }
+        if let Some(state) = state
+            && config.screen.enabled
+        {
+            self.screen_share(ui, state.screen_shared);
+        }
         if !shared.start_error.is_empty() && shared.state.is_none() {
             ui.add_space(3.0 * theme::STEP);
             widgets::callout(
@@ -2172,6 +2179,71 @@ impl Window {
                 "Why it did not start",
                 &sentence(&shared.start_error),
             );
+        }
+    }
+
+    /// Whether Gesit sees the screen, and a way to have the desktop ask
+    /// again: after the user refused, or the shared screen was lost.
+    fn screen_share(&mut self, ui: &mut Ui, sees: bool) {
+        let theme = self.theme.clone();
+        widgets::section(ui, &theme, "Screen");
+        ui.add_space(theme::STEP);
+        let asking = share::now();
+        let waiting = asking == share::Asking::Waiting;
+        let (line, ink) = if waiting {
+            (
+                "Your desktop is asking which screens Gesit may see and whether it may use the pointer and keyboard. Answer it there.",
+                theme.text,
+            )
+        } else if sees {
+            (
+                "Gesit sees the screen and can use the pointer and keyboard.",
+                theme.quiet,
+            )
+        } else {
+            (
+                "Gesit cannot see the screen: sharing was refused, stopped or is not available.",
+                theme.fail,
+            )
+        };
+        ui.add(
+            egui::Label::new(
+                RichText::new(line)
+                    .font(FontId::new(theme::BODY, FontFamily::Proportional))
+                    .color(ink),
+            )
+            .wrap(),
+        );
+        ui.add_space(theme::STEP);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::STEP;
+            let kind = if sees { Kind::Plain } else { Kind::Primary };
+            let label = if waiting {
+                "Waiting for your answer\u{2026}"
+            } else {
+                "Ask to share the screen again"
+            };
+            ui.add_enabled_ui(!waiting, |ui| {
+                if widgets::button(ui, &theme, kind, label)
+                    .on_hover_text("Your desktop asks again which screens Gesit may see and whether it may use the pointer and keyboard.")
+                    .clicked()
+                {
+                    share::ask(ui.ctx());
+                }
+            });
+        });
+        if let share::Asking::Answered(answer) = asking {
+            ui.add_space(2.0 * theme::STEP);
+            match answer {
+                Ok(text) => widgets::callout(ui, &theme, Tone::Info, "Screen shared", &text),
+                Err(why) => widgets::callout(
+                    ui,
+                    &theme,
+                    Tone::Fail,
+                    "The screen is not shared",
+                    &sentence(&why),
+                ),
+            }
         }
     }
 
