@@ -152,13 +152,13 @@ export const id: readonly Guide[] = [
             {
                 h2: "Nyambungin browsermu",
                 p: [
-                    "Ekstensinya belum ada di toko browser, jadi pasangnya masih manual.",
+                    "Ekstensinya belum ada di toko browser, jadi muatnya masih manual, sekali aja. Sisanya disiapin Gesit dari jendela pengaturannya.",
                 ],
                 steps: [
-                    "Buka Gesit.",
-                    "Jalanin `gesit setup --browser chrome`. Bisa juga chromium, edge, brave, atau firefox.",
-                    "Muat folder yang dia sebutin. Di Chrome, pakai Load unpacked di halaman ekstensi dengan Developer mode nyala.",
-                    "Lihat tombol ekstensinya buat mastiin udah tersambung.",
+                    "Buka Gesit, masuk ke Connect.",
+                    "Pencet Connect di samping browsermu. Chrome, Chromium, Edge, Brave, dan Firefox muncul kalau terpasang.",
+                    "Ikutin tiga langkah yang kebuka, yaitu halaman ekstensi, Developer mode, lalu Load unpacked dengan folder yang disebutin Gesit.",
+                    "Barisnya nulis Connected kalau udah berhasil. Habis Gesit di-update, filenya diperbarui sendiri.",
                 ],
             },
             {
