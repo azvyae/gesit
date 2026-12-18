@@ -57,15 +57,13 @@ mod edit;
 mod embed;
 mod frames;
 mod front;
-mod funasr;
 mod gui;
 mod hands;
-mod hardware;
 mod hearing;
 mod ipc;
 mod keys;
-mod large;
 mod live;
+mod llama;
 mod mcp;
 mod media;
 mod memory;
@@ -83,7 +81,6 @@ mod prepared;
 mod private;
 mod prompt;
 mod providers;
-mod qwen;
 #[cfg(any(not(target_os = "linux"), test))]
 mod resample;
 mod risk;
@@ -154,35 +151,21 @@ Usage:
   gesit status              show what Gesit is doing
   gesit daemon              run in the foreground (normally started for you)
   gesit quit                stop the daemon
-  gesit setup [--autostart | --no-autostart]
-              [--parakeet | --qwen | --qwen-1.7b | --fun-asr |
-               --vibevoice-asr | --qwen3-omni]
+  gesit setup [--autostart | --no-autostart] [--parakeet]
                             write a config, add Gesit to the application menu and
                             fetch the speech model; the flags turn starting at
-                            login on or off, or download a speech engine and put
-                            it to use: --parakeet (English, 450 MB, the one
-                            Gesit starts with), --qwen (Qwen3-ASR 0.6B, 1 GB),
-                            --qwen-1.7b (its larger model, 2.5 GB), --fun-asr
-                            (Fun-ASR, 31 languages, 1.3 GB); on a computer that
-                            can run them (`gesit doctor` says), --vibevoice-asr
-                            (VibeVoice-ASR 8.3B, 9 GB) or --qwen3-omni
-                            (Qwen3-Omni 30B-A3B, 20 GB), neither tried by Gesit
+                            login on or off, or download Parakeet (English,
+                            450 MB, the speech engine Gesit starts with) and put
+                            it to use
   gesit setup --pad         say what the game controller needs on this computer
-  gesit setup --router [name]
-                            download the model of the local router (experimental,
-                            off until router.kind = \"local\"): d1-omni-600M by
-                            Liquid AI, 410 MB, LFM Open License v1.0
-                            (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE);
-                            on a computer that can run them, d1-omni-2b or
-                            d1-3b, by the same makers and licence, not tried by
-                            Gesit; without a name, the one in the settings
   gesit setup --embedder [name]
-                            download the embedder that matches the sound of what
-                            was said to the commands at hand (experimental, off
-                            until router.kind = \"embed\"): clap2-xxs, clap2-xs,
-                            clap2-small, clap2-medium (by LAION, with clap.cpp)
-                            or embeddinggemma-2 (by Google, with llama.cpp);
-                            without a name, the one in the settings
+                            download the embedder, which matches the sound of
+                            what was said to the commands at hand (Gesit also
+                            downloads it the first time it is needed):
+                            clap2-xxs, clap2-xs, clap2-small, clap2-medium (by
+                            LAION, with clap.cpp) or embeddinggemma-2 (by
+                            Google, with llama.cpp); without a name, the one in
+                            the settings
   gesit setup --mcp [app]   say how Gesit is registered in your AI app: claude,
                             codex, opencode, antigravity, amp or other; without
                             a name, in all of them. It only says it and changes
@@ -209,13 +192,13 @@ Usage:
                             does: which of the two acted, and when;
                             --detector level|neural and --smart-turn try the
                             two models of the voice settings on it
-  gesit route \"<text>\" [--app <title>] [--commands a,b,c]
-                            what the local router would do with something said,
-                            and how long it takes to decide; nothing is done
   gesit route --sound <file.wav> --commands a,b,c
-                            the same for the embedder of the settings, on a
+                            what the embedder of the settings would do with a
                             recording: the two nearest commands, how near, what
                             it would do and how long it took; nothing is done
+  gesit route \"<text>\" --commands a,b,c
+                            the same with words, which only embeddinggemma-2
+                            can go by
 ";
 
 /// What the command line asked for.
@@ -237,24 +220,21 @@ enum Command {
     },
     Setup {
         autostart: Option<bool>,
-        /// A speech engine to download and switch to.
-        engine: Option<stt::Download>,
+        /// Download Parakeet and listen with it.
+        parakeet: bool,
     },
     /// Says how to make the game controller possible.
     SetupPad,
-    /// Downloads the local router's model.
-    SetupRouter(Option<route::Decider>),
     /// Downloads an embedder, or the one in the settings.
     SetupEmbedder(Option<embed::Embedder>),
     /// Says how an AI app is told about `gesit mcp`.
     SetupMcp(Option<String>),
     /// The tools of Gesit for any AI app.
     Mcp,
-    /// Asks the local router about something said, and does nothing.
-    Route(route::RouteState),
-    /// Asks the embedder about a recording, and does nothing.
-    RouteSound {
-        file: String,
+    /// Asks the embedder about a recording, or about words, and does
+    /// nothing.
+    Route {
+        file: Option<String>,
         state: route::RouteState,
     },
     /// Says what the user wants help with, and turns Assist on.
@@ -389,21 +369,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
         }),
         // By itself: it only says something and changes nothing.
         "setup" if rest == ["--pad"] => Ok(Command::SetupPad),
-        "setup" if rest.first().is_some_and(|flag| flag == "--router") => match rest {
-            [_] => Ok(Command::SetupRouter(None)),
-            [_, name] => match route::Decider::named(name) {
-                Some(decider) => Ok(Command::SetupRouter(Some(decider))),
-                None => {
-                    let known: Vec<&str> =
-                        route::Decider::ALL.iter().map(|one| one.name()).collect();
-                    bail!(
-                        "setup --router takes {} or nothing, not \"{name}\"",
-                        known.join(", ")
-                    )
-                }
-            },
-            _ => bail!("setup --router takes one name at most"),
-        },
+
         "setup" if rest.first().is_some_and(|flag| flag == "--embedder") => match rest {
             [_] => Ok(Command::SetupEmbedder(None)),
             [_, name] => Ok(Command::SetupEmbedder(Some(embed::Embedder::named(name)?))),
@@ -442,41 +408,30 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 }
             }
             state.transcript = words.join(" ");
-            if let Some(file) = sound {
-                if state.commands.is_empty() {
-                    bail!(
-                        "route --sound needs the commands, e.g. --commands \"new tab,close tab\""
-                    );
-                }
-                return Ok(Command::RouteSound { file, state });
+            if sound.is_none() && state.transcript.trim().is_empty() {
+                bail!("route what? e.g. gesit route --sound clip.wav --commands left,right");
             }
-            if state.transcript.trim().is_empty() {
-                bail!("route what? e.g. gesit route \"go left\" --commands left,right");
+            if state.commands.is_empty() {
+                bail!("route needs the commands, e.g. --commands \"new tab,close tab\"");
             }
-            Ok(Command::Route(state))
+            Ok(Command::Route { file: sound, state })
         }
         "setup" => {
-            let (mut autostart, mut engine) = (None, None);
+            let (mut autostart, mut parakeet) = (None, false);
             for flag in rest {
                 match flag.as_str() {
                     "--autostart" => autostart = Some(true),
                     "--no-autostart" => autostart = Some(false),
-                    "--parakeet" => engine = Some(stt::Download::Parakeet),
-                    "--qwen" => engine = Some(stt::Download::Qwen(config::QwenSize::Small)),
-                    "--qwen-1.7b" => engine = Some(stt::Download::Qwen(config::QwenSize::Large)),
-                    "--fun-asr" => engine = Some(stt::Download::FunAsr),
-                    "--vibevoice-asr" => {
-                        engine = Some(stt::Download::Large(config::LargeAsr::VibeVoice))
-                    }
-                    "--qwen3-omni" => {
-                        engine = Some(stt::Download::Large(config::LargeAsr::QwenOmni))
-                    }
+                    "--parakeet" => parakeet = true,
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b, --fun-asr, --vibevoice-asr or --qwen3-omni, or --pad, --router, --embedder or --mcp by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart or --parakeet, or --pad, --embedder or --mcp by itself, not \"{other}\""
                     ),
                 }
             }
-            Ok(Command::Setup { autostart, engine })
+            Ok(Command::Setup {
+                autostart,
+                parakeet,
+            })
         }
         "cloud" => Ok(Command::CloudEnded),
         "doctor" => Ok(Command::Doctor),
@@ -649,7 +604,6 @@ fn transcribe(
 
     let config = config::Config::load()?;
     let router = config.router.clone();
-    let fast = config.voice.pace == config::Pace::Fast;
     let mut voice = config.voice;
     voice.detector = detector.unwrap_or(voice.detector);
     voice.smart_turn |= smart_turn;
@@ -661,10 +615,9 @@ fn transcribe(
     if let Some(words) = words {
         return live_words(&voice, &samples, words, sound.then_some(&router));
     }
+    // Gesit always listens the quick way.
     let mut vad = Vad::new(&voice);
-    if fast {
-        vad.set_manner(voice::Manner::Fast);
-    }
+    vad.set_manner(voice::Manner::Fast);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -1033,24 +986,22 @@ fn run(command: Command) -> Result<ExitCode> {
     match command {
         Command::Help => print!("{USAGE}"),
         Command::Version => println!("gesit {}", env!("CARGO_PKG_VERSION")),
-        Command::Setup { autostart, engine } => {
-            // A larger model this computer cannot run is refused before
-            // anything is written.
-            if let Some(engine) = engine {
-                setup::may_fetch(engine)?;
-            }
+        Command::Setup {
+            autostart,
+            parakeet,
+        } => {
             setup::setup(autostart)?;
-            if let Some(engine) = engine {
-                setup::fetch_engine(engine)?;
+            if parakeet {
+                setup::fetch_parakeet()?;
             }
         }
         Command::SetupPad => println!("{}", setup::pad_steps()),
-        Command::SetupRouter(wanted) => setup::fetch_router(wanted)?,
         Command::SetupEmbedder(embedder) => setup::fetch_embedder(embedder)?,
         Command::SetupMcp(app) => println!("{}", mcp::steps(app.as_deref())),
         Command::Mcp => mcp::serve()?,
-        Command::Route(state) => route::command(&state)?,
-        Command::RouteSound { file, state } => embed::command(std::path::Path::new(&file), state)?,
+        Command::Route { file, state } => {
+            embed::command(file.as_deref().map(std::path::Path::new), state)?
+        }
         Command::CloudEnded => println!("Gesit Cloud has ended: Gesit is free, with your own AI."),
         Command::Launch { background } => launch(background)?,
         Command::Settings { pictures } => {
@@ -1274,56 +1225,41 @@ mod tests {
             parse_args(&args("setup")).unwrap(),
             Command::Setup {
                 autostart: None,
-                engine: None
+                parakeet: false
             }
         );
         assert_eq!(
             parse_args(&args("setup --autostart")).unwrap(),
             Command::Setup {
                 autostart: Some(true),
-                engine: None
+                parakeet: false
             }
         );
         assert_eq!(
-            parse_args(&args("setup --no-autostart --qwen")).unwrap(),
+            parse_args(&args("setup --no-autostart --parakeet")).unwrap(),
             Command::Setup {
                 autostart: Some(false),
-                engine: Some(stt::Download::Qwen(config::QwenSize::Small))
+                parakeet: true
             }
         );
-        assert_eq!(
-            parse_args(&args("setup --qwen-1.7b")).unwrap(),
-            Command::Setup {
-                autostart: None,
-                engine: Some(stt::Download::Qwen(config::QwenSize::Large))
-            }
-        );
-        for wanted in [
-            stt::Download::Parakeet,
-            stt::Download::FunAsr,
-            stt::Download::Large(config::LargeAsr::VibeVoice),
-            stt::Download::Large(config::LargeAsr::QwenOmni),
+        // The engines and decision models Gesit no longer has.
+        for gone in [
+            "--qwen",
+            "--qwen-1.7b",
+            "--fun-asr",
+            "--vibevoice-asr",
+            "--qwen3-omni",
+            "--router",
+            "--router d1-3b",
         ] {
-            assert_eq!(
-                parse_args(&args(&format!("setup {}", wanted.flag()))).unwrap(),
-                Command::Setup {
-                    autostart: None,
-                    engine: Some(wanted)
-                }
+            assert!(
+                parse_args(&args(&format!("setup {gone}"))).is_err(),
+                "{gone}"
             );
         }
         assert!(parse_args(&args("setup --everything")).is_err());
         assert_eq!(parse_args(&args("setup --pad")).unwrap(), Command::SetupPad);
-        assert!(parse_args(&args("setup --pad --qwen")).is_err());
-        assert_eq!(
-            parse_args(&args("setup --router")).unwrap(),
-            Command::SetupRouter(None)
-        );
-        assert_eq!(
-            parse_args(&args("setup --router d1-3b")).unwrap(),
-            Command::SetupRouter(Some(route::Decider::D1x3b))
-        );
-        assert!(parse_args(&args("setup --router d1-27b")).is_err());
+        assert!(parse_args(&args("setup --pad --parakeet")).is_err());
         assert_eq!(
             parse_args(&args("setup --embedder")).unwrap(),
             Command::SetupEmbedder(None)
@@ -1353,23 +1289,27 @@ mod tests {
     }
 
     #[test]
-    fn the_router_is_tried_on_what_is_written_after_it() {
+    fn the_embedder_is_tried_on_what_is_written_after_it() {
         assert_eq!(
             parse_args(&args("route go left --app 2048 --commands left,right,")).unwrap(),
-            Command::Route(route::RouteState {
-                transcript: "go left".into(),
-                app: Some("2048".into()),
-                commands: vec!["left".into(), "right".into()],
-                ..route::RouteState::default()
-            })
+            Command::Route {
+                file: None,
+                state: route::RouteState {
+                    transcript: "go left".into(),
+                    app: Some("2048".into()),
+                    commands: vec!["left".into(), "right".into()],
+                    ..route::RouteState::default()
+                }
+            }
         );
         assert!(parse_args(&args("route")).is_err());
+        assert!(parse_args(&args("route go left")).is_err());
         assert!(parse_args(&args("route --app")).is_err());
         assert!(parse_args(&args("route left --loud")).is_err());
         assert_eq!(
             parse_args(&args("route --sound a.wav --commands new,close")).unwrap(),
-            Command::RouteSound {
-                file: "a.wav".into(),
+            Command::Route {
+                file: Some("a.wav".into()),
                 state: route::RouteState {
                     commands: vec!["new".into(), "close".into()],
                     ..route::RouteState::default()

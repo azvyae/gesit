@@ -84,7 +84,7 @@ const ECHO_WINDOW: Duration = Duration::from_secs(20);
 pub const TALK_ROOM: usize = 2400;
 /// The lines of talk the panel keeps to show.
 const BOARD_LINES: usize = 80;
-/// A session of the quick model is started afresh after this many jobs, so
+/// A session of the model is started afresh after this many jobs, so
 /// what it has read does not grow without end.
 const SESSION_CAPTIONS: u64 = 40;
 
@@ -278,7 +278,7 @@ fn nothing(answer: &str) -> bool {
         .all(|c| matches!(c, '-' | '\u{2013}' | '\u{2014}' | '.' | ' '))
 }
 
-/// The words to say from the quick model's answer, and their meaning in
+/// The words to say from the model's answer, and their meaning in
 /// the user's language when it gave one. None when it had nothing to say.
 pub fn spoken_card(answer: &str, about: &str) -> Option<Card> {
     if nothing(answer) {
@@ -319,7 +319,7 @@ pub fn plain_card(answer: &str, about: &str) -> Option<Card> {
     })
 }
 
-/// What the quick model found to help with.
+/// What the model found to help with.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Help {
     /// What was just said, in one plain sentence.
@@ -472,19 +472,19 @@ impl Board {
 }
 
 /// The language the user is at home in, for telling them what a reply
-/// means: the one captions are translated into, or else the first of the
-/// languages they speak to Gesit that is not the meeting's.
-pub fn own_language(translate: &str, spoken: &str, meeting: &str) -> String {
+/// means: the one captions are translated into, or else English, which is
+/// what Gesit hears them speak, where the meeting is held in another.
+pub fn own_language(translate: &str, meeting: &str) -> String {
     let translate = translate.trim();
     if !translate.is_empty() {
         return translate.to_string();
     }
-    crate::config::languages(spoken)
-        .iter()
-        .filter_map(|code| crate::qwen::language_name(code))
-        .find(|name| !name.eq_ignore_ascii_case(meeting.trim()))
-        .unwrap_or_default()
-        .to_string()
+    let meeting = meeting.trim();
+    if meeting.is_empty() || meeting.eq_ignore_ascii_case("English") {
+        String::new()
+    } else {
+        "English".to_string()
+    }
 }
 
 /// The newest line of the others in the talk.
@@ -495,7 +495,7 @@ fn last_of_them(talk: &str) -> &str {
         .unwrap_or_default()
 }
 
-/// The first line of a job for the quick model.
+/// The first line of a job for the model.
 pub fn job(kind: &str, language: &str, own: &str) -> String {
     let own = own.trim();
     if own.is_empty() || own.eq_ignore_ascii_case(language.trim()) {
@@ -828,7 +828,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_to_say_is_read_from_the_quick_models_answer() {
+    fn what_to_say_is_read_from_the_models_answer() {
         let card = spoken_card(
             "\"We expect to finish by [date].\"\n= Kami perkirakan selesai pada [tanggal].\n",
             " Kapan selesai? ",
@@ -889,14 +889,14 @@ mod tests {
     #[test]
     fn the_users_own_language_is_the_one_that_is_not_the_meetings() {
         assert_eq!(
-            own_language(" Bahasa Indonesia ", "en,id", "English"),
+            own_language(" Bahasa Indonesia ", "English"),
             "Bahasa Indonesia"
         );
-        assert_eq!(own_language("", "en,id", "English"), "Indonesian");
-        assert_eq!(own_language("", "en, id", "indonesian"), "English");
-        // One language, or none said: there is nothing to tell apart.
-        assert_eq!(own_language("", "en", "English"), "");
-        assert_eq!(own_language("", "", "English"), "");
+        assert_eq!(own_language("", "indonesian"), "English");
+        // The meeting is in English, as the user speaks: nothing to tell
+        // apart.
+        assert_eq!(own_language("", " english "), "");
+        assert_eq!(own_language("", ""), "");
     }
 
     #[test]

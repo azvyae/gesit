@@ -1,7 +1,7 @@
 //! NVIDIA's Parakeet Unified English 0.6B on this machine: the speech-to-text
 //! engine Gesit starts with. English only, with punctuation and capitals. It
 //! runs in CrispASR's server, which Gesit starts for itself and talks to over
-//! the loopback interface (`crisp.rs`), as it does for Qwen3-ASR.
+//! the loopback interface (`crisp.rs`).
 //!
 //! It takes a one-time download of that server and one model file, about
 //! 450 MB together. The model file is the one that fits the server's
@@ -17,9 +17,6 @@ pub const MODEL: Model = Model {
     bytes: 398_622_016,
     sha256: "3b4aa8a23fcfbaefb5c0cbaf7b3f79a62be637d95188e044c7f56428df143310",
 };
-
-/// The one language it knows.
-pub const LANGUAGES: [&str; 1] = ["en"];
 
 #[cfg(test)]
 mod tests {

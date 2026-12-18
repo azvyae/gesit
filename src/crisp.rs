@@ -1,10 +1,10 @@
-//! CrispASR's server, which reads the models of two of Gesit's speech
-//! engines, Parakeet (`parakeet.rs`) and Fun-ASR (`funasr.rs`). What both
-//! need is here: which build to download, where it is kept, how it is
-//! started. Each engine only names its model file.
+//! CrispASR's server, which reads the model of Parakeet (`parakeet.rs`),
+//! Gesit's speech engine. What it needs is here: which build to download,
+//! where it is kept, how it is started. The engine only names its model
+//! file.
 //!
 //! The server is one fixed release, checked against the checksum its makers
-//! published, and both engines share the one copy. A model file has to fit
+//! published. A model file has to fit
 //! the release: the Parakeet file written for an earlier one gave nonsense.
 //! When the release moves, check every model file with it.
 //!

@@ -7,6 +7,7 @@
 //! can hear neither the stretch of speech Gesit cut out nor a recording.
 //! SAPI reads a stream, which is why it is the one used.
 //!
+//! Gesit hears English, so both are asked for American English (`en-US`).
 //! macOS is asked to recognise on the device where it can for the language;
 //! where it cannot, Apple's servers do it, and the label says so.
 //!
@@ -31,10 +32,12 @@ pub const TITLE: &str = if cfg!(target_os = "macos") {
     "the system's speech recognition"
 };
 
+/// The language the recognizers are asked for: Gesit hears English.
+const LANGUAGE: &str = "en-US";
+
 /// The system's recognizer, ready to be asked.
 pub struct Recognizer {
-    /// The language to expect, as the user's settings name it. None: the
-    /// system's own.
+    /// The language to expect.
     language: Option<String>,
     /// Names to expect. Windows takes none.
     names: Vec<String>,
@@ -44,9 +47,8 @@ pub struct Recognizer {
 impl Recognizer {
     /// Checks that the system can do it, and on macOS asks the user for
     /// permission the first time. Blocks until they have answered.
-    pub fn open(languages: &[String], hint: &str) -> Result<Self> {
-        // The recognizers know one language at a time: the first one named.
-        let language = languages.first().cloned();
+    pub fn open(hint: &str) -> Result<Self> {
+        let language = Some(LANGUAGE.to_string());
         let remark = imp::open(language.as_deref())?;
         Ok(Self {
             language,
@@ -492,7 +494,7 @@ mod tests {
     #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn linux_has_none_and_says_so() {
-        let error = Recognizer::open(&[], "").err().unwrap();
+        let error = Recognizer::open("").err().unwrap();
         assert!(error.to_string().contains("no speech recognition"));
         let voice = crate::config::Voice {
             engine: crate::config::EngineChoice::System,
