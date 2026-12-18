@@ -8,7 +8,9 @@
 //! connected, the daemon starts it the same way (`start`) and waits for the
 //! companion to connect.
 
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
