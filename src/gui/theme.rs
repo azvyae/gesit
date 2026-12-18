@@ -1,5 +1,6 @@
-//! How the settings window looks: Gesit's ink and mint, its own typeface,
-//! and the spacing every page shares.
+//! How the settings window looks: Gesit's ink, the mint to azure gradient as
+//! its one accent, its own typeface, and the type scale and spacing every
+//! page shares.
 
 use std::sync::Arc;
 
@@ -14,6 +15,21 @@ use crate::overlay::{BOLD, MEDIUM};
 pub const WINDOW_RADIUS: u8 = 14;
 pub const GROUP_RADIUS: u8 = 12;
 pub const CONTROL_RADIUS: u8 = 8;
+
+/// The type scale: a page's title, a section's, a row's label, a note.
+pub const TITLE: f32 = 26.0;
+pub const SECTION: f32 = 16.0;
+pub const BODY: f32 = 14.0;
+pub const NOTE: f32 = 12.5;
+/// The sentence on the Home page.
+pub const STATUS: f32 = 24.0;
+
+/// The spacing rhythm, in steps of 8.
+pub const STEP: f32 = 8.0;
+
+/// How long a control takes to answer, and a page to come in, in seconds.
+pub const QUICK: f32 = 0.14;
+pub const PAGE: f32 = 0.12;
 
 /// The name of the heavy cut of the typeface.
 pub fn bold() -> FontFamily {
@@ -35,8 +51,11 @@ pub struct Theme {
     pub text: Color32,
     /// Descriptions and secondary text.
     pub quiet: Color32,
+    /// Where the gradient begins: mint. Also the accent's flat colour.
     pub accent: Color32,
-    /// Text on the accent colour.
+    /// Where it ends: azure.
+    pub accent_end: Color32,
+    /// Text on the accent colour, at either end of the gradient.
     pub on_accent: Color32,
     pub warn: Color32,
     pub fail: Color32,
@@ -47,13 +66,14 @@ impl Theme {
         Self {
             dark: true,
             ground: Color32::from_rgb(0x0e, 0x12, 0x18),
-            rail: Color32::from_rgb(0x0b, 0x0f, 0x14),
-            surface: Color32::from_rgb(0x15, 0x1b, 0x24),
-            raised: Color32::from_rgb(0x1d, 0x25, 0x31),
-            hairline: Color32::from_rgb(0x27, 0x31, 0x40),
+            rail: Color32::from_rgb(0x0a, 0x0d, 0x12),
+            surface: Color32::from_rgb(0x14, 0x1a, 0x22),
+            raised: Color32::from_rgb(0x1c, 0x23, 0x2e),
+            hairline: Color32::from_rgb(0x22, 0x2a, 0x36),
             text: Color32::from_rgb(0xee, 0xf2, 0xf5),
             quiet: Color32::from_rgb(0x9b, 0xa6, 0xb4),
             accent: Color32::from_rgb(0x3d, 0xdc, 0x97),
+            accent_end: Color32::from_rgb(0x62, 0xa6, 0xff),
             on_accent: Color32::from_rgb(0x06, 0x1f, 0x15),
             warn: Color32::from_rgb(0xff, 0xb6, 0x48),
             fail: Color32::from_rgb(0xff, 0x7b, 0x7b),
@@ -63,17 +83,18 @@ impl Theme {
     pub fn light() -> Self {
         Self {
             dark: false,
-            ground: Color32::from_rgb(0xf3, 0xf5, 0xf7),
-            rail: Color32::from_rgb(0xe9, 0xed, 0xf1),
-            surface: Color32::from_rgb(0xff, 0xff, 0xff),
-            raised: Color32::from_rgb(0xf6, 0xf8, 0xfa),
-            hairline: Color32::from_rgb(0xd9, 0xdf, 0xe6),
+            ground: Color32::from_rgb(0xfb, 0xfc, 0xfd),
+            rail: Color32::from_rgb(0xf0, 0xf3, 0xf6),
+            surface: Color32::from_rgb(0xf2, 0xf5, 0xf8),
+            raised: Color32::from_rgb(0xff, 0xff, 0xff),
+            hairline: Color32::from_rgb(0xdf, 0xe4, 0xea),
             text: Color32::from_rgb(0x13, 0x19, 0x22),
-            quiet: Color32::from_rgb(0x55, 0x61, 0x70),
-            accent: Color32::from_rgb(0x0a, 0x84, 0x55),
+            quiet: Color32::from_rgb(0x52, 0x5e, 0x6d),
+            accent: Color32::from_rgb(0x08, 0x76, 0x4b),
+            accent_end: Color32::from_rgb(0x1f, 0x5f, 0xd1),
             on_accent: Color32::from_rgb(0xff, 0xff, 0xff),
-            warn: Color32::from_rgb(0x9a, 0x5b, 0x00),
-            fail: Color32::from_rgb(0xc0, 0x2b, 0x2b),
+            warn: Color32::from_rgb(0x87, 0x4f, 0x00),
+            fail: Color32::from_rgb(0xb4, 0x24, 0x24),
         }
     }
 
@@ -88,6 +109,36 @@ impl Theme {
             Some(true) => Self::light(),
             _ => Self::dark(),
         }
+    }
+
+    /// The accent at a point of the gradient, 0 mint to 1 azure.
+    pub fn gradient(&self, at: f32) -> Color32 {
+        Self::blend(self.accent, self.accent_end, at.clamp(0.0, 1.0))
+    }
+
+    /// The fill of something chosen: an option, the page in the sidebar.
+    pub fn chosen(&self) -> Color32 {
+        Self::blend(
+            self.ground,
+            self.accent,
+            if self.dark { 0.09 } else { 0.07 },
+        )
+    }
+
+    /// The fill under something hovered on `under`, and under something
+    /// pressed.
+    pub fn hover(&self, under: Color32) -> Color32 {
+        Self::blend(under, self.text, 0.06)
+    }
+
+    pub fn press(&self, under: Color32) -> Color32 {
+        Self::blend(under, self.text, 0.12)
+    }
+
+    /// The gradient's colour under a hover (`amount` 0.5) or a press (1):
+    /// darker, so its words keep their contrast in both themes.
+    pub fn pressed_accent(fill: Color32, amount: f32) -> Color32 {
+        Self::blend(fill, Color32::BLACK, 0.16 * amount)
     }
 
     /// A colour between two of the theme's, for hover and pressed states.
@@ -253,13 +304,41 @@ mod tests {
     #[test]
     fn text_is_readable_on_every_surface_in_both_themes() {
         for theme in [Theme::dark(), Theme::light()] {
-            for surface in [theme.ground, theme.rail, theme.surface, theme.raised] {
+            let surfaces = [
+                theme.ground,
+                theme.rail,
+                theme.surface,
+                theme.raised,
+                theme.chosen(),
+                theme.hover(theme.ground),
+                theme.press(theme.ground),
+                theme.hover(theme.rail),
+                theme.hover(theme.surface),
+                Theme::blend(theme.rail, theme.accent, 0.08),
+            ];
+            for surface in surfaces {
                 assert!(contrast(theme.text, surface) >= 7.0, "{theme:?}");
                 assert!(contrast(theme.quiet, surface) >= 4.5, "{theme:?}");
                 assert!(contrast(theme.fail, surface) >= 4.5, "{theme:?}");
                 assert!(contrast(theme.warn, surface) >= 4.5, "{theme:?}");
             }
-            assert!(contrast(theme.on_accent, theme.accent) >= 4.5, "{theme:?}");
+            // Along the whole gradient, and under a press.
+            for at in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let fill = theme.gradient(at);
+                assert!(contrast(theme.on_accent, fill) >= 4.5, "{theme:?} {at}");
+                let pressed = Theme::pressed_accent(fill, 1.0);
+                assert!(contrast(theme.on_accent, pressed) >= 4.5, "{theme:?} {at}");
+            }
+            // A callout's words on its own tint.
+            for tone in [theme.accent, theme.warn, theme.fail] {
+                let tint = Theme::blend(theme.ground, tone, 0.08);
+                assert!(contrast(theme.text, tint) >= 7.0, "{theme:?}");
+                assert!(contrast(tone, tint) >= 4.5, "{theme:?}");
+            }
+            // The accent as text: "In use", "Connected".
+            for surface in [theme.ground, theme.surface, theme.chosen()] {
+                assert!(contrast(theme.accent, surface) >= 4.5, "{theme:?}");
+            }
             // A switch that is on must stand out from the group it sits in.
             assert!(contrast(theme.accent, theme.surface) >= 3.0, "{theme:?}");
         }

@@ -3,6 +3,7 @@
 //! tray over the socket the command line uses, so closing it leaves Gesit
 //! running, and a Gesit that is not running can still be set up.
 
+mod orb;
 pub mod panel;
 mod theme;
 mod widgets;
@@ -42,10 +43,14 @@ use widgets::{Entry, Group, Kind, Tone};
 
 const WIDTH: f32 = 920.0;
 const HEIGHT: f32 = 640.0;
-const HEADER: f32 = 76.0;
-const RAIL: f32 = 184.0;
-/// The mark in the header is the on-screen bar at this size.
-const MARK_SCALE: f32 = 0.66;
+/// The mark in the sidebar is the on-screen bar at this size.
+const MARK_SCALE: f32 = 0.42;
+/// The sidebar's width.
+const RAIL: f32 = 208.0;
+/// The strip at the top of the page that moves the window.
+const GRIP: f32 = 48.0;
+/// The room left and right of a page.
+const MARGIN: f32 = 48.0;
 /// How often the window asks Gesit what it is doing.
 const POLL: Duration = Duration::from_millis(500);
 /// How often the Connect page asks which browsers are connected.
@@ -186,6 +191,7 @@ const WAITS: &[(u64, &str)] = &[
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Page {
+    Home,
     General,
     Voice,
     Hearing,
@@ -197,7 +203,8 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 9] = [
+        Page::Home,
         Page::General,
         Page::Voice,
         Page::Hearing,
@@ -208,8 +215,20 @@ impl Page {
         Page::About,
     ];
 
+    /// The sidebar: its groups, each with its name, and the pages in it.
+    const GROUPS: [(&'static str, &'static [Page]); 4] = [
+        ("Now", &[Page::Home]),
+        (
+            "Gesit",
+            &[Page::General, Page::Voice, Page::Hearing, Page::Memory],
+        ),
+        ("AI", &[Page::Model, Page::Connect]),
+        ("", &[Page::Safety, Page::About]),
+    ];
+
     fn name(self) -> &'static str {
         match self {
+            Page::Home => "Home",
             Page::General => "General",
             Page::Voice => "Voice",
             Page::Hearing => "Assist",
@@ -295,6 +314,8 @@ struct Shared {
     browsers: Option<Arc<Vec<connect::Here>>>,
     /// The browsers the running Gesit has, by the names they gave.
     connected: Vec<String>,
+    /// A page that shows them is open: they are asked for every two seconds.
+    watch: bool,
 }
 
 enum Job {
@@ -310,8 +331,6 @@ enum Job {
     Updates,
     /// Look which browsers are here and which were set up.
     Browsers,
-    /// Ask Gesit which browsers are connected.
-    Companions,
 }
 
 /// Sends one request to the Gesit in the tray. Unlike the command line,
@@ -394,6 +413,8 @@ fn fetch(wanted: Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<(
 /// The background thread: carries requests to Gesit and keeps asking what
 /// it is doing, so the window never waits on the socket.
 fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
+    // When the browsers were last asked for.
+    let mut asked = None;
     loop {
         match jobs.recv_timeout(POLL) {
             Ok(Job::Tell(request)) => {
@@ -467,24 +488,32 @@ fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
                     ctx.request_repaint();
                 });
             }
-            Ok(Job::Companions) => {
-                let names = match tell(&Request::Companions) {
-                    Ok(Reply::Done(names)) => names.lines().map(str::to_string).collect(),
-                    _ => Vec::new(),
-                };
-                let mut shared = shared.lock().unwrap();
-                if shared.connected != names {
-                    shared.connected = names;
-                    ctx.request_repaint();
-                }
-            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let state = read_state();
+        let watch = shared.lock().unwrap().watch;
+        let due = asked.is_none_or(|at: Instant| at.elapsed() >= COMPANIONS);
+        let connected = if watch && state.is_some() && due {
+            asked = Some(Instant::now());
+            match tell(&Request::Companions) {
+                Ok(Reply::Done(names)) => Some(names.lines().map(str::to_string).collect()),
+                _ => Some(Vec::new()),
+            }
+        } else if watch && state.is_none() {
+            Some(Vec::new())
+        } else {
+            None
+        };
         let mut shared = shared.lock().unwrap();
         if shared.state != state {
             shared.state = state;
+            ctx.request_repaint();
+        }
+        if let Some(names) = connected
+            && shared.connected != names
+        {
+            shared.connected = names;
             ctx.request_repaint();
         }
     }
@@ -494,7 +523,10 @@ fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
 #[derive(Debug, PartialEq)]
 struct Headline {
     mood: Mood,
+    /// A word or two, for the sidebar.
     title: &'static str,
+    /// The same as a sentence, for the Home page.
+    line: &'static str,
     detail: String,
 }
 
@@ -502,6 +534,7 @@ fn headline(shared: &Shared) -> Headline {
     let say = |mood, title, detail: &str| Headline {
         mood,
         title,
+        line: line_of(title),
         detail: detail.to_string(),
     };
     let Some(state) = &shared.state else {
@@ -543,6 +576,42 @@ fn headline(shared: &Shared) -> Headline {
             "Not listening",
             "Turn listening on to use your voice.",
         ),
+    }
+}
+
+/// What Home says in large type for each state the sidebar names.
+fn line_of(title: &str) -> &'static str {
+    match title {
+        "Starting" => "Gesit is starting.",
+        "Gesit is not running" => "Gesit is not running.",
+        "Gesit could not start" => "Gesit could not start.",
+        "Getting its speech model" => "Gesit is getting its speech model.",
+        "Paused" => "Paused while the screen is locked.",
+        "Waiting for your answer" => "Gesit is waiting for your answer.",
+        "Working" => "Gesit is working on it.",
+        "Listening" => "Gesit is listening.",
+        "Cannot listen" => "Gesit cannot listen.",
+        "Getting ready" => "Gesit is getting ready to listen.",
+        _ => "Gesit is not listening.",
+    }
+}
+
+/// The orb for what Gesit is doing.
+fn orb_of(shared: &Shared) -> orb::Orb {
+    let Some(state) = &shared.state else {
+        return if shared.start_error.is_empty() {
+            orb::Orb::Off
+        } else {
+            orb::Orb::Failed
+        };
+    };
+    match state.activity.as_str() {
+        "working" => orb::Orb::Working,
+        "asking" => orb::Orb::Asking,
+        "listening" if state.fetching.is_none() => orb::Orb::Listening,
+        "locked" => orb::Orb::Resting,
+        _ if !state.trouble.is_empty() => orb::Orb::Failed,
+        _ => orb::Orb::Resting,
     }
 }
 
@@ -1201,12 +1270,13 @@ struct Window {
     /// The browsers were looked for since the Connect page was opened.
     asked_browsers: bool,
     /// When the Connect page last asked which browsers are connected.
-    asked_companions: Option<Instant>,
     /// The browser whose steps are shown.
     steps: Option<Browser>,
     /// The desktop asks for no animation.
     calm: bool,
     started: Instant,
+    /// When the page last changed, for its short way in.
+    page_at: Instant,
     badge: Badge,
     badge_scale: f32,
     mark: Option<egui::TextureHandle>,
@@ -1265,10 +1335,9 @@ impl Window {
         let engine = config
             .as_ref()
             .map_or(Engine::Parakeet, |config| config.voice.engine());
-        let scale = MARK_SCALE * cc.egui_ctx.pixels_per_point();
         Self {
             theme,
-            page: Page::General,
+            page: Page::Home,
             config,
             form,
             engine,
@@ -1287,12 +1356,12 @@ impl Window {
             typing: [Typing::No; 2],
             copied: None,
             asked_browsers: false,
-            asked_companions: None,
             steps: None,
             calm: crate::overlay::wants_calm(),
             started: Instant::now(),
-            badge: Badge::new(scale),
-            badge_scale: scale,
+            page_at: Instant::now(),
+            badge: Badge::new(MARK_SCALE * cc.egui_ctx.pixels_per_point()),
+            badge_scale: MARK_SCALE * cc.egui_ctx.pixels_per_point(),
             mark: None,
             mark_mood: None,
             pictures: None,
@@ -1332,7 +1401,7 @@ impl Window {
             pictures.asked = false;
             match shots.get(pictures.page) {
                 Some((next, _, steps)) => {
-                    self.page = *next;
+                    self.go(*next);
                     self.steps = *steps;
                 }
                 None => {
@@ -1523,8 +1592,33 @@ impl Window {
         }
     }
 
-    /// The header's mark: the on-screen bar at rest, alive while Gesit
-    /// listens.
+    /// Shows another page.
+    fn go(&mut self, page: Page) {
+        if self.page == page {
+            return;
+        }
+        self.page = page;
+        self.page_at = Instant::now();
+        self.notice = None;
+        // Opened again: the apps may be other versions by now.
+        self.asked_apps = false;
+        self.asked_browsers = self.pictures.is_some();
+        self.typing = [Typing::No; 2];
+    }
+
+    /// The seconds the orb has lived, and whether it moves now. It moves
+    /// only while Gesit listens, works or asks, the window is seen and the
+    /// desktop does not ask for calm.
+    fn orb_time(&self, ctx: &egui::Context, orb: orb::Orb) -> f32 {
+        let moving = orb.moves() && !self.calm && self.focused && self.pictures.is_none();
+        if moving {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        self.started.elapsed().as_secs_f32()
+    }
+
+    /// The sidebar's mark: the on-screen bar at rest, alive while Gesit
+    /// listens, so the window and the bar are visibly the same thing.
     fn mark(&mut self, ctx: &egui::Context, mood: Mood, moving: bool) -> (egui::TextureId, f32) {
         let scale = MARK_SCALE * ctx.pixels_per_point();
         if (scale - self.badge_scale).abs() > 0.001 {
@@ -1566,29 +1660,15 @@ impl Window {
         let theme = self.theme.clone();
         let full = ui.max_rect();
         let radius = theme::WINDOW_RADIUS;
-        let header = Rect::from_min_max(full.min, pos2(full.right(), full.top() + HEADER));
-        let rail = Rect::from_min_max(
-            pos2(full.left(), header.bottom()),
-            pos2(full.left() + RAIL, full.bottom()),
-        );
-        let content = Rect::from_min_max(pos2(rail.right(), header.bottom()), full.max);
+        let rail = Rect::from_min_max(full.min, pos2(full.left() + RAIL, full.bottom()));
+        let content = Rect::from_min_max(pos2(rail.right(), full.top()), full.max);
 
         let painter = ui.painter().clone();
         painter.rect_filled(full, CornerRadius::same(radius), theme.ground);
         painter.rect_filled(
-            header,
-            CornerRadius {
-                nw: radius,
-                ne: radius,
-                sw: 0,
-                se: 0,
-            },
-            theme.rail,
-        );
-        painter.rect_filled(
             rail,
             CornerRadius {
-                nw: 0,
+                nw: radius,
                 ne: 0,
                 sw: radius,
                 se: 0,
@@ -1596,192 +1676,193 @@ impl Window {
             theme.rail,
         );
         let line = Stroke::new(1.0_f32, theme.hairline);
-        painter.line_segment([header.left_bottom(), header.right_bottom()], line);
         painter.line_segment([rail.right_top(), rail.right_bottom()], line);
         painter.rect_stroke(full, CornerRadius::same(radius), line, StrokeKind::Inside);
 
-        self.header(ui, header, shared);
-        self.rail(ui, rail);
-        self.content(ui, content.shrink(1.0), shared);
-    }
-
-    fn header(&mut self, ui: &mut Ui, rect: Rect, shared: &Shared) {
-        let theme = self.theme.clone();
-        // The whole strip moves the window; the controls on it come later
-        // and so sit above it.
-        let grip = ui.interact(rect, Id::new("gesit-grip"), Sense::click_and_drag());
-        if grip.drag_started_by(PointerButton::Primary) {
+        // The top of the page and of the sidebar move the window; what is
+        // drawn on them later sits above.
+        let grip = Rect::from_min_max(full.min, pos2(full.right(), full.top() + GRIP));
+        let grab = ui.interact(grip, Id::new("gesit-grip"), Sense::click_and_drag());
+        if grab.drag_started_by(PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
 
-        let head = headline(shared);
-        let activity = shared
-            .state
-            .as_ref()
-            .map_or("", |state| state.activity.as_str());
-        // Still while Gesit works: a moving window would keep the screen
-        // from ever looking settled to it.
-        let moving = !self.calm && self.focused && matches!(activity, "listening" | "asking");
-        let (mark, side) = self.mark(ui.ctx(), head.mood, moving);
-        if moving {
-            ui.ctx().request_repaint_after(Duration::from_millis(40));
+        let watch = matches!(self.page, Page::Home | Page::Connect) && self.pictures.is_none();
+        if shared.watch != watch {
+            self.shared.lock().unwrap().watch = watch;
         }
-        let disc = Badge::DISC * MARK_SCALE;
-        let mark_rect = Rect::from_center_size(
-            pos2(rect.left() + 22.0 + disc / 2.0, rect.center().y),
-            vec2(side, side),
-        );
-        ui.painter().image(
-            mark,
-            mark_rect,
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
 
-        let mut controls = ui.new_child(
+        self.rail(ui, rail, shared);
+        self.content(ui, content.shrink(1.0), shared);
+
+        let corner = Rect::from_min_size(
+            pos2(content.right() - 48.0, content.top() + 8.0),
+            vec2(40.0, 40.0),
+        );
+        let mut close = ui.new_child(
             UiBuilder::new()
-                .id_salt("header-controls")
-                .max_rect(rect.shrink2(vec2(18.0, 0.0)))
+                .id_salt("close")
+                .max_rect(corner)
                 .layout(Layout::right_to_left(Align::Center)),
         );
-        controls.spacing_mut().item_spacing = vec2(10.0, 0.0);
-        if widgets::close(&mut controls, &theme)
+        if widgets::close(&mut close, &theme)
             .on_hover_text("Close this window")
             .clicked()
         {
             self.wants_close = true;
         }
-        controls.add_space(6.0);
-        match &shared.state {
-            None => {
-                controls.add_enabled_ui(!shared.starting, |ui| {
-                    if widgets::button(ui, &theme, Kind::Primary, "Start Gesit").clicked() {
-                        let mut shared = self.shared.lock().unwrap();
-                        shared.starting = true;
-                        shared.start_error.clear();
-                        drop(shared);
-                        self.send(Job::Start);
-                    }
-                });
-            }
-            Some(_) if activity == "asking" => {
-                if widgets::button(&mut controls, &theme, Kind::Primary, "Allow").clicked() {
-                    self.send(Job::Tell(Request::Approve { yes: true }));
-                }
-                if widgets::button(&mut controls, &theme, Kind::Plain, "Deny").clicked() {
-                    self.send(Job::Tell(Request::Approve { yes: false }));
-                }
-            }
-            Some(_) if activity == "working" => {
-                if widgets::button(&mut controls, &theme, Kind::Plain, "Stop").clicked() {
-                    self.send(Job::Tell(Request::Stop));
-                }
-            }
-            Some(_) if activity == "locked" => {}
-            Some(state) => {
-                let mut on = state.wants_listening;
-                if widgets::toggle(&mut controls, &theme, &mut on, "Listening").changed() {
-                    let mode = if on { ListenMode::On } else { ListenMode::Off };
-                    self.send(Job::Tell(Request::Listen { mode }));
-                }
-                widgets::remark(&mut controls, theme.quiet, "Listening");
-            }
-        }
-
-        let left = rect.left() + 22.0 + disc + 14.0;
-        let right = (controls.min_rect().left() - 18.0).max(left + 80.0);
-        let words = Rect::from_min_max(
-            pos2(left, rect.center().y - 21.0),
-            pos2(right, rect.center().y + 21.0),
-        );
-        let mut text = ui.new_child(
-            UiBuilder::new()
-                .id_salt("headline")
-                .max_rect(words)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        text.spacing_mut().item_spacing.y = 2.0;
-        text.add(
-            egui::Label::new(
-                RichText::new(head.title)
-                    .font(FontId::new(16.0, theme::bold()))
-                    .color(theme.text),
-            )
-            .truncate()
-            .selectable(false),
-        );
-        let detail_color = if head.mood == Mood::Fail {
-            theme.fail
-        } else {
-            theme.quiet
-        };
-        text.add(
-            egui::Label::new(
-                RichText::new(&head.detail)
-                    .font(FontId::new(12.5, FontFamily::Proportional))
-                    .color(detail_color),
-            )
-            .truncate()
-            .selectable(false),
-        );
     }
 
-    fn rail(&mut self, ui: &mut Ui, rect: Rect) {
+    /// The sidebar: Gesit and what it is doing at the top, the pages in
+    /// their groups, the version at the bottom.
+    fn rail(&mut self, ui: &mut Ui, rect: Rect, shared: &Shared) {
         let theme = self.theme.clone();
+        let head = headline(shared);
+        let orb = orb_of(shared);
+        let moving = orb.moves() && !self.calm && self.focused && self.pictures.is_none();
+        let (mark, side) = self.mark(ui.ctx(), head.mood, moving);
+        if moving {
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
+        }
+
+        // Gesit and its state: a way back to Home.
+        let brand =
+            Rect::from_min_size(rect.min + vec2(12.0, 16.0), vec2(rect.width() - 24.0, 48.0));
+        let response = ui.interact(brand, Id::new("gesit-brand"), Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Link,
+                true,
+                format!("Gesit: {}", head.title),
+            )
+        });
+        if response.hovered() || response.is_pointer_button_down_on() {
+            let fill = if response.is_pointer_button_down_on() {
+                theme.press(theme.rail)
+            } else {
+                theme.hover(theme.rail)
+            };
+            ui.painter()
+                .rect_filled(brand, CornerRadius::same(theme::CONTROL_RADIUS), fill);
+        }
+        if response.clicked() {
+            self.go(Page::Home);
+        }
+        let middle = pos2(
+            brand.left() + 10.0 + Badge::DISC * MARK_SCALE / 2.0,
+            brand.center().y,
+        );
+        ui.painter().image(
+            mark,
+            Rect::from_center_size(middle, vec2(side, side)),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        let name = ui.painter().layout_no_wrap(
+            "Gesit".into(),
+            FontId::new(16.0, theme::bold()),
+            theme.text,
+        );
+        let short = match head.title {
+            "Gesit is not running" => "Not running",
+            "Gesit could not start" => "Could not start",
+            title => title,
+        };
+        let state = ui.painter().layout_no_wrap(
+            short.into(),
+            FontId::new(theme::NOTE, FontFamily::Proportional),
+            if head.mood == Mood::Fail {
+                theme.fail
+            } else {
+                theme.quiet
+            },
+        );
+        let left = brand.left() + 20.0 + Badge::DISC * MARK_SCALE;
+        let top = brand.center().y - (name.size().y + state.size().y) / 2.0;
+        ui.painter()
+            .galley(pos2(left, top), name.clone(), Color32::PLACEHOLDER);
+        ui.painter()
+            .galley(pos2(left, top + name.size().y), state, Color32::PLACEHOLDER);
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                brand,
+                CornerRadius::same(theme::CONTROL_RADIUS),
+                Stroke::new(2.0_f32, theme.accent),
+                StrokeKind::Inside,
+            );
+        }
+
+        let list = Rect::from_min_max(
+            pos2(rect.left() + 12.0, brand.bottom() + 12.0),
+            pos2(rect.right() - 12.0, rect.bottom() - 40.0),
+        );
         let mut list = ui.new_child(
             UiBuilder::new()
                 .id_salt("rail")
-                .max_rect(rect.shrink2(vec2(10.0, 12.0)))
+                .max_rect(list)
                 .layout(Layout::top_down(Align::Min)),
         );
         list.spacing_mut().item_spacing.y = 2.0;
-        for page in Page::ALL {
-            if widgets::rail_item(&mut list, &theme, self.page == page, page.name()).clicked() {
-                self.page = page;
-                self.notice = None;
-                // Opened again: the apps may be other versions by now.
-                self.asked_apps = false;
-                self.asked_browsers = false;
-                self.typing = [Typing::No; 2];
+        for (group, pages) in Page::GROUPS {
+            if group.is_empty() {
+                list.add_space(20.0);
+            } else {
+                widgets::rail_group(&mut list, &theme, group);
+            }
+            for page in pages {
+                if widgets::rail_item(&mut list, &theme, self.page == *page, page.name()).clicked()
+                {
+                    self.go(*page);
+                }
             }
         }
         ui.painter().text(
-            pos2(rect.left() + 24.0, rect.bottom() - 20.0),
+            pos2(rect.left() + 28.0, rect.bottom() - 24.0),
             egui::Align2::LEFT_CENTER,
             concat!("Version ", env!("CARGO_PKG_VERSION")),
-            FontId::new(12.5, FontFamily::Proportional),
+            FontId::new(theme::NOTE, FontFamily::Proportional),
             theme.quiet,
         );
     }
 
     fn content(&mut self, ui: &mut Ui, rect: Rect, shared: &Shared) {
         let theme = self.theme.clone();
+        // A new page comes in: a short fade, 6 pixels up into place.
+        let since = self.page_at.elapsed().as_secs_f32() / theme::PAGE;
+        let come = egui::emath::easing::cubic_out(since.min(1.0));
+        if come < 1.0 {
+            ui.ctx().request_repaint();
+        }
         let mut area = ui.new_child(
             UiBuilder::new()
                 .id_salt("content")
                 .max_rect(rect)
                 .layout(Layout::top_down(Align::Min)),
         );
+        area.set_clip_rect(rect);
+        area.multiply_opacity(come);
         egui::ScrollArea::vertical()
             .id_salt(self.page.name())
             .auto_shrink([false, false])
             .show(&mut area, |ui| {
+                ui.add_space((1.0 - come) * 6.0);
                 egui::Frame::new()
                     .inner_margin(egui::Margin {
-                        left: 28,
-                        right: 28,
-                        top: 22,
-                        bottom: 28,
+                        left: MARGIN as i8,
+                        right: MARGIN as i8,
+                        top: 40,
+                        bottom: 48,
                     })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
+                        ui.spacing_mut().item_spacing = vec2(theme::STEP, 0.0);
                         if let Some(notice) = self.notice.clone() {
                             widgets::callout(ui, &theme, Tone::Fail, "", &notice);
-                            ui.add_space(16.0);
+                            ui.add_space(2.0 * theme::STEP);
                         }
                         match self.config.clone() {
                             Ok(config) => match self.page {
+                                Page::Home => self.home(ui, &config, shared),
                                 Page::General => self.general(ui, &config, shared),
                                 Page::Voice => self.voice(ui, &config, shared),
                                 Page::Hearing => self.hearing(ui, &config, shared),
@@ -1795,6 +1876,192 @@ impl Window {
                         }
                     });
             });
+    }
+
+    /// The first page: what Gesit is doing now, the one thing to do about
+    /// it, and what is in use, each a way to its page.
+    fn home(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
+        let theme = self.theme.clone();
+        let head = headline(shared);
+        let orb = orb_of(shared);
+        let time = self.orb_time(ui.ctx(), orb);
+        egui::Frame::new()
+            .fill(theme.surface)
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(egui::Margin::same(28))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_top(|ui| {
+                    let (space, _) = ui.allocate_exact_size(vec2(112.0, 112.0), Sense::hover());
+                    orb::paint(ui.painter(), &theme, space.center(), 34.0, orb, time);
+                    ui.add_space(20.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(head.line)
+                                    .font(FontId::new(theme::STATUS, theme::bold()))
+                                    .color(theme.text),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(6.0);
+                        let detail = if head.mood == Mood::Fail {
+                            theme.fail
+                        } else {
+                            theme.quiet
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&head.detail)
+                                    .font(FontId::new(theme::BODY, FontFamily::Proportional))
+                                    .color(detail),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(20.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = theme::STEP;
+                            self.main_action(ui, shared);
+                        });
+                    });
+                });
+            });
+
+        widgets::section(ui, &theme, "In use");
+        ui.add_space(theme::STEP);
+        let state = shared.state.as_ref();
+        let ai = catalog::apps()
+            .into_iter()
+            .find(|app| app.is(config.active_provider()))
+            .map(|app| app.name.to_string())
+            .or_else(|| Api::of(config.active_provider()).map(|api| api.label().to_string()))
+            .unwrap_or_else(|| config.provider.clone());
+        let speech = ENGINES
+            .iter()
+            .find(|(engine, ..)| *engine == config.voice.engine())
+            .map_or("", |(_, title, _)| *title);
+        let hearing = state.is_some_and(|state| {
+            state.wants_listening
+                && matches!(state.activity.as_str(), "listening" | "working" | "asking")
+        });
+        let microphone = microphone_label(&self.microphones, config.voice.microphone.trim());
+        let browsers = match shared.connected.as_slice() {
+            [] => "None connected".to_string(),
+            [one] => one.clone(),
+            many => format!("{} connected", many.len()),
+        };
+        let assist = state.is_some_and(|state| state.mode == Mode::Assist);
+        let dot = |on: bool| Some(if on { theme.accent } else { theme.quiet });
+        let cells = [
+            ("AI", ai, None, Page::Model),
+            ("Speech", speech.to_string(), None, Page::Voice),
+            ("Microphone", microphone, dot(hearing), Page::Voice),
+            (
+                "Browsers",
+                browsers,
+                dot(!shared.connected.is_empty()),
+                Page::Connect,
+            ),
+            (
+                "Assist",
+                if assist { "On" } else { "Off" }.to_string(),
+                dot(assist),
+                Page::Hearing,
+            ),
+        ];
+        // Each as wide as its words, and what is left shared out.
+        let room = ui.available_width() + 12.0;
+        let natural: Vec<f32> = cells
+            .iter()
+            .map(|(name, value, dot, _)| {
+                let font = FontId::new(theme::BODY, FontFamily::Proportional);
+                let words = ui.painter().layout_no_wrap(value.clone(), font, theme.text);
+                let label = ui.painter().layout_no_wrap(
+                    (*name).into(),
+                    FontId::new(theme::NOTE, FontFamily::Proportional),
+                    theme.quiet,
+                );
+                let lead = if dot.is_some() { 14.0 } else { 0.0 };
+                (words.size().x + lead).max(label.size().x) + 24.0
+            })
+            .collect();
+        let spare = (room - natural.iter().sum::<f32>()) / cells.len() as f32;
+        let mut went = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(-12.0);
+            for ((name, value, dot, page), natural) in cells.iter().zip(&natural) {
+                let width = if spare >= 0.0 {
+                    (natural + spare).floor()
+                } else {
+                    (room / cells.len() as f32).floor()
+                };
+                if widgets::summary(ui, &theme, name, value, *dot, width).clicked() {
+                    went = Some(*page);
+                }
+            }
+        });
+        if let Some(page) = went {
+            self.go(page);
+        }
+        if !shared.start_error.is_empty() && shared.state.is_none() {
+            ui.add_space(3.0 * theme::STEP);
+            widgets::callout(
+                ui,
+                &theme,
+                Tone::Fail,
+                "Why it did not start",
+                &sentence(&shared.start_error),
+            );
+        }
+    }
+
+    /// The one thing to do about what Gesit is doing.
+    fn main_action(&mut self, ui: &mut Ui, shared: &Shared) {
+        let theme = self.theme.clone();
+        let activity = shared
+            .state
+            .as_ref()
+            .map_or("", |state| state.activity.as_str());
+        match &shared.state {
+            None => {
+                ui.add_enabled_ui(!shared.starting, |ui| {
+                    if widgets::button(ui, &theme, Kind::Primary, "Start Gesit").clicked() {
+                        let mut shared = self.shared.lock().unwrap();
+                        shared.starting = true;
+                        shared.start_error.clear();
+                        drop(shared);
+                        self.send(Job::Start);
+                    }
+                });
+            }
+            Some(_) if activity == "asking" => {
+                if widgets::button(ui, &theme, Kind::Primary, "Allow").clicked() {
+                    self.send(Job::Tell(Request::Approve { yes: true }));
+                }
+                if widgets::button(ui, &theme, Kind::Plain, "Deny").clicked() {
+                    self.send(Job::Tell(Request::Approve { yes: false }));
+                }
+            }
+            Some(_) if activity == "working" => {
+                if widgets::button(ui, &theme, Kind::Plain, "Stop").clicked() {
+                    self.send(Job::Tell(Request::Stop));
+                }
+            }
+            Some(_) if activity == "locked" => {}
+            Some(state) => {
+                let (kind, label, mode) = if state.wants_listening {
+                    (Kind::Plain, "Stop listening", ListenMode::Off)
+                } else {
+                    (Kind::Primary, "Listen", ListenMode::On)
+                };
+                if widgets::button(ui, &theme, kind, label).clicked() {
+                    self.send(Job::Tell(Request::Listen { mode }));
+                }
+            }
+        }
     }
 
     /// Shown instead of the pages when the settings file cannot be used.
@@ -1998,26 +2265,19 @@ impl Window {
                 "System default follows what the system's sound settings say, also when that changes.",
                 |ui| {
                     let chosen = config.voice.microphone.trim();
-                    let mut next = None;
-                    egui::ComboBox::from_id_salt("microphone")
-                        .selected_text(microphone_label(&self.microphones, chosen))
-                        .width(260.0)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(chosen.is_empty(), "System default")
-                                .clicked()
-                            {
-                                next = Some(String::new());
-                            }
-                            for source in &self.microphones {
-                                if ui
-                                    .selectable_label(source.name == chosen, source.label.as_str())
-                                    .clicked()
-                                {
-                                    next = Some(source.name.clone());
-                                }
-                            }
-                        });
+                    let mut names = vec![String::new()];
+                    let mut entries = vec![Entry::new("System default", "", chosen.is_empty())];
+                    for source in &self.microphones {
+                        names.push(source.name.clone());
+                        entries.push(Entry::new(
+                            source.label.as_str(),
+                            "",
+                            source.name == chosen,
+                        ));
+                    }
+                    let shown = microphone_label(&self.microphones, chosen);
+                    let next = widgets::dropdown(ui, &theme, "Microphone", &shown, 240.0, &entries)
+                        .and_then(|index| names.get(index).cloned());
                     if let Some(name) = next
                         && name != chosen
                     {
@@ -2028,9 +2288,25 @@ impl Window {
             g.row("Languages", language_note(in_use), |ui| {
                 let chosen = config.voice.languages();
                 let mut next = None;
+                let ink = theme.quiet;
                 egui::ComboBox::from_id_salt("language")
                     .selected_text(language_summary(&chosen))
-                    .width(220.0)
+                    .width(240.0)
+                    .height(320.0)
+                    .icon(move |ui, rect, _, open| {
+                        // The same chevron as every other list here.
+                        let middle = pos2(rect.center().x - 4.0, rect.center().y);
+                        let tip = if open { -2.5 } else { 2.5 };
+                        for side in [-4.5, 4.5] {
+                            ui.painter().line_segment(
+                                [
+                                    pos2(middle.x + side, middle.y - tip),
+                                    pos2(middle.x, middle.y + tip),
+                                ],
+                                Stroke::new(1.6_f32, ink),
+                            );
+                        }
+                    })
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show_ui(ui, |ui| {
                         if ui
@@ -2500,7 +2776,7 @@ impl Window {
                     if let Some((done, total)) = fetching {
                         fetch_progress(ui, &theme, done, total);
                     } else if ready && chosen {
-                        widgets::remark(ui, theme.accent, "In use");
+                        widgets::tag(ui, &theme, theme.accent, "In use");
                     } else if ready || (usable && !chosen) {
                         if widgets::button(ui, &theme, Kind::Plain, "Use").clicked() {
                             self.put_to_use(size);
@@ -2735,16 +3011,6 @@ impl Window {
             self.asked_browsers = true;
             self.send(Job::Browsers);
         }
-        // Asked again every two seconds while the page is shown, so a
-        // companion that comes in turns its row to Connected.
-        let due = self
-            .asked_companions
-            .is_none_or(|at| at.elapsed() >= COMPANIONS);
-        if due && self.pictures.is_none() {
-            self.asked_companions = Some(Instant::now());
-            self.send(Job::Companions);
-        }
-        ui.ctx().request_repaint_after(COMPANIONS);
         self.browsers(ui, shared);
         self.other_apps(ui);
     }
@@ -2752,8 +3018,9 @@ impl Window {
     fn browsers(&mut self, ui: &mut Ui, shared: &Shared) {
         let theme = self.theme.clone();
         widgets::section(ui, &theme, "Browsers");
-        widgets::remark(ui, theme.quiet, WHY_STEPS);
-        ui.add_space(10.0);
+        ui.add_space(2.0);
+        ui.label(RichText::new(WHY_STEPS).color(theme.quiet));
+        ui.add_space(theme::STEP);
         let Some(found) = shared.browsers.clone() else {
             widgets::group(ui, &theme, |g| g.fact("Looking for browsers", "", |_| {}));
             return;
@@ -2773,8 +3040,13 @@ impl Window {
             for here in found.iter() {
                 let state = connect::link(here.browser, here.set_up, &shared.connected);
                 let open = self.steps == Some(here.browser);
-                g.row(here.browser.name(), state.words(), |ui| match state {
-                    Link::Connected => widgets::remark(ui, theme.accent, "Connected"),
+                let note = if state == Link::Connected {
+                    ""
+                } else {
+                    state.words()
+                };
+                g.row(here.browser.name(), note, |ui| match state {
+                    Link::Connected => widgets::status(ui, &theme, theme.accent, "Connected"),
                     Link::Off => {
                         if widgets::button(ui, &theme, Kind::Primary, "Connect").clicked() {
                             action = Some(Act::Connect(here.browser));
@@ -2791,12 +3063,24 @@ impl Window {
                         }
                     }
                 });
-                if open
-                    && state != Link::Connected
-                    && let Some(act) = self.browser_steps(g, &theme, here)
-                {
-                    action = Some(act);
-                }
+                let shown = open && state != Link::Connected;
+                let id = Id::new(("steps", here.browser.name()));
+                widgets::reveal(g.ui(), id, shown, |ui| {
+                    ui.add_space(4.0);
+                    egui::Frame::new()
+                        .fill(theme.surface)
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(egui::Margin::symmetric(20, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            widgets::group(ui, &theme, |steps| {
+                                if let Some(act) = self.browser_steps(steps, &theme, here) {
+                                    action = Some(act);
+                                }
+                            });
+                        });
+                    ui.add_space(12.0);
+                });
             }
         });
         if let Some(act) = action {
@@ -2913,8 +3197,7 @@ impl Window {
                 |_| {},
             );
             for app in crate::connect::known_apps() {
-                let note = format!("{}\n{}", app.about, app.copy);
-                g.fact(app.name, &note, |ui| {
+                g.command(app.name, app.about, &app.copy, |ui| {
                     let label = if self.copied.as_deref() == Some(app.key) {
                         "Copied"
                     } else {
@@ -3022,7 +3305,7 @@ impl Window {
                         download = widgets::button(ui, &theme, Kind::Primary, &label).clicked();
                     });
                 } else if config.router.kind == RouterKind::Local {
-                    widgets::remark(ui, theme.accent, "In use");
+                    widgets::tag(ui, &theme, theme.accent, "In use");
                 }
                 if !own_file && fetching.is_none() {
                     licence = widgets::button(ui, &theme, Kind::Plain, "Licence").clicked();
@@ -3099,7 +3382,7 @@ impl Window {
                         download = widgets::button(ui, &theme, Kind::Primary, &label).clicked();
                     });
                 } else if config.router.kind == RouterKind::Embed {
-                    widgets::remark(ui, theme.accent, "In use");
+                    widgets::tag(ui, &theme, theme.accent, "In use");
                 }
                 if fetching.is_none() {
                     licence = widgets::button(ui, &theme, Kind::Plain, "Licence").clicked();
@@ -3514,17 +3797,19 @@ impl Window {
                             || format!("{current} seconds"),
                             |(_, label)| (*label).to_string(),
                         );
-                    let mut picked = None;
-                    egui::ComboBox::from_id_salt("wait")
-                        .selected_text(shown)
-                        .width(220.0)
-                        .show_ui(ui, |ui| {
-                            for (seconds, label) in WAITS {
-                                if ui.selectable_label(*seconds == current, *label).clicked() {
-                                    picked = Some(*seconds);
-                                }
-                            }
-                        });
+                    let entries: Vec<Entry> = WAITS
+                        .iter()
+                        .map(|(seconds, label)| Entry::new(*label, "", *seconds == current))
+                        .collect();
+                    let picked = widgets::dropdown(
+                        ui,
+                        &theme,
+                        "Wait for an answer",
+                        &shown,
+                        240.0,
+                        &entries,
+                    )
+                    .and_then(|index| WAITS.get(index).map(|(seconds, _)| *seconds));
                     if let Some(seconds) = picked
                         && seconds != current
                     {
@@ -3620,7 +3905,7 @@ impl Window {
                             (false, true) => (theme.fail, "Missing"),
                             (false, false) => (theme.quiet, "Not set up"),
                         };
-                        widgets::remark(ui, color, word);
+                        widgets::tag(ui, &theme, color, word);
                     });
                 }
             }
@@ -3688,8 +3973,7 @@ impl Window {
                     g.fact(&app.line(), "", |_| {});
                     continue;
                 }
-                let note = format!("To update it, run: {}", app.update);
-                g.fact(&app.line(), &note, |ui| {
+                g.command(&app.line(), "To update it, run:", app.update, |ui| {
                     let label = if self.copied.as_deref() == Some(app.update) {
                         "Copied"
                     } else {
