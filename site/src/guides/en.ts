@@ -141,13 +141,13 @@ export const en: readonly Guide[] = [
             {
                 h2: "Connect your browser",
                 p: [
-                    "It is not in the browsers' stores yet, so you load it by hand.",
+                    "It is not in the browsers' stores yet, so you load it by hand once. Gesit prepares everything else, from its settings window.",
                 ],
                 steps: [
-                    "Open Gesit.",
-                    "Run `gesit setup --browser chrome`. It also knows chromium, edge, brave and firefox.",
-                    "Load the folder it names. In Chrome that is Load unpacked on the extensions page, with Developer mode on.",
-                    "Look at the button of the extension to see whether it is connected.",
+                    "Open Gesit and go to Connect.",
+                    "Press Connect beside your browser. Chrome, Chromium, Edge, Brave and Firefox are listed when they are installed.",
+                    "Follow the three steps that open. They are the extensions page, Developer mode, then Load unpacked with the folder Gesit names.",
+                    "The row says Connected when it worked. After an update of Gesit the files are renewed by themselves.",
                 ],
             },
             {

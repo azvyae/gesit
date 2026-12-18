@@ -71,7 +71,8 @@ pub enum Request {
         #[serde(default)]
         arguments: serde_json::Value,
     },
-    /// The name of the browser that is connected, empty for none.
+    /// The names of the browsers that are connected, one a line, the one in
+    /// use last; empty for none.
     Companions,
     /// A browser's companion is here: from now on this connection carries
     /// tool calls to it and what came of them (see `crate::companion`).

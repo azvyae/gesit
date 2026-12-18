@@ -98,7 +98,7 @@ The same program can be built on Linux for Windows: `rustup target add x86_64-pc
 
 ## Use
 
-Open **Gesit** from the application menu. Its settings window opens and a tray icon appears: Gesit is listening. Close the window whenever you like; Gesit stays in the tray.
+Open **Gesit** from the application menu. Its settings window opens and a tray icon appears: Gesit is listening. The window opens on **Home**, which says what Gesit is doing, has the one button for it (Start Gesit, Listen or Stop listening, Allow and Deny) and names what is in use, each a way to its page. Close the window whenever you like; Gesit stays in the tray.
 
 - The first time, your desktop asks once to share the screen and allow control. The answer is remembered.
 - **Say what you want done.** "Open the calculator and add 128 and 64." It starts on the request while you are finishing the sentence.
@@ -339,7 +339,7 @@ gesit setup --qwen             # the same for Qwen3-ASR 0.6B (1 GB)
 gesit setup --qwen-1.7b        # the same for the larger Qwen3-ASR 1.7B (2.5 GB)
 gesit setup --fun-asr          # the same for Fun-ASR (31 languages, 1.3 GB)
 gesit setup --mcp              # say how to register Gesit in your AI app
-gesit setup --browser chrome   # connect a browser and say how to load the companion
+gesit setup --browser chrome   # what the Connect page does for a browser, and how to load the companion
 gesit setup --router           # download the experimental local router's model; turns nothing on
 gesit setup --embedder         # download the experimental embedder of the settings (or name one); turns nothing on
 gesit update                   # look whether there is a newer Gesit; installs nothing
@@ -411,7 +411,7 @@ flowchart LR
     work --> companion[Browser companion] --> tabs[The tabs you give it]
 ```
 
-Open Gesit, then register it once in your app. `gesit setup --mcp` says how for each app, as does **Use Gesit from your AI app** on the Model page; both only say it and change nothing. For Claude Code:
+Open Gesit, then register it once in your app. `gesit setup --mcp` says how for each app, as does **AI apps** on the Connect page; both only say it and change nothing. For Claude Code:
 
 ```sh
 claude mcp add --scope user gesit -- gesit mcp
@@ -435,11 +435,15 @@ claude mcp add --scope user gesit -- gesit mcp
 
 An extension for your own browser, with your own sign-ins. It lets Gesit and your AI app read a page as text and press what is on it, instead of working from a picture. There is no chat in it: its button only shows whether it is connected and which tabs Gesit may use.
 
+Open the **Connect** page of the settings window. It lists the browsers on this computer; **Connect** tells that browser where Gesit is (on Windows it writes the registry value for that itself, under your own user) and puts the extension's files in Gesit's data folder. Then the row shows three steps: open the browser's extensions page, load that folder (in Chrome and its relatives through **Load unpacked** with Developer mode on, in Firefox as a temporary add-on), and watch the row turn to Connected. Browsers install an extension by themselves only from their store, and the companion is not in the stores yet, so that one load is yours to do. Chrome does not open its own pages for another program, so the first step starts it and copies `chrome://extensions` for you to paste.
+
+The same from a terminal:
+
 ```sh
 gesit setup --browser chrome    # or chromium, edge, brave, firefox
 ```
 
-This tells the browser where Gesit is, puts the extension's files in Gesit's data folder and says how to load them: in Chrome and its relatives through **Load unpacked** with Developer mode on. On Windows it prints one `reg add` line for you to run. It is not in the browsers' stores yet.
+After an update you do nothing: when Gesit starts it puts the companion of its own version in that folder and tells each browser it was connected to where the program is now. The browser takes the new files when it starts again.
 
 - **Only the tabs you give it.** Gesit sees and uses the tabs in the tab group named "Agent". It opens its own there; drag one in to share it, drag it out to take it back. A Firefox without tab groups for extensions gets a window of its own for this instead.
 - **You are asked** before a button that sends, buys, pays or deletes is pressed, and if the page has changed by the time you answer, nothing is pressed.
@@ -544,7 +548,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Part | State |
 | --- | --- |
 | Gesit from another AI app (`gesit mcp`) | Unit and end to end tests over a connection like the app's, with a stand-in for the desktop: every tool, the approval question, private files, the locked screen, waiting in line, stop. The commands of `gesit setup --mcp` follow each app's documentation or `--help` as of 2026-12-17. **Not yet used from a real AI app on a real desktop** |
-| Browser companion | Run on 2026-12-17 in Chrome 159 on Linux, without a window and with an empty profile, through the real `gesit browser-host`: connecting, tabs, reading, clicking, typing, sending a form, the refusals, the picture and the popup. The way Firefox gets its clicks and keys was tried in that Chrome. **Not yet run in Firefox, Edge, Brave or Chromium, on Windows or macOS, or in a browser somebody works in** |
+| Browser companion | Run on 2026-12-17 in Chrome 159 on Linux, without a window and with an empty profile, through the real `gesit browser-host`: connecting, tabs, reading, clicking, typing, sending a form, the refusals, the picture and the popup. The way Firefox gets its clicks and keys was tried in that Chrome. **Not yet run in Firefox, Edge, Brave or Chromium, on Windows or macOS, or in a browser somebody works in**. The Connect page: which browsers are here, what it writes and the renewal after an update have unit tests on made-up folders; on Linux, Chrome was found to ignore `chrome://extensions` given by another program (a throwaway profile, without a window), which is why the address is copied. Finding browsers and writing the registry value on Windows and macOS are only compiled, **not run** |
 | Action protocol, streaming execution, batching, risky-action pause, speculation gate, settle rule, history pruning | Unit and scripted end to end tests |
 | Games and live scenes: snapshots of a moving screen, `watch`, holding keys and buttons, turning a camera, the title of the window in front, the frame rate limit | Unit and scripted end to end tests. **Not yet run live**: no game played, no camera turned, the frame rate limit not yet tried on a desktop, window titles not yet read on X11, Windows or macOS |
 | Several screens, the game controller | Unit tests on made-up screens and on the parsing. **Not yet run live**: no second screen shared or switched to, no controller plugged in on Linux or Windows. On Windows the pointer on a second screen is the least certain part, above all where the screens have different scaling |
@@ -586,6 +590,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
 | Memory of this computer and of each application | Unit tests and scripted end to end tests with a made-up computer and window: the files read back as written, the caps, the order and the room of an answer, what is refused, notes of tasks, a place that is dropped. **Not yet run with a live model**; reading where a window stands is not yet tried on X11, macOS or Windows; the new rows of the Memory page are not yet pictured |
 | Settings window: Assist and Memory pages, decision model on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the choice of decision model pictured with the one on this computer in use; the Assist page as it is now not yet pictured. Not yet clicked through |
+| Settings window of 0.6: Home with its orb, the grouped sidebar, the Connect page, the motion of its controls | Every page pictured in both themes without a running Gesit; Home also as if Gesit listened and as if it asked, and Connect with made-up browsers and a row's steps open. Pictures show single frames: **the motion has not been watched on a desktop**, and nothing was clicked through |
 | Decision by sound (`kind = "embed"`) | CLAP2 XXS, XS and Small through clap.cpp and EmbeddingGemma 2 through llama.cpp's server asked about 40 recordings outside Gesit, on the processor of one Linux laptop, and EmbeddingGemma 2 also on Intel Iris Xe graphics; `gesit setup --embedder` and `gesit route --sound` run there. Unit tests against a stand-in server. **Not yet run:** inside Gesit with a person speaking, CLAP2 Medium through clap.cpp, the settings part pictured, any other graphics card, Windows and macOS |
 | Settings written for Gesit Cloud, which has ended | Unit tests: such a file loads with the router off, is put in order once and keeps its comments. `gesit doctor` and `gesit cloud status` run with one. **Not yet run:** Gesit opened from the menu with such a file, so the notification and the settings window's notice are not yet seen |
 | Local decision model and prompt-cache order | The model itself was asked about 120 sentences outside Gesit. **Not yet run:** a person speaking to Gesit with it on, and how much of a request real providers take from their cache |

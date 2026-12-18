@@ -507,6 +507,13 @@ pub async fn run() -> Result<()> {
     if debug {
         log!("debug logging is on: what is heard and done is written here");
     }
+    // A browser that was connected before gets the companion of this
+    // version, and the path of this program.
+    tokio::task::spawn_blocking(|| {
+        for line in crate::connect::refresh() {
+            log!("{line}");
+        }
+    });
     let http = http_client()?;
     let provider = Provider::new(config.active_provider(), http.clone())?;
     log!("provider: {}", provider.label());
@@ -3697,7 +3704,7 @@ impl Daemon {
                     Err(e) => Reply::Error(format!("{e:#}")),
                 }
             }
-            Request::Companions => Reply::Done(self.ctx.companions.browser().unwrap_or_default()),
+            Request::Companions => Reply::Done(self.ctx.companions.browsers().join("\n")),
             Request::Companion { browser } => {
                 self.serve_browser(&browser, read, write).await;
                 return;

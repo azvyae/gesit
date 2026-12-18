@@ -68,7 +68,14 @@ pub struct Drawn {
     pub note: Vec<u8>,
     /// The labels of a question's buttons, in the order of [`Caption::answers`].
     pub choices: Vec<Label>,
+    /// Which drawing this is: every caption the typesetter draws has its
+    /// own, so the canvas knows the text under it is the one it drew last.
+    /// 0 for one made by hand.
+    pub stamp: u64,
 }
+
+/// The next caption's stamp.
+static STAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// A button's label drawn at one size: a coverage mask, in device pixels.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -333,6 +340,7 @@ impl Typesetter {
             main: vec![0; width * height],
             note: vec![0; width * height],
             choices,
+            stamp: STAMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         };
 
         // The baseline sits where the font's own ascent and descent centre
