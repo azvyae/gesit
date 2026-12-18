@@ -72,6 +72,8 @@ where
         return Ok(());
     };
     let browser = hello["browser"].as_str().unwrap_or_default().to_string();
+    // So that Gesit can start this browser when it is closed.
+    crate::wake::remember(&browser);
     let (frames_tx, mut frames) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         while let Ok(Some(frame)) = read_frame(&mut from).await {

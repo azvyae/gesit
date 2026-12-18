@@ -100,6 +100,7 @@ mod system_stt;
 mod tray;
 mod update;
 mod voice;
+mod wake;
 mod wishes;
 
 use std::io::{BufRead, IsTerminal, Read, Write};

@@ -268,6 +268,11 @@ fn plain(text: &str) -> String {
 fn is_the_browser(app: &str, browser: &str) -> bool {
     let app = plain(app).replace(".exe", "");
     let app = app.trim_end_matches(" exe");
+    // "Open the browser": the one with the companion.
+    const ANY: [&str; 4] = ["browser", "web browser", "the browser", "internet browser"];
+    if ANY.contains(&app) {
+        return !names(browser).is_empty();
+    }
     !app.is_empty()
         && names(browser)
             .iter()
@@ -557,6 +562,8 @@ pub struct Companions {
     /// The calls that wait for their answer, with the browser each went to.
     waiting: Mutex<HashMap<u64, (u64, Answer)>>,
     counter: AtomicU64,
+    /// Told each time a browser connects.
+    arrived: tokio::sync::Notify,
 }
 
 /// A connection that counts as open until this is dropped.
@@ -623,11 +630,28 @@ impl Companions {
             calls,
             focus: None,
         });
+        self.arrived.notify_waiters();
         let connected = Connected {
             companions: self,
             id,
         };
         (connected, rx)
+    }
+
+    /// Waits for a browser to connect, at most `limit`. True when one is.
+    pub async fn wait_for_one(&self, limit: Duration) -> bool {
+        let until = tokio::time::Instant::now() + limit;
+        loop {
+            // Made before the look, so that a browser that comes between the
+            // two is not missed.
+            let arrived = self.arrived.notified();
+            if self.browser().is_some() {
+                return true;
+            }
+            if tokio::time::timeout_at(until, arrived).await.is_err() {
+                return self.browser().is_some();
+            }
+        }
     }
 
     /// The browser in use, if one is connected.

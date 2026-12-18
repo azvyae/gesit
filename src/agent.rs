@@ -1850,7 +1850,7 @@ async fn use_browser(
 /// are, the system is not asked.
 async fn browser_rule(ctx: &Ctx, action: &Action, by: By) -> Instead {
     let Some(browser) = ctx.companions.browser() else {
-        return Instead::Keep;
+        return wake_browser(ctx, action, by).await;
     };
     let front = match (
         crate::companion::needs_front(action),
@@ -1863,6 +1863,38 @@ async fn browser_rule(ctx: &Ctx, action: &Action, by: By) -> Instead {
         }
     };
     crate::companion::instead(action, &browser, front, by)
+}
+
+/// How long a browser that was started is given for its companion to
+/// connect: a cold start of Chrome with its extensions.
+const WAKING: Duration = Duration::from_secs(20);
+
+/// With no browser connected: a web page, or the browser itself, asked for
+/// while the browser with the companion is known (`crate::wake`) starts that
+/// browser and goes through its companion once it has connected, as it would
+/// have if the browser had been open.
+async fn wake_browser(ctx: &Ctx, action: &Action, by: By) -> Instead {
+    let Some(launch) = crate::wake::recalled() else {
+        return Instead::Keep;
+    };
+    let wanted = crate::companion::instead(action, &launch.browser, InFront::Unknown, by);
+    if !matches!(&wanted, Instead::Call(Action::Browser { tool, .. }) if tool == "tab_open") {
+        return Instead::Keep;
+    }
+    if let Err(e) = crate::wake::start(&launch) {
+        log!("the browser could not be started: {e:#}");
+        return Instead::Keep;
+    }
+    log!("{} was started for its companion", launch.browser);
+    if ctx.companions.wait_for_one(WAKING).await {
+        wanted
+    } else {
+        Instead::Refuse(format!(
+            "{} was started, but the Gesit companion in it did not connect within {} s. Ask the user to check that the companion is turned on on the browser's extensions page.",
+            launch.browser,
+            WAKING.as_secs()
+        ))
+    }
 }
 
 /// Whether a live command has to wait for the user's yes, which only the
