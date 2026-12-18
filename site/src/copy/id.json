@@ -154,7 +154,7 @@
     "not_2": "Dipakai langsung oleh orang di laptop Windows atau Mac.",
     "not_3": "Codex dan Antigravity CLI dengan akun asli sebagai AI di balik Gesit, dan OpenCode di layar sungguhan.",
     "dl_h2": "Unduh Gesit",
-    "dl_p": "Mulai versi 0.4.0, aplikasi AI-mu bisa pakai Gesit, browsermu sendiri bisa disambungin, dan Parakeet jadi mesin suara bawaannya.",
+    "dl_p": "Aplikasi AI-mu bisa pakai Gesit lewat MCP, browsermu sendiri bisa disambungin, dan Parakeet jadi mesin suara bawaannya. Semua filenya gratis, dan nggak ada yang dijual.",
     "dl_win_h3": "Windows",
     "dl_win_req": "Windows 10/11 x64",
     "dl_win_p": "Waktu pertama dibuka, versi `.exe` ini ngunduh mesin suaranya sekali aja, sekitar 450 MB. Ikon tray dan bar pinggir layar belum ada di Windows dan diganti notifikasi.",
