@@ -82,9 +82,10 @@ impl Scene {
         }
     }
 
-    /// Gesit is at work and there is nothing to read yet.
+    /// Gesit is at work and there is nothing to read yet: the orb is a
+    /// small core with a comet around it.
     fn busy(self) -> bool {
-        matches!(self, Scene::Transcribing | Scene::Working)
+        self == Scene::Working
     }
 
     /// How fast the colours flow.
@@ -171,8 +172,14 @@ pub struct Timeline {
     palette: Palette,
     text: f32,
     dim: f32,
+    /// Seconds of the orb's own life.
+    life: f32,
     check: f32,
     busy: f32,
+    line: f32,
+    ring: f32,
+    flinch: f32,
+    fade: f32,
     choices: f32,
     hover: Option<usize>,
     pressed: Option<usize>,
@@ -197,13 +204,23 @@ impl Timeline {
             palette: Palette::CALM,
             text: 0.0,
             dim: 0.0,
+            life: 0.0,
             check: 0.0,
             busy: 0.0,
+            line: 0.0,
+            ring: 1.0,
+            flinch: 1.0,
+            fade: 0.0,
             choices: 0.0,
             hover: None,
             pressed: None,
         }
     }
+
+    /// How long the ring of a finished request spreads, and the flinch of
+    /// an error lasts, in seconds.
+    const RING: f32 = 0.45;
+    const FLINCH: f32 = 0.35;
 
     /// How far toward the screen edge the bar starts and ends.
     const AWAY: f32 = 10.0;
@@ -226,6 +243,15 @@ impl Timeline {
             self.letters = letters;
             // A new caption fades in rather than swapping under the eye.
             self.text = 0.0;
+        }
+        // A finished request sends one ring out of the orb, an error makes
+        // it flinch once.
+        if !self.calm {
+            match scene {
+                Scene::Done => self.ring = 0.0,
+                Scene::Error => self.flinch = 0.0,
+                _ => {}
+            }
         }
         self.scene = scene;
         self.age = 0.0;
@@ -312,29 +338,46 @@ impl Timeline {
         }
         if self.calm {
             self.shift = 0.0;
+            (self.ring, self.flinch) = (1.0, 1.0);
         } else {
             self.phase += dt * self.scene.pace();
+            self.life += dt;
+            self.ring = (self.ring + dt / Self::RING).min(1.0);
+            self.flinch = (self.flinch + dt / Self::FLINCH).min(1.0);
         }
         let open = self.scene.open() && shown;
-        self.text = approach(self.text, if open { 1.0 } else { 0.0 }, dt, 0.07);
+        self.text = approach(self.text, if open { 1.0 } else { 0.0 }, dt, 0.08);
         let quiet = matches!(self.scene, Scene::Unheeded | Scene::Hint);
         self.dim = approach(self.dim, if quiet { 1.0 } else { 0.0 }, dt, 0.09);
         let done = self.scene == Scene::Done;
         self.check = approach(self.check, if done { 1.0 } else { 0.0 }, dt, 0.08);
         let busy = self.scene.busy();
         self.busy = approach(self.busy, if busy { 1.0 } else { 0.0 }, dt, 0.1);
-        let asks = self.scene == Scene::Confirm;
+        let line = self.scene == Scene::Transcribing;
+        self.line = approach(self.line, if line { 1.0 } else { 0.0 }, dt, 0.1);
+        // Words that were no request take the orb down with them; it stays
+        // down while the bar fades away.
+        let fade = match self.scene {
+            Scene::Unheeded => 1.0,
+            Scene::Hidden => self.fade,
+            _ => 0.0,
+        };
+        self.fade = approach(self.fade, fade, dt, 0.12);
+        // A question's buttons come once the bar has nearly opened, so they
+        // never stand over the words while it grows.
+        let asks = self.scene == Scene::Confirm && (self.width - width).abs() < 24.0;
         self.choices = approach(self.choices, if asks { 1.0 } else { 0.0 }, dt, 0.07);
         self.palette = self
             .palette
             .toward(&self.scene.palette(), 1.0 - (-dt / 0.12).exp());
-        // The voice rises fast and falls slowly, like a level meter.
+        // The voice rises fast and falls slowly, like a level meter, and
+        // smoothly enough that the orb swells rather than flickers.
         let voice = if self.scene == Scene::Listening {
             self.heard
         } else {
             0.0
         };
-        let rate = if voice > self.level { 0.04 } else { 0.18 };
+        let rate = if voice > self.level { 0.06 } else { 0.2 };
         self.level = approach(self.level, voice, dt, rate);
     }
 
@@ -349,8 +392,13 @@ impl Timeline {
             palette: self.palette,
             text: self.text,
             dim: self.dim,
+            life: self.life,
             check: self.check,
             busy: self.busy,
+            line: self.line,
+            ring: self.ring,
+            flinch: self.flinch,
+            fade: self.fade,
             choices: self.choices,
             hover: self.hover,
             pressed: self.pressed,
@@ -374,6 +422,16 @@ impl Timeline {
             && self.palette.distance(&self.scene.palette()) < 0.01
             && (self.check - if self.scene == Scene::Done { 1.0 } else { 0.0 }).abs() < 0.01
             && (self.busy - if self.scene.busy() { 1.0 } else { 0.0 }).abs() < 0.01
+            && (self.line
+                - if self.scene == Scene::Transcribing {
+                    1.0
+                } else {
+                    0.0
+                })
+            .abs()
+                < 0.01
+            && self.ring >= 1.0
+            && self.flinch >= 1.0
             && (self.choices
                 - if self.scene == Scene::Confirm {
                     1.0
@@ -793,8 +851,14 @@ impl Badge {
             palette,
             text: 0.0,
             dim: 0.0,
+            // The settings window's clock runs the mark at 0.9 a second.
+            life: phase / 0.9,
             check: 0.0,
             busy: 0.0,
+            line: 0.0,
+            ring: 1.0,
+            flinch: 1.0,
+            fade: 0.0,
             choices: 0.0,
             hover: None,
             pressed: None,
@@ -924,6 +988,153 @@ pub fn preview(dir: &std::path::Path) -> Result<()> {
                 let file = dir.join(format!("bar-{}-{name}-{ground}-{scale}x.jpg", theme.key()));
                 std::fs::write(&file, crate::frames::encode_jpeg(&frame, 95)?)?;
             }
+        }
+    }
+    strips(dir, &mut type_)
+}
+
+/// A moment of motion: its name, the scenes that lead to it with how long
+/// each lasts, the scene itself with its words, and when after it began
+/// each of its six frames is taken.
+type Motion = (&'static str, Vec<(Scene, f32)>, Scene, Caption, [f32; 6]);
+
+/// A still cannot show motion: for the main moments, six frames spread
+/// over the animation, side by side (the small bar) or one above the other
+/// (the open bar), in one JPEG per theme.
+fn strips(dir: &std::path::Path, type_: &mut Typesetter) -> Result<()> {
+    const SCALE: f32 = 2.0;
+    const BACKDROP: [u8; 3] = [28, 32, 40];
+    // A voice, roughly: syllables rising and falling.
+    let syllables =
+        |t: f32| (0.1 + 0.9 * (t * 7.0).sin().abs() * (0.5 + 0.5 * (t * 1.3).sin().abs())).min(1.0);
+    let question = Caption::new("Allow? Run a shell command: sudo apt update")
+        .with_note("You can also say yes or no")
+        .with_answers();
+    // Each moment: the scenes that lead to it with how long each lasts,
+    // the scene itself, and when after it began each frame is taken.
+    let moments: Vec<Motion> = vec![
+        (
+            "listening-quiet",
+            vec![],
+            Scene::Listening,
+            Caption::default(),
+            [0.8, 1.6, 2.4, 3.2, 4.0, 4.8],
+        ),
+        (
+            "listening-loud",
+            vec![],
+            Scene::Listening,
+            Caption::default(),
+            [1.0, 1.12, 1.24, 1.36, 1.48, 1.6],
+        ),
+        (
+            "transcribing",
+            vec![(Scene::Listening, 1.0)],
+            Scene::Transcribing,
+            Caption::default(),
+            [0.1, 0.35, 0.6, 0.85, 1.1, 1.35],
+        ),
+        (
+            "working",
+            vec![(Scene::Listening, 1.0), (Scene::Transcribing, 0.6)],
+            Scene::Working,
+            Caption::default(),
+            [0.05, 0.15, 0.35, 0.6, 0.85, 1.1],
+        ),
+        (
+            "done",
+            vec![(Scene::Working, 1.0)],
+            Scene::Done,
+            Caption::new("Chrome is closed."),
+            [0.04, 0.1, 0.18, 0.28, 0.4, 0.9],
+        ),
+        (
+            "confirm",
+            vec![(Scene::Working, 1.0)],
+            Scene::Confirm,
+            question,
+            [0.04, 0.12, 0.3, 0.9, 1.5, 2.1],
+        ),
+        (
+            "error",
+            vec![(Scene::Listening, 1.0)],
+            Scene::Error,
+            Caption::new("The model did not answer: check your connection."),
+            [0.04, 0.1, 0.18, 0.26, 0.4, 0.9],
+        ),
+    ];
+    for theme in Theme::ALL {
+        for (name, before, scene, words, times) in &moments {
+            let loud = *name == "listening-loud";
+            let voice = |t: f32| if loud { syllables(t) } else { 0.04 };
+            let mut timeline = Timeline::new(true, false);
+            let mut clock = 0.0f32;
+            let run = |timeline: &mut Timeline, clock: &mut f32, seconds: f32| {
+                let mut left = seconds;
+                while left > 0.0 {
+                    let step = left.min(0.016);
+                    timeline.hear(voice(*clock));
+                    timeline.advance(step);
+                    *clock += step;
+                    left -= step;
+                }
+            };
+            for (lead, seconds) in before {
+                timeline.show(*lead, None);
+                run(&mut timeline, &mut clock, *seconds);
+            }
+            let caption = type_.draw(words, TEXT_MAX, SCALE);
+            let size = room_for(&caption, SCALE);
+            let letters = words.main.chars().count();
+            timeline.show(*scene, (!words.is_empty()).then_some((size, letters)));
+            let mut canvas = Canvas::themed(SCALE, theme);
+            let mut shots = Vec::new();
+            let mut at = 0.0;
+            for time in times {
+                run(&mut timeline, &mut clock, time - at);
+                at = *time;
+                canvas.draw(&timeline.look(), &caption);
+                shots.push(canvas.over(BACKDROP));
+            }
+            // The small bar is cut out of its canvas; the open one is
+            // shown whole.
+            let small = words.is_empty();
+            let (width, height) = (canvas.width, canvas.height);
+            let (cut_x, cut_width, cut_y) = if small {
+                let cut = (130.0 * SCALE) as usize;
+                ((width - cut) / 2, cut, height - (130.0 * SCALE) as usize)
+            } else {
+                (0, width, 0)
+            };
+            let cut_height = height - cut_y;
+            let gap = 4;
+            let (out_width, out_height) = if small {
+                (6 * cut_width + 5 * gap, cut_height)
+            } else {
+                (cut_width, 6 * cut_height + 5 * gap)
+            };
+            let mut rgb = vec![90u8; out_width * out_height * 3];
+            for (index, shot) in shots.iter().enumerate() {
+                let (left, top) = if small {
+                    (index * (cut_width + gap), 0)
+                } else {
+                    (0, index * (cut_height + gap))
+                };
+                for row in 0..cut_height {
+                    let from = ((cut_y + row) * width + cut_x) * 3;
+                    let to = ((top + row) * out_width + left) * 3;
+                    rgb[to..to + cut_width * 3].copy_from_slice(&shot[from..from + cut_width * 3]);
+                }
+            }
+            let frame = crate::frames::Frame {
+                seq: 0,
+                width: out_width as u32,
+                height: out_height as u32,
+                rgb,
+                bar: None,
+            };
+            let file = dir.join(format!("strip-{}-{name}-dark-2x.jpg", theme.key()));
+            std::fs::write(&file, crate::frames::encode_jpeg(&frame, 92)?)?;
         }
     }
     Ok(())
