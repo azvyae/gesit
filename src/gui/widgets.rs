@@ -14,7 +14,7 @@ use eframe::egui::{
     Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, WidgetType,
     emath::{RectAlign, easing},
     pos2,
-    text::{LayoutJob, TextFormat, TextWrapping},
+    text::{LayoutJob, TextWrapping},
     vec2,
 };
 
@@ -1095,26 +1095,6 @@ pub fn shrink(ui: &mut Ui, theme: &Theme) -> Response {
             stroke,
         );
     })
-}
-
-/// The name of a group in the sidebar.
-pub fn rail_group(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.add_space(10.0);
-    let mut job = LayoutJob::default();
-    job.append(
-        text,
-        0.0,
-        TextFormat {
-            font_id: FontId::new(12.0, theme::bold()),
-            color: theme.quiet,
-            extra_letter_spacing: 0.4,
-            ..TextFormat::default()
-        },
-    );
-    let galley = ui.painter().layout_job(job);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    let at = pos2(rect.left() + 16.0, rect.bottom() - galley.size().y - 6.0);
-    ui.painter().galley(at, galley, Color32::PLACEHOLDER);
 }
 
 /// An entry of the sidebar: the page that is shown has the accent's bar at

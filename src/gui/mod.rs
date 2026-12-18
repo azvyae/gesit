@@ -24,9 +24,7 @@ use eframe::egui::{
     Stroke, StrokeKind, TextureOptions, Ui, UiBuilder, ViewportCommand, pos2, vec2,
 };
 
-use crate::config::{
-    self, Autonomy, Config, Edge, Engine, ProviderConfig, Replies, Theme as BarTheme,
-};
+use crate::config::{self, Autonomy, Config, Edge, Engine, ProviderConfig, Theme as BarTheme};
 use crate::edit::{self, Change};
 use crate::embed::{self, Embedder};
 use crate::ipc::{ListenMode, Reply, Request, State};
@@ -85,7 +83,6 @@ fn engines() -> impl Iterator<Item = &'static (Engine, &'static str, &'static st
 /// Linux, out of sight on the systems that have no tray icon yet.
 struct Words {
     at_login: &'static str,
-    listen_later: &'static str,
     keep_running: &'static str,
     asks: &'static str,
     quit: &'static str,
@@ -94,7 +91,6 @@ struct Words {
 const WORDS: Words = if cfg!(target_os = "linux") {
     Words {
         at_login: "Gesit waits in the tray, ready when you are.",
-        listen_later: "Off: Gesit waits until you turn listening on, here or from the tray.",
         keep_running: "Gesit stays in the tray. Off: closing this window quits Gesit.",
         asks: "Gesit stops and asks before it deletes, sends, buys or changes something that is hard to undo. Answer here, from the tray, or by saying yes or no. What an AI app does through Gesit is always asked about.",
         quit: "It stops listening and leaves the tray. Open it again from the application menu.",
@@ -102,7 +98,6 @@ const WORDS: Words = if cfg!(target_os = "linux") {
 } else {
     Words {
         at_login: "Gesit waits in the background, ready when you are.",
-        listen_later: "Off: Gesit waits until you turn listening on, here.",
         keep_running: "Gesit keeps running in the background. Off: closing this window quits Gesit.",
         asks: "Gesit stops and asks before it deletes, sends, buys or changes something that is hard to undo. Answer here, in the dialog it shows, or by saying yes or no. What an AI app does through Gesit is always asked about.",
         quit: "It stops listening and ends. Open it again like any other application.",
@@ -110,13 +105,19 @@ const WORDS: Words = if cfg!(target_os = "linux") {
 };
 
 const EFFORTS: &[(&str, &str)] = &[
-    ("", "The provider's default"),
+    ("", "The default"),
+    ("minimal", "Minimal"),
     ("low", "Low, the quickest"),
     ("medium", "Medium"),
     ("high", "High"),
     ("xhigh", "Extra high"),
     ("max", "Maximum"),
 ];
+
+/// The levels of effort Claude Code and the Claude API take.
+const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+/// Those of Codex, where its list of models does not name them.
+const CODEX_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh"];
 
 const WAITS: &[(u64, &str)] = &[
     (30, "30 seconds"),
@@ -128,46 +129,36 @@ const WAITS: &[(u64, &str)] = &[
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Page {
     Home,
-    General,
-    Voice,
-    Hearing,
+    System,
+    Models,
     Memory,
-    Model,
     Safety,
     About,
 }
 
 impl Page {
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 6] = [
         Page::Home,
-        Page::General,
-        Page::Voice,
-        Page::Hearing,
+        Page::System,
+        Page::Models,
         Page::Memory,
-        Page::Model,
         Page::Safety,
         Page::About,
     ];
 
-    /// The sidebar: its groups, each with its name, and the pages in it.
-    const GROUPS: [(&'static str, &'static [Page]); 4] = [
-        ("Now", &[Page::Home]),
-        (
-            "Gesit",
-            &[Page::General, Page::Voice, Page::Hearing, Page::Memory],
-        ),
-        ("AI", &[Page::Model]),
-        ("", &[Page::Safety, Page::About]),
+    /// The sidebar: one flat list, with room between its parts.
+    const GROUPS: [&'static [Page]; 3] = [
+        &[Page::Home],
+        &[Page::System, Page::Models, Page::Memory],
+        &[Page::Safety, Page::About],
     ];
 
     fn name(self) -> &'static str {
         match self {
             Page::Home => "Home",
-            Page::General => "General",
-            Page::Voice => "Voice",
-            Page::Hearing => "Assist",
+            Page::System => "System",
+            Page::Models => "Models",
             Page::Memory => "Memory",
-            Page::Model => "Model",
             Page::Safety => "Safety",
             Page::About => "About",
         }
@@ -589,57 +580,38 @@ enum Typing {
     Yes,
 }
 
-/// A provider that is reached over the web, for adding one.
+/// A service reached with a key of the user's own: the Custom API.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Api {
-    Claude,
     OpenAi,
-    Local,
+    Anthropic,
 }
 
-/// Where a model on the user's own computer usually answers.
-const LOCAL_URL: &str = "http://127.0.0.1:11434/v1";
 const API_MODEL: &str = "claude-opus-5-5";
 
 impl Api {
-    const ALL: [Api; 3] = [Api::Claude, Api::OpenAi, Api::Local];
+    const ALL: [Api; 2] = [Api::OpenAi, Api::Anthropic];
 
     /// The kind a provider is of. None for AI apps and commands.
     fn of(provider: &ProviderConfig) -> Option<Self> {
         match provider {
-            ProviderConfig::Anthropic { .. } => Some(Api::Claude),
-            ProviderConfig::Openai { base_url, .. } => {
-                Some(if crate::providers::is_near(base_url) {
-                    Api::Local
-                } else {
-                    Api::OpenAi
-                })
-            }
+            ProviderConfig::Anthropic { .. } => Some(Api::Anthropic),
+            ProviderConfig::Openai { .. } => Some(Api::OpenAi),
             _ => None,
         }
     }
 
     fn label(self) -> &'static str {
         match self {
-            Api::Claude => "Claude API",
-            Api::OpenAi => "OpenAI-compatible service",
-            Api::Local => "Local model",
-        }
-    }
-
-    /// What is said about one that is not in the settings yet.
-    fn adds(self) -> &'static str {
-        match self {
-            Api::Claude => "Adds it. It needs a key of your own.",
-            Api::OpenAi => "Adds it. It needs an address, a key and a model.",
-            Api::Local => "Adds a server on this computer, such as Ollama.",
+            Api::OpenAi => "OpenAI-compatible",
+            Api::Anthropic => "Anthropic API",
         }
     }
 
     /// Its table in the settings file: the name, and what stands in it.
     fn table(self) -> (&'static str, Vec<(&'static str, &'static str)>) {
         match self {
-            Api::Claude => ("claude", vec![("kind", "anthropic"), ("model", API_MODEL)]),
+            Api::Anthropic => ("claude", vec![("kind", "anthropic"), ("model", API_MODEL)]),
             Api::OpenAi => (
                 "openai",
                 vec![
@@ -649,22 +621,17 @@ impl Api {
                     ("model", ""),
                 ],
             ),
-            Api::Local => (
-                "local",
-                vec![("kind", "openai"), ("base_url", LOCAL_URL), ("model", "")],
-            ),
         }
     }
 }
 
-/// What choosing an entry of the provider list does.
+/// What choosing an entry of the harness list does.
 #[derive(Debug, Clone, PartialEq)]
 enum Choice {
-    /// A provider that is in the settings, by its name there.
-    Table(String),
-    /// An AI app that is here and not in the settings yet.
+    /// An AI app on this computer.
     App(catalog::App),
-    Add(Api),
+    /// A service with a key of the user's own.
+    Api,
     /// Only there to be read.
     Nothing,
 }
@@ -677,83 +644,33 @@ fn free_name(config: &Config, wanted: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The providers to choose from: the AI apps that are here, what else is in
-/// the settings, what can be added, and last the apps that are not here.
-fn provider_entries(config: &Config, seen: &[catalog::Seen]) -> Vec<(Choice, Entry)> {
-    let mut entries = Vec::new();
-    let in_use = |name: &str| name == config.provider;
-    let mut listed: Vec<&str> = Vec::new();
-    for seen in seen.iter().filter(|seen| seen.installed) {
-        let title = match &seen.version {
-            Some(version) => format!("{} {version}", seen.app.name),
-            None => seen.app.name.to_string(),
-        };
-        let tables: Vec<&str> = config
-            .providers
-            .iter()
-            .filter(|(_, provider)| seen.app.is(provider))
-            .map(|(name, _)| name.as_str())
-            .collect();
-        if tables.is_empty() {
-            entries.push((Choice::App(seen.app), Entry::new(title, "", false)));
-            continue;
-        }
-        for name in &tables {
-            // Told apart only when there is something to tell apart.
-            let note = if tables.len() > 1 {
-                format!("\u{201c}{name}\u{201d} in your settings")
-            } else {
-                String::new()
-            };
-            entries.push((
-                Choice::Table((*name).to_string()),
-                Entry::new(title.clone(), note, in_use(name)),
-            ));
-        }
-        listed.extend(tables);
-    }
-    let away: Vec<&catalog::Seen> = seen.iter().filter(|seen| !seen.installed).collect();
-    for (name, provider) in &config.providers {
-        let missing = away.iter().any(|seen| seen.app.is(provider));
-        if listed.contains(&name.as_str()) || missing {
-            continue;
-        }
-        let (title, note) = match provider {
-            ProviderConfig::Openai { base_url, .. } => {
-                let label = Api::of(provider).map_or("", Api::label);
-                (
-                    label.to_string(),
-                    format!("\u{201c}{name}\u{201d}, {base_url}"),
-                )
+/// The harnesses to choose from, always the same ones in the same order:
+/// the AI apps (those not here cannot be chosen), then a Custom API.
+fn harness_entries(config: &Config, seen: &[catalog::Seen]) -> Vec<(Choice, Entry)> {
+    let active = config.active_provider();
+    let mut entries: Vec<(Choice, Entry)> = seen
+        .iter()
+        .map(|seen| {
+            if !seen.installed {
+                let entry = Entry::off(seen.app.name, "Not on this computer");
+                return (Choice::Nothing, entry);
             }
-            ProviderConfig::Anthropic { .. } => (
-                Api::Claude.label().to_string(),
-                format!("\u{201c}{name}\u{201d} in your settings"),
-            ),
-            _ => (name.clone(), describe(provider)),
-        };
-        entries.push((
-            Choice::Table(name.clone()),
-            Entry::new(title, note, in_use(name)),
-        ));
-    }
-    for api in Api::ALL {
-        if !config.providers.values().any(|p| Api::of(p) == Some(api)) {
-            entries.push((Choice::Add(api), Entry::new(api.label(), api.adds(), false)));
-        }
-    }
-    for seen in away {
-        let entry = Entry::off(
-            seen.app.name,
-            format!("Not installed \u{b7} {}", seen.app.get),
-        );
-        entries.push((Choice::Nothing, entry));
-    }
+            let title = match &seen.version {
+                Some(version) => format!("{} {version}", seen.app.name),
+                None => seen.app.name.to_string(),
+            };
+            let entry = Entry::new(title, "", seen.app.is(active));
+            (Choice::App(seen.app), entry)
+        })
+        .collect();
+    let note = "An OpenAI-compatible service or the Anthropic API, with a key of your own.";
+    let entry = Entry::new("Custom API", note, Api::of(active).is_some());
+    entries.push((Choice::Api, entry));
     entries
 }
 
-/// What the closed provider list says.
-fn provider_shown(config: &Config, entries: &[(Choice, Entry)]) -> String {
+/// What the closed harness list says.
+fn harness_shown(config: &Config, entries: &[(Choice, Entry)]) -> String {
     let provider = config.active_provider();
     entries
         .iter()
@@ -763,9 +680,41 @@ fn provider_shown(config: &Config, entries: &[(Choice, Entry)]) -> String {
             catalog::apps()
                 .iter()
                 .find(|app| app.is(provider))
-                .map(|app| format!("{} (not installed)", app.name))
+                .map(|app| format!("{} (not on this computer)", app.name))
         })
-        .unwrap_or_else(|| config.provider.clone())
+        .unwrap_or_else(|| "Set in the config file".to_string())
+}
+
+/// The table of the settings that holds what `wanted` is, the one in use
+/// first. None when there is none yet.
+fn table_for(config: &Config, wanted: impl Fn(&ProviderConfig) -> bool) -> Option<String> {
+    if wanted(config.active_provider()) {
+        return Some(config.provider.clone());
+    }
+    config
+        .providers
+        .iter()
+        .find(|(_, provider)| wanted(provider))
+        .map(|(name, _)| name.clone())
+}
+
+/// What "Read its memory" says each harness's memory is.
+fn memory_note(provider: &ProviderConfig) -> &'static str {
+    match provider {
+        ProviderConfig::Harness { cli, .. } => match cli.as_str() {
+            "codex" => {
+                "Gesit also reads what Codex keeps on this computer: its AGENTS.md files and its memories."
+            }
+            "opencode" => {
+                "Gesit also reads what OpenCode keeps on this computer: its AGENTS.md files."
+            }
+            "agy" => {
+                "Gesit also reads what Antigravity keeps on this computer: its GEMINI.md files."
+            }
+            _ => "Gesit also reads what this agent keeps on this computer.",
+        },
+        _ => "Gesit also reads the memory notes Claude Code keeps on this computer.",
+    }
 }
 
 /// What choosing an entry of a model list does.
@@ -830,16 +779,35 @@ fn model_note(about: &str, listing: &Listing) -> String {
     }
 }
 
-/// The levels of effort to choose from: those the model has, when its
-/// provider says so, else all there are. Each with what stands in the
-/// settings for it.
+/// The levels of effort a harness or service takes: those its list says
+/// the model in use has, else those Gesit knows it to take. Empty where it
+/// has none.
+fn effort_levels(provider: &ProviderConfig, listing: &Listing) -> Vec<String> {
+    let listed = match listing {
+        Listing::Ready(models) => models
+            .iter()
+            .find(|model| model.id == model_of(provider).0)
+            .map(|model| model.efforts.clone())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    if !listed.is_empty() {
+        return listed;
+    }
+    let known: &[&str] = match provider {
+        ProviderConfig::Anthropic { .. } | ProviderConfig::ClaudeCode { .. } => CLAUDE_EFFORTS,
+        ProviderConfig::Harness { cli, .. } if cli == "codex" => CODEX_EFFORTS,
+        _ => &[],
+    };
+    known.iter().map(|level| (*level).to_string()).collect()
+}
+
+/// The levels of effort to choose from, each with what stands in the
+/// settings for it: the default first, then the levels, and the one in the
+/// settings also when it is not among them.
 fn effort_entries(levels: &[String], current: &str) -> Vec<(String, Entry)> {
     let mut keys = vec![String::new()];
-    if levels.is_empty() {
-        keys = EFFORTS.iter().map(|(key, _)| (*key).to_string()).collect();
-    } else {
-        keys.extend(levels.iter().cloned());
-    }
+    keys.extend(levels.iter().cloned());
     if !keys.iter().any(|key| key == current) {
         keys.push(current.to_string());
     }
@@ -871,22 +839,16 @@ fn model_of(provider: &ProviderConfig) -> (&str, bool) {
 /// The text fields and sliders: what is being typed, before it is saved.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Form {
-    wake_word: String,
-    vocabulary: String,
     /// The model of the provider in use.
     model: String,
     /// Where it is and the name of its key, when it is a service.
     address: String,
     key: String,
     threshold: f32,
-    name: String,
-    translate: String,
-    meeting_language: String,
 }
 
 impl Form {
     fn of(config: &Config) -> Self {
-        let voice = &config.voice;
         let model = model_of(config.active_provider()).0.to_string();
         let (address, key) = match config.active_provider() {
             ProviderConfig::Openai {
@@ -894,18 +856,18 @@ impl Form {
                 api_key_env,
                 ..
             } => (base_url.clone(), api_key_env.clone().unwrap_or_default()),
+            ProviderConfig::Anthropic {
+                base_url,
+                api_key_env,
+                ..
+            } => (base_url.clone(), api_key_env.clone()),
             _ => Default::default(),
         };
         Self {
-            wake_word: voice.wake_word.clone(),
-            vocabulary: voice.vocabulary.clone(),
             model,
             address,
             key,
-            threshold: voice.threshold,
-            name: config.app.name.clone(),
-            translate: config.hearing.translate.clone(),
-            meeting_language: config.hearing.meeting_language.clone(),
+            threshold: config.voice.threshold,
         }
     }
 }
@@ -922,16 +884,9 @@ fn microphone_label(known: &[crate::voice::Source], chosen: &str) -> String {
         .map_or_else(|| chosen.to_string(), |source| source.label.clone())
 }
 
-/// The word that makes Gesit listen in a meeting.
-fn call_word(config: &Config) -> &str {
-    match config.voice.wake_word.trim() {
-        "" => config.app.name.trim(),
-        wake => wake,
-    }
-}
-
+/// What is said of hearing the computer's sound.
 const HEARS_COMPUTER: &str = if cfg!(target_os = "linux") {
-    "A call, a video, a meeting: Gesit hears it as you do and can answer questions about what was said. The last minutes go to your model with each request. It is not recorded as sound."
+    "A call or a video: Gesit hears it as you do and can answer about what was said. It is not recorded as sound. Assist always hears it."
 } else {
     "Works on Linux so far. On this system only the microphone is heard."
 };
@@ -1051,7 +1006,7 @@ struct Window {
     reload_at: Option<Instant>,
     focused: bool,
     asked_checks: bool,
-    /// The apps were looked at since the Model page was opened.
+    /// The apps were looked at since the Models page was opened.
     asked_apps: bool,
     /// Whether the model's ID is being typed.
     typing: Typing,
@@ -1209,7 +1164,7 @@ impl Window {
         const PATIENCE: u32 = 330;
         let ready = match self.page {
             Page::About => shared.checks.is_some(),
-            Page::Model => {
+            Page::Models => {
                 let asking = shared
                     .models
                     .values()
@@ -1580,13 +1535,11 @@ impl Window {
                 .layout(Layout::top_down(Align::Min)),
         );
         list.spacing_mut().item_spacing.y = 2.0;
-        for (group, pages) in Page::GROUPS {
-            if group.is_empty() {
-                list.add_space(20.0);
-            } else {
-                widgets::rail_group(&mut list, &theme, group);
+        for (index, pages) in Page::GROUPS.iter().enumerate() {
+            if index > 0 {
+                list.add_space(16.0);
             }
-            for page in pages {
+            for page in *pages {
                 if widgets::rail_item(&mut list, &theme, self.page == *page, page.name()).clicked()
                 {
                     self.go(*page);
@@ -1641,11 +1594,9 @@ impl Window {
                         match self.config.clone() {
                             Ok(config) => match self.page {
                                 Page::Home => self.home(ui, &config, shared),
-                                Page::General => self.general(ui, &config, shared),
-                                Page::Voice => self.voice(ui, &config, shared),
-                                Page::Hearing => self.hearing(ui, &config, shared),
+                                Page::System => self.system(ui, &config),
                                 Page::Memory => self.remembered(ui, &config),
-                                Page::Model => self.model(ui, &config, shared),
+                                Page::Models => self.models(ui, &config, shared),
                                 Page::Safety => self.safety(ui, &config),
                                 Page::About => self.about(ui, shared),
                             },
@@ -1728,15 +1679,16 @@ impl Window {
         let microphone = microphone_label(&self.microphones, config.voice.microphone.trim());
         let assist = state.is_some_and(|state| state.mode == Mode::Assist);
         let dot = |on: bool| Some(if on { theme.accent } else { theme.quiet });
+        // Each a way to its page; Assist has none and is turned on or off.
         let cells = [
-            ("AI", ai, None, Page::Model),
-            ("Speech", speech.to_string(), None, Page::Voice),
-            ("Microphone", microphone, dot(hearing), Page::Voice),
+            ("AI", ai, None, Some(Page::Models)),
+            ("Speech", speech.to_string(), None, Some(Page::Models)),
+            ("Microphone", microphone, dot(hearing), Some(Page::System)),
             (
                 "Assist",
                 if assist { "On" } else { "Off" }.to_string(),
                 dot(assist),
-                Page::Hearing,
+                None,
             ),
         ];
         // Each as wide as its words, and what is left shared out.
@@ -1771,13 +1723,24 @@ impl Window {
                 }
             }
         });
-        if let Some(page) = went {
-            self.go(page);
+        match went {
+            Some(Some(page)) => self.go(page),
+            Some(None) if state.is_some() => {
+                let mode = if assist {
+                    Mode::Assistant
+                } else {
+                    Mode::Assist
+                };
+                self.send(Job::Tell(Request::Hear {
+                    control: Control::Mode(mode),
+                }));
+            }
+            _ => {}
         }
         if let Some(state) = state
             && config.screen.enabled
         {
-            self.screen_share(ui, state.screen_shared);
+            self.screen_share(ui, config, state.screen_shared);
         }
         if !shared.start_error.is_empty() && shared.state.is_none() {
             ui.add_space(3.0 * theme::STEP);
@@ -1793,7 +1756,7 @@ impl Window {
 
     /// Whether Gesit sees the screen, and a way to have the desktop ask
     /// again: after the user refused, or the shared screen was lost.
-    fn screen_share(&mut self, ui: &mut Ui, sees: bool) {
+    fn screen_share(&mut self, ui: &mut Ui, config: &Config, sees: bool) {
         let theme = self.theme.clone();
         widgets::section(ui, &theme, "Screen");
         ui.add_space(theme::STEP);
@@ -1854,6 +1817,20 @@ impl Window {
                 ),
             }
         }
+        // Hearing the computer is asked here, beside seeing it.
+        ui.add_space(theme::STEP);
+        widgets::group(ui, &theme, |g| {
+            g.row("Also hear the computer's sound", HEARS_COMPUTER, |ui| {
+                let mut on = config.hearing.computer;
+                let label = "Also hear the computer's sound";
+                if widgets::toggle(ui, &theme, &mut on, label).changed() {
+                    self.send(Job::Tell(Request::Hear {
+                        control: Control::HearComputer(on),
+                    }));
+                    self.save(&[(&["hearing", "computer"], Change::Flag(on))], false);
+                }
+            });
+        });
     }
 
     /// The one thing to do about what Gesit is doing.
@@ -1926,28 +1903,63 @@ impl Window {
         });
     }
 
-    fn general(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
+    /// The microphone and how loud speech is, then how Gesit starts and
+    /// shows itself.
+    fn system(&mut self, ui: &mut Ui, config: &Config) {
         let theme = self.theme.clone();
         widgets::page(
             ui,
             &theme,
-            "General",
-            "How Gesit starts and where it shows itself.",
+            "System",
+            "What Gesit hears you with, how it starts and where it shows itself.",
         );
         ui.add_space(14.0);
         widgets::group(ui, &theme, |g| {
             g.row(
-                "Name",
-                "What the assistant is called. You can also just tell it: \u{201c}from now on you are Jarvis\u{201d}.",
+                "Microphone",
+                "System default follows what the system's sound settings say, also when that changes.",
                 |ui| {
-                    if widgets::field(ui, &mut self.form.name, "Gesit", 230.0).lost_focus() {
-                        let name = self.form.name.trim().to_string();
-                        if !name.is_empty() && name != config.app.name {
-                            self.set(&["app", "name"], Change::Text(name));
-                        }
+                    let chosen = config.voice.microphone.trim();
+                    let mut names = vec![String::new()];
+                    let mut entries = vec![Entry::new("System default", "", chosen.is_empty())];
+                    for source in &self.microphones {
+                        names.push(source.name.clone());
+                        entries.push(Entry::new(
+                            source.label.as_str(),
+                            "",
+                            source.name == chosen,
+                        ));
+                    }
+                    let shown = microphone_label(&self.microphones, chosen);
+                    let next = widgets::dropdown(ui, &theme, "Microphone", &shown, 240.0, &entries)
+                        .and_then(|index| names.get(index).cloned());
+                    if let Some(name) = next
+                        && name != chosen
+                    {
+                        self.set(&["voice", "microphone"], Change::Text(name));
                     }
                 },
             );
+            g.row(
+                "Speech level",
+                "The quietest sound that can count as speech. Gesit learns the room's steady noise by itself; lower this if it misses you.",
+                |ui| {
+                    let slider = egui::Slider::new(&mut self.form.threshold, 0.004..=0.08)
+                        .logarithmic(true)
+                        .show_value(false);
+                    let response = ui.add(slider);
+                    let settled =
+                        response.drag_stopped() || (response.changed() && !response.dragged());
+                    let level = (f64::from(self.form.threshold) * 1000.0).round() / 1000.0;
+                    if settled && (level - f64::from(config.voice.threshold)).abs() > 0.0004 {
+                        self.set(&["voice", "threshold"], Change::Number(level));
+                    }
+                },
+            );
+        });
+
+        widgets::section(ui, &theme, "Starting");
+        widgets::group(ui, &theme, |g| {
             g.row("Start when I log in", WORDS.at_login, |ui| {
                 let mut on = self.autostart;
                 if widgets::toggle(ui, &theme, &mut on, "Start when I log in").changed() {
@@ -1958,12 +1970,6 @@ impl Window {
                         }
                         Err(e) => self.notice = Some(sentence(&format!("{e:#}"))),
                     }
-                }
-            });
-            g.row("Listen as soon as it starts", WORDS.listen_later, |ui| {
-                let mut on = config.voice.listen_on_start;
-                if widgets::toggle(ui, &theme, &mut on, "Listen as soon as it starts").changed() {
-                    self.save(&[(&["voice", "listen_on_start"], Change::Flag(on))], false);
                 }
             });
             g.row(
@@ -1992,23 +1998,19 @@ impl Window {
                     }
                 },
             );
-            g.row(
-                "Where it sits",
-                "The edge of the main display the bar appears at.",
-                |ui| {
-                    ui.add_enabled_ui(config.app.overlay, |ui| {
-                        let mut edge = config.app.overlay_position;
-                        let options = [(Edge::Bottom, "Bottom"), (Edge::Top, "Top")];
-                        if widgets::segmented(ui, &theme, &mut edge, &options) {
-                            let name = match edge {
-                                Edge::Bottom => "bottom",
-                                Edge::Top => "top",
-                            };
-                            self.set(&["app", "overlay_position"], Change::Text(name.into()));
-                        }
-                    });
-                },
-            );
+            g.row("Where it sits", "The edge of the main display.", |ui| {
+                ui.add_enabled_ui(config.app.overlay, |ui| {
+                    let mut edge = config.app.overlay_position;
+                    let options = [(Edge::Bottom, "Bottom"), (Edge::Top, "Top")];
+                    if widgets::segmented(ui, &theme, &mut edge, &options) {
+                        let name = match edge {
+                            Edge::Bottom => "bottom",
+                            Edge::Top => "top",
+                        };
+                        self.set(&["app", "overlay_position"], Change::Text(name.into()));
+                    }
+                });
+            });
             g.row(
                 "Look",
                 "Quiet is plain and dark, Paper plain and light, Aurora has flowing colour and a glow.",
@@ -2024,275 +2026,6 @@ impl Window {
                             self.set(&["app", "theme"], Change::Text(look.key().into()));
                         }
                     });
-                },
-            );
-            g.row("See it", "Shows the bar for a moment.", |ui| {
-                let can = config.app.overlay && shared.state.is_some() && self.reload_at.is_none();
-                ui.add_enabled_ui(can, |ui| {
-                    if widgets::button(ui, &theme, Kind::Plain, "Show the bar").clicked() {
-                        self.send(Job::Tell(Request::Preview));
-                    }
-                });
-            });
-        });
-    }
-
-    fn voice(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
-        let theme = self.theme.clone();
-        let in_use = config.voice.engine();
-        widgets::page(
-            ui,
-            &theme,
-            "Voice",
-            "How Gesit turns what you say into text.",
-        );
-        widgets::section(ui, &theme, "Speech recognition");
-        let mut picked = None;
-        widgets::group(ui, &theme, |g| {
-            for &(engine, title, note) in engines() {
-                let tag = (in_use == engine).then_some(("In use", theme.accent));
-                if g.choice(self.engine == engine, true, title, note, tag)
-                    .clicked()
-                {
-                    picked = Some(engine);
-                }
-            }
-        });
-        if let Some(engine) = picked {
-            self.pick_engine(engine, config);
-        }
-        // The system's own has nothing to download and nothing to set.
-        if self.engine == Engine::Parakeet {
-            self.downloads(ui, shared);
-        }
-
-        widgets::section(ui, &theme, "Understanding you");
-        widgets::group(ui, &theme, |g| {
-            g.row(
-                "Microphone",
-                "System default follows what the system's sound settings say, also when that changes.",
-                |ui| {
-                    let chosen = config.voice.microphone.trim();
-                    let mut names = vec![String::new()];
-                    let mut entries = vec![Entry::new("System default", "", chosen.is_empty())];
-                    for source in &self.microphones {
-                        names.push(source.name.clone());
-                        entries.push(Entry::new(
-                            source.label.as_str(),
-                            "",
-                            source.name == chosen,
-                        ));
-                    }
-                    let shown = microphone_label(&self.microphones, chosen);
-                    let next = widgets::dropdown(ui, &theme, "Microphone", &shown, 240.0, &entries)
-                        .and_then(|index| names.get(index).cloned());
-                    if let Some(name) = next
-                        && name != chosen
-                    {
-                        self.set(&["voice", "microphone"], Change::Text(name));
-                    }
-                },
-            );
-            g.row(
-                "Wake word",
-                "A word every request must begin with, such as \u{201c}computer\u{201d}. Empty: Gesit acts on everything it hears.",
-                |ui| {
-                    if widgets::field(ui, &mut self.form.wake_word, "None", 230.0).lost_focus() {
-                        let word = self.form.wake_word.trim().to_string();
-                        if word != config.voice.wake_word {
-                            self.set(&["voice", "wake_word"], Change::Text(word));
-                        }
-                    }
-                },
-            );
-            g.row(
-                "Names to expect",
-                "People, projects and terms it should recognise. The names of your apps are picked up by themselves.",
-                |ui| {
-                    if widgets::field(ui, &mut self.form.vocabulary, "None", 230.0).lost_focus() {
-                        let names = self.form.vocabulary.trim().to_string();
-                        if names != config.voice.vocabulary {
-                            self.set(&["voice", "vocabulary"], Change::Text(names));
-                        }
-                    }
-                },
-            );
-
-            g.row(
-                "Speech level",
-                "The quietest sound that can count as speech. Gesit learns the room's steady noise by itself; lower this if it misses you.",
-                |ui| {
-                    let slider = egui::Slider::new(&mut self.form.threshold, 0.004..=0.08)
-                        .logarithmic(true)
-                        .show_value(false);
-                    let response = ui.add(slider);
-                    let settled =
-                        response.drag_stopped() || (response.changed() && !response.dragged());
-                    let level = (f64::from(self.form.threshold) * 1000.0).round() / 1000.0;
-                    if settled && (level - f64::from(config.voice.threshold)).abs() > 0.0004 {
-                        self.set(&["voice", "threshold"], Change::Number(level));
-                    }
-                },
-            );
-        });
-    }
-
-    fn hearing(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
-        let theme = self.theme.clone();
-        widgets::page(
-            ui,
-            &theme,
-            "Assist",
-            "Help beside you while you talk with people or work on code: what to answer, what was just said in plain words, what to write.",
-        );
-        ui.add_space(14.0);
-        let state = shared.state.as_ref();
-        let running = state.is_some() && self.reload_at.is_none();
-        let mode = state.map_or(Mode::Assistant, |state| state.mode);
-        let call = call_word(config).to_string();
-        widgets::group(ui, &theme, |g| {
-            let note = match (mode, state) {
-                (Mode::Assist, Some(state)) => format!(
-                    "Assist: what is said is being written to {}, and the panel shows what helps. Say \u{201c}{call}\u{201d} first to have Gesit do something.",
-                    state.meeting_file,
-                ),
-                _ => "Requests: what you say gets done. Assist: Gesit follows the talk and your screen and helps in a panel. What is said is written down, with notes into Documents/Gesit when you turn it off.".to_string(),
-            };
-            g.row("Mode", &note, |ui| {
-                ui.add_enabled_ui(running, |ui| {
-                    let mut picked = mode;
-                    let modes = Mode::ALL.map(|mode| (mode, mode.label()));
-                    if widgets::segmented(ui, &theme, &mut picked, &modes) {
-                        self.send(Job::Tell(Request::Hear {
-                            control: Control::Mode(picked),
-                        }));
-                    }
-                });
-            });
-            g.row(
-                "The panel",
-                "A small window with the help and a field to type into. Tell it there what you are busy with, or give it a file or a folder to read. It shrinks to a dot. It is an ordinary window: a shared screen shows it too.",
-                |ui| {
-                    ui.add_enabled_ui(running, |ui| {
-                        if widgets::button(ui, &theme, Kind::Plain, "Open the panel").clicked() {
-                            self.send(Job::Tell(Request::Panel));
-                        }
-                    });
-                },
-            );
-            g.row(
-                "Keep the panel on top",
-                "It stays above the other windows, where the desktop allows that. Off: it is a window like any other.",
-                |ui| {
-                    let mut on = config.hearing.panel_on_top;
-                    if widgets::toggle(ui, &theme, &mut on, "Keep the panel on top").changed() {
-                        self.send(Job::Tell(Request::Hear {
-                            control: Control::PanelOnTop(on),
-                        }));
-                        self.save(&[(&["hearing", "panel_on_top"], Change::Flag(on))], false);
-                    }
-                },
-            );
-        });
-
-        widgets::section(ui, &theme, "What it helps with");
-        widgets::group(ui, &theme, |g| {
-            g.row(
-                "The language you talk in",
-                "What you can say is worded in it, whatever language you say or type it in.",
-                |ui| {
-                    if widgets::field(ui, &mut self.form.meeting_language, "English", 200.0)
-                        .lost_focus()
-                    {
-                        let language = self.form.meeting_language.trim().to_string();
-                        if language.is_empty() {
-                            self.form.meeting_language = config.hearing.meeting_language.clone();
-                        } else if language != config.hearing.meeting_language {
-                            self.send(Job::Tell(Request::Hear {
-                                control: Control::MeetingLanguage(language.clone()),
-                            }));
-                            self.save(
-                                &[(&["hearing", "meeting_language"], Change::Text(language))],
-                                false,
-                            );
-                        }
-                    }
-                },
-            );
-            g.row(
-                "Help by itself",
-                "On: the panel shows what fits as the talk goes: an answer when you are asked something, code when there is a problem to solve, and what you say yourself in the language above. Only mine: it words what you say. Off: it only writes down. The buttons in the panel always work.",
-                |ui| {
-                    let mut replies = config.hearing.reply;
-                    let kinds = [
-                        (Replies::Suggest, "On"),
-                        (Replies::Translate, "Only mine"),
-                        (Replies::Off, "Off"),
-                    ];
-                    if widgets::segmented(ui, &theme, &mut replies, &kinds) {
-                        self.send(Job::Tell(Request::Hear {
-                            control: Control::Replies(replies),
-                        }));
-                        self.save(
-                            &[(&["hearing", "reply"], Change::Text(replies.key().into()))],
-                            false,
-                        );
-                    }
-                },
-            );
-            g.row(
-                "Show the conversation",
-                "The panel shows what is said as it is said. Off: only the help. It is written to the file either way.",
-                |ui| {
-                    let mut on = config.hearing.transcript;
-                    if widgets::toggle(ui, &theme, &mut on, "Show the conversation").changed() {
-                        self.send(Job::Tell(Request::Hear {
-                            control: Control::Transcript(on),
-                        }));
-                        self.save(&[(&["hearing", "transcript"], Change::Flag(on))], false);
-                    }
-                },
-            );
-        });
-
-        widgets::section(ui, &theme, "The computer's sound");
-        widgets::group(ui, &theme, |g| {
-            g.row("Listen to what the computer plays", HEARS_COMPUTER, |ui| {
-                let mut on = config.hearing.computer;
-                let label = "Listen to what the computer plays";
-                if widgets::toggle(ui, &theme, &mut on, label).changed() {
-                    self.set(&["hearing", "computer"], Change::Flag(on));
-                }
-            });
-            g.row(
-                "Captions",
-                "Shows what is being said as text on the bar, a sentence at a time.",
-                |ui| {
-                    // A translation is a caption too.
-                    let mut on =
-                        config.hearing.captions || !config.hearing.translate.trim().is_empty();
-                    if widgets::toggle(ui, &theme, &mut on, "Captions").changed() {
-                        let mut changes: Vec<(&[&str], Change)> =
-                            vec![(&["hearing", "captions"], Change::Flag(on))];
-                        if !on {
-                            changes.push((&["hearing", "translate"], Change::Text(String::new())));
-                        }
-                        self.save(&changes, true);
-                    }
-                },
-            );
-            g.row(
-                "Translate into",
-                "A language, such as Indonesian: captions are shown in it, the original underneath, and with Assist on you are told in it what a suggested reply means and what was just said. Each line goes to your AI.",
-                |ui| {
-                    if widgets::field(ui, &mut self.form.translate, "No translation", 200.0)
-                        .lost_focus()
-                    {
-                        let language = self.form.translate.trim().to_string();
-                        if language != config.hearing.translate {
-                            self.set(&["hearing", "translate"], Change::Text(language));
-                        }
-                    }
                 },
             );
         });
@@ -2469,27 +2202,65 @@ impl Window {
         }
     }
 
-    /// Parakeet's panel: its download, and how far it is. It is fetched
-    /// with its server's build for the graphics card, which runs on the
-    /// processor too.
-    fn downloads(&mut self, ui: &mut Ui, shared: &Shared) {
+    /// The Models page: the harness, then speech recognition, then the
+    /// embedding model.
+    fn models(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let theme = self.theme.clone();
+        widgets::page(
+            ui,
+            &theme,
+            "Models",
+            "The AI that does the work, what turns your voice into text, and what picks a command by its sound.",
+        );
+        if !self.asked_apps {
+            self.asked_apps = true;
+            self.send(Job::Apps);
+        }
+        if self.harness(ui, config, shared) {
+            // What is below is about the one that was left.
+            return;
+        }
+        self.speech(ui, config, shared);
+        self.embedder(ui, config, shared);
+    }
+
+    /// Speech recognition: Parakeet, with its download, and the system's
+    /// own where there is one.
+    fn speech(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
+        let theme = self.theme.clone();
+        widgets::section(ui, &theme, "Speech recognition");
+        let in_use = config.voice.engine();
         let model = &parakeet::MODEL;
         // It may be on its way already, fetched by Gesit itself.
         let own = shared.state.as_ref().and_then(|state| state.fetching);
         let busy = shared.fetch.is_some() || own.is_some();
         let (ready, usable) = (model.ready(true), model.ready(false));
-        widgets::section(ui, &theme, "Parakeet");
+        let fetching = shared
+            .fetch
+            .as_ref()
+            .filter(|fetching| fetching.what.what == Item::Speech)
+            .map(|fetching| (fetching.done, fetching.total))
+            .or(own);
+        let mut picked = None;
+        let mut download = false;
         widgets::group(ui, &theme, |g| {
-            let fetching = shared
-                .fetch
-                .as_ref()
-                .filter(|fetching| fetching.what.what == Item::Speech)
-                .map(|fetching| (fetching.done, fetching.total))
-                .or(own);
+            // Where the system has none, Parakeet is simply what is used.
+            if system_stt::OFFERED {
+                for &(engine, title, note) in engines() {
+                    let tag = (in_use == engine).then_some(("In use", theme.accent));
+                    if g.choice(self.engine == engine, true, title, note, tag)
+                        .clicked()
+                    {
+                        picked = Some(engine);
+                    }
+                }
+            }
+            if self.engine != Engine::Parakeet {
+                return;
+            }
             g.row(
                 "Parakeet Unified English 0.6B",
-                "Runs beside Gesit and uses about 600 MB of memory. It hears English.",
+                "Runs on this computer, on the graphics card where it can, and uses about 600 MB of memory. It hears English.",
                 |ui| {
                     if let Some((done, total)) = fetching {
                         fetch_progress(ui, &theme, done, total);
@@ -2499,12 +2270,8 @@ impl Window {
                         ui.add_enabled_ui(!busy, |ui| {
                             let missing = size_label(model.missing_bytes(true));
                             let label = format!("Download \u{b7} {missing}");
-                            if widgets::button(ui, &theme, Kind::Primary, &label).clicked() {
-                                self.start_fetch(Fetch {
-                                    what: Item::Speech,
-                                    gpu: true,
-                                });
-                            }
+                            download =
+                                widgets::button(ui, &theme, Kind::Primary, &label).clicked();
                         });
                     } else {
                         widgets::remark(ui, theme.quiet, "Not for this computer");
@@ -2512,6 +2279,19 @@ impl Window {
                 },
             );
         });
+        if let Some(engine) = picked {
+            self.pick_engine(engine, config);
+        }
+        if download {
+            self.start_fetch(Fetch {
+                what: Item::Speech,
+                gpu: true,
+            });
+        }
+        // The system's own has nothing to download.
+        if self.engine != Engine::Parakeet {
+            return;
+        }
         let (tone, title, text) = if !model.available(false) {
             (
                 Tone::Info,
@@ -2537,117 +2317,13 @@ impl Window {
         widgets::callout(ui, &theme, tone, title, text);
     }
 
-    fn model(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
-        let theme = self.theme.clone();
-        widgets::page(
-            ui,
-            &theme,
-            "Model",
-            "The AI that looks at the screen and decides what to do.",
-        );
-        if !self.asked_apps {
-            self.asked_apps = true;
-            self.send(Job::Apps);
-        }
-        if self.provider(ui, config, shared) {
-            // What is below is about the one that was left.
-            return;
-        }
-
-        let name = config.provider.as_str();
-        let provider = config.active_provider();
-        widgets::section(ui, &theme, "Its settings");
-        widgets::group(ui, &theme, |g| {
-            match provider {
-                ProviderConfig::Openai {
-                    base_url,
-                    api_key_env,
-                    ..
-                } => self.service_rows(g, name, base_url, api_key_env.as_deref()),
-                ProviderConfig::Command { command } => {
-                    g.row("Command", &command.join(" "), |_| {});
-                    return;
-                }
-                _ => {}
-            }
-            self.model_row(g, name, provider);
-            match provider {
-                ProviderConfig::Anthropic { effort, speed, .. } => {
-                    self.effort_row(g, name, provider, effort.as_deref());
-                    g.row(
-                        "Fast mode",
-                        "Quicker answers on the models that have it. It costs more.",
-                        |ui| {
-                            let mut on = speed.as_deref() == Some("fast");
-                            if widgets::toggle(ui, &theme, &mut on, "Fast mode").changed() {
-                                let change = if on {
-                                    Change::Text("fast".into())
-                                } else {
-                                    Change::Remove
-                                };
-                                self.set(&["providers", name, "speed"], change);
-                            }
-                        },
-                    );
-                }
-                ProviderConfig::ClaudeCode { effort, .. }
-                | ProviderConfig::Harness { effort, .. } => {
-                    self.effort_row(g, name, provider, effort.as_deref());
-                }
-                _ => {}
-            }
-        });
-
-        let check = setup::provider_check(config);
-        let (model, optional) = model_of(provider);
-        if !check.ok {
-            ui.add_space(12.0);
-            widgets::callout(
-                ui,
-                &theme,
-                Tone::Warn,
-                "This provider is not ready",
-                &sentence(&check.hint),
-            );
-        } else if model.is_empty() && !optional {
-            ui.add_space(12.0);
-            widgets::callout(
-                ui,
-                &theme,
-                Tone::Warn,
-                "No model is chosen yet",
-                "Gesit cannot answer until one is: choose it above.",
-            );
-        }
-
-        self.embedder(ui, config, shared);
-
-        ui.add_space(16.0);
-        widgets::group(ui, &theme, |g| {
-            g.row(
-                "More providers",
-                "Other agent tools, commands and a second service are added in the settings file.",
-                |ui| {
-                    if widgets::button(ui, &theme, Kind::Plain, "Open the file").clicked()
-                        && let Err(e) = open_path(&config::config_path())
-                    {
-                        self.notice = Some(sentence(&format!("{e:#}")));
-                    }
-                },
-            );
-        });
-    }
-
-    /// What decides before the user's own AI is asked: nothing, a small model
-    /// on this computer, or the embedder on this computer; and what the
-    /// chosen one needs.
     /// The embedder, Gesit's decision step on this computer: which one, and
     /// downloading it. Gesit downloads it by itself the first time it is
     /// needed, with the build for the graphics card, which runs on the
     /// processor too.
     fn embedder(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let theme = self.theme.clone();
-        widgets::section(ui, &theme, "Commands by sound");
+        widgets::section(ui, &theme, "Embedding model");
         let embedder = Embedder::named(&config.router.embedder).unwrap_or(Embedder::Clap2Xs);
         let missing = embed::missing_bytes(embedder, true);
         let item = Item::Embedder(embedder);
@@ -2664,7 +2340,7 @@ impl Window {
                 .map(|one| Entry::new(one.title(), one.note(), *one == embedder))
                 .collect();
             g.row(
-                "Embedding model",
+                "Model",
                 "Compares the sound of what you said with the commands at hand and starts one when it is close enough, without waiting for the words. Everything else goes to your AI.",
                 |ui| {
                     ui.add_enabled_ui(!busy, |ui| {
@@ -2728,10 +2404,12 @@ impl Window {
         }
     }
 
-    /// The list of providers. True when another one was chosen.
-    fn provider(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) -> bool {
+    /// The harness: which one, and its own model, effort and memory. Each
+    /// has its own table in the settings, so each keeps its own choices.
+    /// True when another one was chosen.
+    fn harness(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) -> bool {
         let theme = self.theme.clone();
-        widgets::section(ui, &theme, "Who does the thinking");
+        widgets::section(ui, &theme, "Harness");
         // Until each app has told its version, what is known is whether it
         // is here.
         let seen = shared.apps.clone().unwrap_or_else(|| {
@@ -2742,51 +2420,129 @@ impl Window {
             };
             Arc::new(catalog::apps().into_iter().map(look).collect())
         });
-        let choices = provider_entries(config, &seen);
+        let choices = harness_entries(config, &seen);
         let entries: Vec<Entry> = choices.iter().map(|(_, entry)| entry.clone()).collect();
-        let mut picked = None;
-        let mut wanted = None;
+        let name = config.provider.clone();
+        let provider = config.active_provider().clone();
+        let api = Api::of(&provider);
+        // A command, or an agent Gesit does not offer: only the file says it.
+        let fixed = api.is_none() && !catalog::apps().iter().any(|app| app.is(&provider));
+        let (mut picked, mut wanted, mut kind, mut open_file) = (None, None, None, false);
         widgets::group(ui, &theme, |g| {
             g.row(
-                "Provider",
-                "An AI app on this computer gets your request and the use of the screen, the mouse and the keyboard. It signs in by itself: Gesit never sees that account.",
+                "Harness",
+                "The AI that gets your request and the use of the screen, the mouse and the keyboard. An app signs in by itself: Gesit never sees that account.",
                 |ui| {
-                    let shown = provider_shown(config, &choices);
-                    picked =
-                        widgets::dropdown(ui, &theme, "Provider", &shown, 240.0, &entries);
+                    let shown = harness_shown(config, &choices);
+                    picked = widgets::dropdown(ui, &theme, "Harness", &shown, 240.0, &entries);
                 },
             );
             for seen in seen.iter().filter(|seen| !seen.installed) {
-                g.fact(seen.app.name, "Not on this computer yet.", |ui| {
+                g.fact(seen.app.name, "Not on this computer.", |ui| {
                     if widgets::button(ui, &theme, Kind::Plain, "How to get it").clicked() {
                         wanted = Some(seen.app.get);
                     }
                 });
             }
+            if fixed {
+                g.fact("Set in the config file", &describe(&provider), |ui| {
+                    open_file = widgets::button(ui, &theme, Kind::Plain, "Open the file").clicked();
+                });
+                return;
+            }
+            if let Some(api) = api {
+                g.row("Kind", "How the service is asked.", |ui| {
+                    let mut chosen = api;
+                    let kinds = Api::ALL.map(|api| (api, api.label()));
+                    if widgets::segmented(ui, &theme, &mut chosen, &kinds) {
+                        kind = Some(chosen);
+                    }
+                });
+                self.service_rows(g, &name, &provider);
+            }
+            self.model_row(g, &name, &provider);
+            self.effort_row(g, &name, &provider);
+            if crate::memory::harness::of(&provider).is_some() {
+                g.row("Read its memory", memory_note(&provider), |ui| {
+                    let mut on = config.reads_memory_of(&name);
+                    if widgets::toggle(ui, &theme, &mut on, "Read its memory").changed() {
+                        self.set(&["providers", &name, "read_memory"], Change::Flag(on));
+                    }
+                });
+            }
         });
-        if let Some(address) = wanted
-            && let Err(e) = open_path(Path::new(address))
-        {
+        if let Some(address) = wanted {
+            self.open_page(address);
+        }
+        if open_file && let Err(e) = open_path(&config::config_path()) {
             self.notice = Some(sentence(&format!("{e:#}")));
         }
-        let choice = picked.and_then(|index| choices.into_iter().nth(index));
-        match choice {
-            Some((Choice::Table(name), entry)) if !entry.selected => {
-                self.set(&["provider"], Change::Text(name));
+        if let Some(kind) = kind.filter(|kind| Some(*kind) != api) {
+            match table_for(config, |p| Api::of(p) == Some(kind)) {
+                Some(table) => self.set(&["provider"], Change::Text(table)),
+                None => {
+                    let (table, rows) = kind.table();
+                    self.add_provider(&free_name(config, table), &rows);
+                }
             }
-            Some((Choice::App(app), _)) => {
-                let mut rows = vec![("kind", app.kind)];
-                rows.extend(app.cli.map(|id| ("cli", id)));
-                self.add_provider(&free_name(config, app.table), &rows);
+            self.typing = Typing::No;
+            return true;
+        }
+        match picked.and_then(|index| choices.into_iter().nth(index)) {
+            Some((Choice::App(app), _)) if !app.is(&provider) => {
+                match table_for(config, |p| app.is(p)) {
+                    Some(table) => self.set(&["provider"], Change::Text(table)),
+                    None => {
+                        let mut rows = vec![("kind", app.kind)];
+                        rows.extend(app.cli.map(|id| ("cli", id)));
+                        self.add_provider(&free_name(config, app.table), &rows);
+                    }
+                }
             }
-            Some((Choice::Add(api), _)) => {
-                let (name, rows) = api.table();
-                self.add_provider(&free_name(config, name), &rows);
+            Some((Choice::Api, _)) if api.is_none() => {
+                match table_for(config, |p| Api::of(p).is_some()) {
+                    Some(table) => self.set(&["provider"], Change::Text(table)),
+                    None => {
+                        let (table, rows) = Api::OpenAi.table();
+                        self.add_provider(&free_name(config, table), &rows);
+                    }
+                }
             }
-            _ => return false,
+            _ => {
+                if !fixed {
+                    self.harness_warnings(ui, config, &provider);
+                }
+                return false;
+            }
         }
         self.typing = Typing::No;
         true
+    }
+
+    /// What keeps the harness in use from working, when something does.
+    fn harness_warnings(&mut self, ui: &mut Ui, config: &Config, provider: &ProviderConfig) {
+        let theme = self.theme.clone();
+        let check = setup::provider_check(config);
+        let (model, optional) = model_of(provider);
+        if !check.ok {
+            ui.add_space(12.0);
+            widgets::callout(
+                ui,
+                &theme,
+                Tone::Warn,
+                "This harness is not ready",
+                &sentence(&check.hint),
+            );
+        } else if model.is_empty() && !optional {
+            ui.add_space(12.0);
+            widgets::callout(
+                ui,
+                &theme,
+                Tone::Warn,
+                "No model is chosen yet",
+                "Gesit cannot answer until one is: choose it above.",
+            );
+        }
     }
 
     /// Writes a new provider into the settings and uses it.
@@ -2804,50 +2560,70 @@ impl Window {
         self.save(&changes, true);
     }
 
-    /// Where an OpenAI-compatible service is, and its key.
-    fn service_rows(&mut self, g: &mut Group<'_>, name: &str, address: &str, key: Option<&str>) {
-        g.row(
-            "Address",
-            "Where the service is, up to and with its /v1.",
-            |ui| {
-                if !widgets::field(ui, &mut self.form.address, "https://", 230.0).lost_focus() {
-                    return;
-                }
-                let wanted = self.form.address.trim().to_string();
-                if wanted == address {
-                    return;
-                }
-                let web = wanted.starts_with("https://") || wanted.starts_with("http://");
-                if web {
-                    self.set(&["providers", name, "base_url"], Change::Text(wanted));
-                } else {
-                    self.form.address = address.to_string();
-                    self.notice = Some(
-                        "That address was not saved. It has to begin with https:// or http://."
-                            .into(),
-                    );
-                }
-            },
-        );
-        g.row(
-            "Key",
-            "The name of the line in ~/.config/gesit/env that holds the service's key. Empty when it needs none.",
-            |ui| {
-                if !widgets::field(ui, &mut self.form.key, "None", 230.0).lost_focus() {
-                    return;
-                }
-                let wanted = self.form.key.trim().to_string();
-                if wanted == key.unwrap_or_default() {
-                    return;
-                }
-                let change = if wanted.is_empty() {
-                    Change::Remove
-                } else {
-                    Change::Text(wanted)
-                };
-                self.set(&["providers", name, "api_key_env"], change);
-            },
-        );
+    /// Where a Custom API is, and the name of its key.
+    fn service_rows(&mut self, g: &mut Group<'_>, name: &str, provider: &ProviderConfig) {
+        let (address, key, anthropic) = match provider {
+            ProviderConfig::Openai {
+                base_url,
+                api_key_env,
+                ..
+            } => (
+                base_url.as_str(),
+                api_key_env.as_deref().unwrap_or_default(),
+                false,
+            ),
+            ProviderConfig::Anthropic {
+                base_url,
+                api_key_env,
+                ..
+            } => (base_url.as_str(), api_key_env.as_str(), true),
+            _ => return,
+        };
+        let about = if anthropic {
+            "Where the service is. Empty for Anthropic's own."
+        } else {
+            "Where the service is, up to and with its /v1."
+        };
+        g.row("Address", about, |ui| {
+            if !widgets::field(ui, &mut self.form.address, "https://", 230.0).lost_focus() {
+                return;
+            }
+            let wanted = self.form.address.trim().to_string();
+            if wanted == address {
+                return;
+            }
+            let path = ["providers", name, "base_url"];
+            if wanted.is_empty() && anthropic {
+                self.set(&path, Change::Remove);
+            } else if wanted.starts_with("https://") || wanted.starts_with("http://") {
+                self.set(&path, Change::Text(wanted));
+            } else {
+                self.form.address = address.to_string();
+                self.notice = Some(
+                    "That address was not saved. It has to begin with https:// or http://.".into(),
+                );
+            }
+        });
+        let about = if anthropic {
+            "The name of the line in ~/.config/gesit/env that holds the key. Empty for ANTHROPIC_API_KEY."
+        } else {
+            "The name of the line in ~/.config/gesit/env that holds the service's key. Empty when it needs none."
+        };
+        g.row("Key", about, |ui| {
+            if !widgets::field(ui, &mut self.form.key, "None", 230.0).lost_focus() {
+                return;
+            }
+            let wanted = self.form.key.trim().to_string();
+            if wanted == key {
+                return;
+            }
+            let change = if wanted.is_empty() {
+                Change::Remove
+            } else {
+                Change::Text(wanted)
+            };
+            self.set(&["providers", name, "api_key_env"], change);
+        });
     }
 
     /// The models a provider offers, as far as they are known. The first
@@ -2866,7 +2642,6 @@ impl Window {
         Listing::Asking
     }
 
-    /// The second model: the one for what has to be quick.
     /// The model of a provider: chosen from what it offers, or typed.
     fn model_row(&mut self, g: &mut Group<'_>, name: &str, provider: &ProviderConfig) {
         let theme = self.theme.clone();
@@ -2930,23 +2705,20 @@ impl Window {
         });
     }
 
-    fn effort_row(
-        &mut self,
-        g: &mut Group<'_>,
-        name: &str,
-        provider: &ProviderConfig,
-        current: Option<&str>,
-    ) {
+    /// The effort of a harness or service, from the levels it takes; not
+    /// shown where it takes none.
+    fn effort_row(&mut self, g: &mut Group<'_>, name: &str, provider: &ProviderConfig) {
         let theme = self.theme.clone();
-        let current = current.unwrap_or_default();
-        let levels = match self.listing(provider) {
-            Listing::Ready(models) => models
-                .iter()
-                .find(|model| model.id == model_of(provider).0)
-                .map(|model| model.efforts.clone())
-                .unwrap_or_default(),
-            _ => Vec::new(),
+        let current = match provider {
+            ProviderConfig::Anthropic { effort, .. }
+            | ProviderConfig::ClaudeCode { effort, .. }
+            | ProviderConfig::Harness { effort, .. } => effort.as_deref().unwrap_or_default(),
+            _ => "",
         };
+        let levels = effort_levels(provider, &self.listing(provider));
+        if levels.is_empty() && current.is_empty() {
+            return;
+        }
         let choices = effort_entries(&levels, current);
         let entries: Vec<Entry> = choices.iter().map(|(_, entry)| entry.clone()).collect();
         g.row(
@@ -3391,15 +3163,14 @@ mod tests {
             [providers.code]
             kind = "claude-code"
             [voice]
-            wake_word = "computer"
+            threshold = 0.02
             stt_base_url = "http://127.0.0.1:9000/v1"
             "#,
         )
         .unwrap();
         let form = Form::of(&config);
         assert_eq!(form.model, "");
-        assert_eq!(form.wake_word, "computer");
-        assert_eq!(form.threshold, 0.015);
+        assert_eq!(form.threshold, 0.02);
     }
 
     #[test]
@@ -3446,87 +3217,87 @@ mod tests {
         "provider = \"claude-code\"\n[providers.claude-code]\nkind = \"claude-code\"\n";
 
     #[test]
-    fn only_what_can_be_used_can_be_chosen_as_provider() {
+    fn the_harnesses_are_always_the_same_five_in_order() {
         let config = config(CLAUDE);
-        let entries = provider_entries(&config, &apps(&["Claude Code", "Codex"]));
-        assert_eq!(entries[0].0, Choice::Table("claude-code".into()));
-        assert_eq!(entries[0].1.text, "Claude Code 1.2.3");
-        assert!(entries[0].1.selected && entries[0].1.note.is_empty());
+        let entries = harness_entries(&config, &apps(&["Claude Code", "Codex"]));
+        let names: Vec<&str> = entries.iter().map(|(_, e)| e.text.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Claude Code 1.2.3",
+                "Codex 1.2.3",
+                "OpenCode",
+                "Antigravity CLI",
+                "Custom API"
+            ]
+        );
+        assert!(entries[0].1.selected);
         assert!(matches!(entries[1].0, Choice::App(app) if app.name == "Codex"));
-        for api in Api::ALL {
-            assert!(
-                entries
-                    .iter()
-                    .any(|(choice, _)| *choice == Choice::Add(api))
-            );
-        }
+        assert_eq!(entries[4].0, Choice::Api);
         for (choice, entry) in &entries {
             assert_eq!(*choice == Choice::Nothing, !entry.enabled, "{entry:?}");
         }
-        let off: Vec<&Entry> = entries
-            .iter()
-            .map(|(_, entry)| entry)
-            .filter(|entry| !entry.enabled)
-            .collect();
-        assert_eq!(off.len(), 2);
-        for entry in off {
-            assert!(entry.note.contains("Not installed"), "{entry:?}");
-            assert!(entry.note.contains("https://"), "{entry:?}");
+        for (_, entry) in &entries[2..4] {
+            assert_eq!(entry.note, "Not on this computer");
         }
-        assert_eq!(provider_shown(&config, &entries), "Claude Code 1.2.3");
+        assert_eq!(harness_shown(&config, &entries), "Claude Code 1.2.3");
     }
 
     #[test]
-    fn an_app_in_use_that_is_gone_is_named_as_gone() {
+    fn a_harness_in_use_that_is_gone_is_named_as_gone() {
         let config = config(CLAUDE);
-        let entries = provider_entries(&config, &apps(&[]));
+        let entries = harness_entries(&config, &apps(&[]));
         assert!(!entries.iter().any(|(_, entry)| entry.selected));
         assert_eq!(
-            provider_shown(&config, &entries),
-            "Claude Code (not installed)"
+            harness_shown(&config, &entries),
+            "Claude Code (not on this computer)"
         );
     }
 
     #[test]
-    fn a_provider_of_gesit_cloud_is_not_offered_any_more() {
-        let hosted = "[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n";
-        for text in [
-            format!("{CLAUDE}{hosted}"),
-            format!("provider = \"gesit-cloud\"\n{hosted}[providers.a]\nkind = \"claude-code\"\n"),
-        ] {
-            let config = config(&text);
-            let entries = provider_entries(&config, &apps(&["Claude Code"]));
-            let cloud = Choice::Table("gesit-cloud".into());
-            assert!(!entries.iter().any(|(choice, _)| *choice == cloud));
-            assert!(entries.iter().any(|(_, entry)| entry.selected));
-        }
-    }
-
-    #[test]
-    fn two_settings_for_one_app_are_told_apart() {
+    fn a_command_is_only_shown_as_set_in_the_file() {
         let text =
-            format!("{CLAUDE}[providers.quick]\nkind = \"claude-code\"\nmodel = \"haiku\"\n");
-        let entries = provider_entries(&config(&text), &apps(&["Claude Code"]));
-        assert!(entries[0].1.note.contains("claude-code"));
-        assert!(entries[1].1.note.contains("quick"));
-        assert!(entries[0].1.selected && !entries[1].1.selected);
+            "provider = \"mine\"\n[providers.mine]\nkind = \"command\"\ncommand = [\"my-ai\"]\n";
+        let config = config(text);
+        let entries = harness_entries(&config, &apps(&["Claude Code"]));
+        assert!(!entries.iter().any(|(_, entry)| entry.selected));
+        assert_eq!(harness_shown(&config, &entries), "Set in the config file");
+        let acp = "provider = \"x\"\n[providers.x]\nkind = \"harness\"\ncli = \"x\"\ncommand = [\"x-acp\"]\n";
+        let config = self::config(acp);
+        let entries = harness_entries(&config, &apps(&["Claude Code"]));
+        assert_eq!(harness_shown(&config, &entries), "Set in the config file");
     }
 
     #[test]
-    fn a_service_is_online_or_on_this_computer() {
-        let text = "provider = \"a\"\n[providers.a]\nkind = \"openai\"\nbase_url = \"https://api.example.com/v1\"\nmodel = \"m\"\n[providers.b]\nkind = \"openai\"\nbase_url = \"http://127.0.0.1:11434/v1\"\nmodel = \"m\"\n";
+    fn each_harness_keeps_its_own_table() {
+        let text = format!(
+            "{CLAUDE}model = \"opus\"\neffort = \"high\"\n[providers.codex]\nkind = \"harness\"\ncli = \"codex\"\nmodel = \"gpt-6.2-sol\"\n"
+        );
+        let config = config(&text);
+        let codex = catalog::apps()
+            .into_iter()
+            .find(|app| app.name == "Codex")
+            .unwrap();
+        assert_eq!(
+            table_for(&config, |p| codex.is(p)).as_deref(),
+            Some("codex")
+        );
+        // The one in use is found first, whatever the order of the file.
+        let claude = catalog::apps()[0];
+        assert_eq!(
+            table_for(&config, |p| claude.is(p)).as_deref(),
+            Some("claude-code")
+        );
+        assert_eq!(table_for(&config, |p| Api::of(p).is_some()), None);
+    }
+
+    #[test]
+    fn a_custom_api_is_openai_compatible_or_anthropic() {
+        let text = "provider = \"a\"\n[providers.a]\nkind = \"openai\"\nbase_url = \"http://127.0.0.1:11434/v1\"\nmodel = \"m\"\n";
         let config = config(text);
-        assert_eq!(Api::of(&config.providers["a"]), Some(Api::OpenAi));
-        assert_eq!(Api::of(&config.providers["b"]), Some(Api::Local));
-        let entries = provider_entries(&config, &apps(&[]));
-        assert_eq!(provider_shown(&config, &entries), Api::OpenAi.label());
-        // Neither is offered a second time.
-        let adds: Vec<&Choice> = entries
-            .iter()
-            .map(|(choice, _)| choice)
-            .filter(|choice| matches!(choice, Choice::Add(_)))
-            .collect();
-        assert_eq!(adds, [&Choice::Add(Api::Claude)]);
+        assert_eq!(Api::of(config.active_provider()), Some(Api::OpenAi));
+        let entries = harness_entries(&config, &apps(&[]));
+        assert_eq!(harness_shown(&config, &entries), "Custom API");
     }
 
     #[test]
@@ -3542,6 +3313,43 @@ mod tests {
         let config = config(CLAUDE);
         assert_eq!(free_name(&config, "openai"), "openai");
         assert_eq!(free_name(&config, "claude-code"), "claude-code-2");
+    }
+
+    #[test]
+    fn every_harness_says_what_memory_is_read() {
+        for app in catalog::apps() {
+            let mut text = format!("provider = \"h\"\n[providers.h]\nkind = \"{}\"\n", app.kind);
+            if let Some(cli) = app.cli {
+                text.push_str(&format!("cli = \"{cli}\"\n"));
+            }
+            let parsed = config(&text);
+            let note = memory_note(parsed.active_provider());
+            assert!(note.ends_with('.'), "{note}");
+            assert!(!note.contains("this agent"), "{}: {note}", app.name);
+        }
+    }
+
+    #[test]
+    fn effort_is_offered_where_the_harness_has_it() {
+        let levels = |text: &str| effort_levels(config(text).active_provider(), &Listing::Asking);
+        assert_eq!(levels(CLAUDE).len(), CLAUDE_EFFORTS.len());
+        let harness = |cli: &str| {
+            format!("provider = \"h\"\n[providers.h]\nkind = \"harness\"\ncli = \"{cli}\"\n")
+        };
+        assert_eq!(levels(&harness("codex")).len(), CODEX_EFFORTS.len());
+        assert!(levels(&harness("opencode")).is_empty());
+        assert!(levels(&harness("agy")).is_empty());
+        // What the list says of the model in use comes first.
+        let listed = Listing::Ready(Arc::new(vec![catalog::Model {
+            id: "gpt-x".into(),
+            name: "GPT X".into(),
+            efforts: vec!["low".into(), "ultra".into()],
+        }]));
+        let text = format!("{}model = \"gpt-x\"\n", harness("codex"));
+        assert_eq!(
+            effort_levels(config(&text).active_provider(), &listed),
+            ["low", "ultra"]
+        );
     }
 
     fn ready(ids: &[&str]) -> Listing {
@@ -3603,7 +3411,8 @@ mod tests {
         let keys = |entries: &[(String, Entry)]| -> Vec<String> {
             entries.iter().map(|(key, _)| key.clone()).collect()
         };
-        assert_eq!(effort_entries(&[], "").len(), EFFORTS.len());
+        // A harness without levels offers its default alone.
+        assert_eq!(effort_entries(&[], "").len(), 1);
         let levels = ["low".to_string(), "ultra".to_string()];
         let entries = effort_entries(&levels, "max");
         // The one in the settings stays, also when the model lacks it.

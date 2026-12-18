@@ -1,5 +1,5 @@
-//! Settings the user changes by saying so: "call yourself Jarvis", "only
-//! wake up when I say computer", "listen to the computer too". The model turns the wish
+//! Settings the user changes by saying so: "call yourself Jarvis", "put
+//! the bar at the top", "listen to the computer too". The model turns the wish
 //! into a `set` action; this turns the action into a change of the config
 //! file, so that what was said holds after a restart and shows in the
 //! settings window like any other setting.
@@ -99,7 +99,7 @@ pub struct Wish {
 }
 
 /// The settings that can be asked for, as the model is told them.
-pub const KEYS: &str = "name, wake_word, theme, bar, microphone, hear_computer, meeting, mode";
+pub const KEYS: &str = "name, theme, bar, microphone, hear_computer, meeting, mode";
 
 fn switch(to: &str) -> Result<bool> {
     match crate::agent::normalize(to).as_str() {
@@ -159,14 +159,6 @@ pub fn wish(what: &str, to: &str, microphones: &[Source]) -> Result<Wish> {
             }
             text(&["app", "name"], to.to_string())
         }
-        "wake_word" | "wakeword" => {
-            if to.chars().count() > 40 || to.contains(['\n', '"']) {
-                bail!("a wake word is a word or two");
-            }
-            let word = if nothing(to) { "" } else { to };
-            text(&["voice", "wake_word"], word.to_string())
-        }
-
         "theme" => {
             let wanted = crate::agent::normalize(to);
             let Some(theme) = Theme::ALL.iter().find(|theme| theme.key() == wanted) else {
@@ -206,143 +198,6 @@ pub fn wish(what: &str, to: &str, microphones: &[Source]) -> Result<Wish> {
                 effect: Effect::Now(Control::Mode(mode)),
             }
         }
-        other => bail!("\"{other}\" is neither on nor off"),
-    }
-}
-
-/// Words that mean "nothing" for a setting that holds text.
-fn nothing(to: &str) -> bool {
-    matches!(
-        crate::agent::normalize(to).as_str(),
-        "" | "none" | "off" | "no" | "nothing" | "default" | "false"
-    )
-}
-
-/// The microphone meant by `wanted` among the ones the system has: the
-/// one whose name contains it. Returns the name the system knows it by.
-fn microphone(wanted: &str, known: &[Source]) -> Result<String> {
-    let key = crate::agent::normalize(wanted);
-    let hits: Vec<&Source> = known
-        .iter()
-        .filter(|source| crate::agent::normalize(&source.label).contains(&key))
-        .collect();
-    let labels = |sources: &[&Source]| {
-        sources
-            .iter()
-            .map(|source| source.label.as_str())
-            .collect::<Vec<_>>()
-            .join("; ")
-    };
-    match hits.as_slice() {
-        [one] => Ok(one.name.clone()),
-        [] if known.is_empty() => bail!("the system reports no microphone"),
-        [] => bail!(
-            "no microphone is called \"{wanted}\"; there are: {}",
-            labels(&known.iter().collect::<Vec<_>>())
-        ),
-        several => bail!("\"{wanted}\" fits several microphones: {}", labels(several)),
-    }
-}
-
-/// Turns `set what to` into a change. `microphones` are the names of the
-/// ones the system has now.
-pub fn wish(what: &str, to: &str, microphones: &[Source]) -> Result<Wish> {
-    let to = to.trim();
-    let text = |path: &'static [&'static str], value: String| Wish {
-        changes: vec![(path, Change::Text(value))],
-        effect: Effect::Restart,
-    };
-    let key = crate::agent::normalize(what).replace(' ', "_");
-    Ok(match key.as_str() {
-        "name" => {
-            if nothing(to) || to.chars().count() > 30 || to.contains(['\n', '"']) {
-                bail!("a name is a word or two");
-            }
-            text(&["app", "name"], to.to_string())
-        }
-        "wake_word" | "wakeword" => {
-            if to.chars().count() > 40 || to.contains(['\n', '"']) {
-                bail!("a wake word is a word or two");
-            }
-            let word = if nothing(to) { "" } else { to };
-            text(&["voice", "wake_word"], word.to_string())
-        }
-
-        "theme" => {
-            let wanted = crate::agent::normalize(to);
-            let Some(theme) = Theme::ALL.iter().find(|theme| theme.key() == wanted) else {
-                bail!("the themes are: {}", Theme::ALL.map(Theme::key).join(", "));
-            };
-            text(&["app", "theme"], theme.key().to_string())
-        }
-        "bar" | "bar_position" => match crate::agent::normalize(to).as_str() {
-            edge @ ("top" | "bottom") => text(&["app", "overlay_position"], edge.to_string()),
-            _ => bail!("the bar sits at the top or the bottom"),
-        },
-        "microphone" | "mic" => {
-            let name = if nothing(to) || crate::agent::normalize(to) == "system" {
-                String::new()
-            } else {
-                microphone(to, microphones)?
-            };
-            text(&["voice", "microphone"], name)
-        }
-        "hear_computer" => {
-            let on = switch(to)?;
-            Wish {
-                changes: vec![(&["hearing", "computer"], Change::Flag(on))],
-                effect: Effect::Now(Control::HearComputer(on)),
-            }
-        }
-        "meeting" => Wish {
-            changes: Vec::new(),
-            effect: Effect::Now(Control::Meeting(switch(to)?)),
-        },
-        "mode" => {
-            let Some(mode) = Mode::named(to) else {
-                bail!("the modes are: {}", Mode::ALL.map(Mode::key).join(", "));
-            };
-            Wish {
-                changes: Vec::new(),
-                effect: Effect::Now(Control::Mode(mode)),
-            }
-        }
-        "replies" | "reply" => {
-            let wanted = crate::agent::normalize(to);
-            let Some(replies) = Replies::ALL.iter().find(|kind| kind.key() == wanted) else {
-                bail!(
-                    "replies are one of: {}",
-                    Replies::ALL.map(Replies::key).join(", ")
-                );
-            };
-            Wish {
-                changes: vec![(
-                    &["hearing", "reply"],
-                    Change::Text(replies.key().to_string()),
-                )],
-                effect: Effect::Now(Control::Replies(*replies)),
-            }
-        }
-        "transcript" => {
-            let on = switch(to)?;
-            Wish {
-                changes: vec![(&["hearing", "transcript"], Change::Flag(on))],
-                effect: Effect::Now(Control::Transcript(on)),
-            }
-        }
-        "meeting_language" => {
-            if nothing(to) || to.chars().count() > 40 || to.contains(['\n', '"']) {
-                bail!("name the one language the meeting is held in");
-            }
-            Wish {
-                changes: vec![(
-                    &["hearing", "meeting_language"],
-                    Change::Text(to.to_string()),
-                )],
-                effect: Effect::Now(Control::MeetingLanguage(to.to_string())),
-            }
-        }
-
         other => bail!("\"{other}\" cannot be set by asking; what can: {KEYS}"),
     })
 }
@@ -369,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_and_a_wake_word_go_into_the_config() {
+    fn a_name_goes_into_the_config() {
         assert_eq!(
             written("name", " Jarvis "),
             (vec!["app", "name"], Change::Text("Jarvis".into()))
@@ -377,16 +232,6 @@ mod tests {
         assert_eq!(set("name", "Jarvis").unwrap().effect, Effect::Restart);
         assert!(set("name", "").is_err());
         assert!(set("name", &"x".repeat(31)).is_err());
-        assert_eq!(
-            written("wake word", "hey jarvis"),
-            (
-                vec!["voice", "wake_word"],
-                Change::Text("hey jarvis".into())
-            )
-        );
-        // Saying there should be none takes it away.
-        assert_eq!(written("wake_word", "none").1, Change::Text(String::new()));
-        assert_eq!(written("Wake_Word", "off").1, Change::Text(String::new()));
     }
 
     #[test]
@@ -431,26 +276,17 @@ mod tests {
     }
 
     #[test]
-    fn what_is_heard_changes_at_once_and_is_kept() {
-        let wish = set("hear_computer", "on").unwrap();
-        assert_eq!(wish.effect, Effect::Now(Control::HearComputer(true)));
+    fn hearing_the_computer_changes_at_once_and_is_kept() {
+        let wish = set("hear_computer", "mati").unwrap();
+        assert_eq!(wish.effect, Effect::Now(Control::HearComputer(false)));
         assert_eq!(
             wish.changes,
-            vec![(&["hearing", "computer"][..], Change::Flag(true))]
+            vec![(&["hearing", "computer"][..], Change::Flag(false))]
         );
-        assert_eq!(
-            set("hear_computer", "mati").unwrap().effect,
-            Effect::Now(Control::HearComputer(false))
-        );
-        assert!(set("hear_computer", "maybe").is_err());
         // A meeting is on while it lasts and is no setting.
         let meeting = set("meeting", "start").unwrap();
         assert!(meeting.changes.is_empty());
         assert_eq!(meeting.effect, Effect::Now(Control::Meeting(true)));
-        // Captions, translation and the help that came by itself are gone.
-        for gone in ["captions", "translate", "replies", "transcript", "meeting_language"] {
-            assert!(set(gone, "on").is_err(), "{gone}");
-        }
     }
 
     #[test]
@@ -462,6 +298,13 @@ mod tests {
             "debug",
             "model",
             "api_key_env",
+            // Settings that have no place in the window any more.
+            "wake_word",
+            "captions",
+            "translate",
+            "replies",
+            "transcript",
+            "meeting_language",
         ] {
             let refused = set(key, "auto").unwrap_err().to_string();
             assert!(

@@ -50,7 +50,7 @@ effort = "low"
 
 # An agent you already have on this computer. It does the thinking with its own
 # sign-in; Gesit passes your request on and lends it the screen, the mouse and
-# the keyboard. Pick one in the settings window, under Model, or here.
+# the keyboard. Pick one in the settings window, under Models, Harness, or here.
 [providers.codex]
 kind = "harness"
 cli = "codex"
@@ -121,6 +121,7 @@ listen_on_start = true # listen from the moment Gesit starts
 # gpu_device = 0       # which card, counted from 0, when there are several
 # A word every request must open with, e.g. "computer": then only
 # "computer, open the browser" is acted on. Empty acts on everything said.
+# Set here only; the settings window does not show it.
 wake_word = ""
 # Names and terms to expect, besides the installed applications' names
 # and the words Gesit learned (see [memory]): people, projects, commands.
@@ -156,14 +157,14 @@ detector = "level"
 smart_turn = false
 
 # What Gesit hears besides your requests. All off until you turn it on,
-# here, on the Assist page, or by saying so ("show captions",
-# "translate that into Indonesian", "I am in a meeting").
+# here, or by saying so ("listen to the computer too", "I am in a meeting").
+# Hearing the computer is also asked on Home, beside the screen share.
 #
 # Gesit does what you say. With Assist on it stays beside you while you talk with
 # people or work on code: it follows the talk and the screen and shows in a panel
 # what helps, such as what you can answer, what was just said in plain words, or
 # the code to write. What is said is written down, and Gesit acts only when
-# called by name. Turn it on in the tray, the panel, the Assist page, with `gesit
+# called by name. Turn it on in the tray, the panel, on Home, with `gesit
 # mode assist` or by saying so. It is always off when Gesit starts.
 [hearing]
 computer = false       # listen to what the computer plays: a call, a video.
@@ -190,7 +191,8 @@ panel_on_top = true    # keep the panel above the other windows
 # your AI in the background, so it stays small.
 #
 # Whether Gesit also reads the memory notes of your coding agent is set per
-# provider, in its own table: `read_memory = true` or false under
+# provider, in its own table (the settings window: Models, Read its memory):
+# `read_memory = true` or false under
 # [providers.<name>]. Unset: yes for Claude Code, Codex, OpenCode and agy,
 # whose notes they have anyway; no for a plain API.
 [memory]

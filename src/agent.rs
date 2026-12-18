@@ -3570,7 +3570,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_setting_asked_for_is_written_and_only_those_that_may_be() {
-        let rename = r#"echo '{"do":"set","what":"name","to":"Jarvis"}'; echo '{"do":"set","what":"wake_word","to":"hey jarvis"}'; echo '{"do":"done","text":"I am Jarvis now."}'"#;
+        let rename = r#"echo '{"do":"set","what":"name","to":"Jarvis"}'; echo '{"do":"set","what":"bar","to":"top"}'; echo '{"do":"done","text":"I am Jarvis now."}'"#;
         let rig1 = rig("set", rename, Autonomy::Ask);
         let config = rig1.home().join("config.toml");
         let before =
@@ -3580,7 +3580,7 @@ pub(crate) mod tests {
         assert_eq!(result.unwrap().as_deref(), Some("I am Jarvis now."));
         let after = Config::parse(&std::fs::read_to_string(&config).unwrap()).unwrap();
         assert_eq!(after.app.name, "Jarvis");
-        assert_eq!(after.voice.wake_word, "hey jarvis");
+        assert_eq!(after.app.overlay_position, crate::config::Edge::Top);
         assert!(
             std::fs::read_to_string(&config)
                 .unwrap()

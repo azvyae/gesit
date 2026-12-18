@@ -805,11 +805,20 @@ impl Config {
     /// and no for a plain API, whose notes would go to a service that does
     /// not have them already.
     pub fn reads_memory(&self) -> bool {
+        self.reads_memory_of(&self.provider)
+    }
+
+    /// The same for the provider of this name, in use or not.
+    pub fn reads_memory_of(&self, name: &str) -> bool {
         self.read_memory
-            .get(&self.provider)
+            .get(name)
             .copied()
             .or(self.memory.shared)
-            .unwrap_or_else(|| crate::memory::harness::of(self.active_provider()).is_some())
+            .unwrap_or_else(|| {
+                self.providers
+                    .get(name)
+                    .is_some_and(|provider| crate::memory::harness::of(provider).is_some())
+            })
     }
 }
 

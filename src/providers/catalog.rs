@@ -1,4 +1,4 @@
-//! What can be chosen on the Model page: the AI apps that are on this
+//! What can be chosen on the Models page: the AI apps that are on this
 //! computer, with their versions, and the models each provider offers, as
 //! the provider itself lists them.
 //!

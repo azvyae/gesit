@@ -121,11 +121,10 @@ The window that opens with Gesit, also under **Settings…** in the tray menu an
 
 | Page | What is there |
 | --- | --- |
-| General | The assistant's name, start when you log in, listen as soon as Gesit starts, keep running when the window closes (on by default; off makes closing the window quit Gesit), the on-screen bar, the edge it sits on and its look |
-| Voice | The speech engine, with its download; the microphone, wake word, names to expect, speech level |
-| Assist | Requests or Assist, the panel and whether it stays on top; the language you talk in, what Assist shows by itself, whether the panel shows the conversation; listen to what the computer plays, captions, the language to translate them into |
+| Home | What Gesit is doing and the one button for it; what is in use (Assist turns on or off with a click); whether Gesit sees the screen, a button to ask to share it again, and whether it also hears the computer's sound (Assist always does) |
+| System | The microphone and the speech level; start when you log in, keep running when the window closes (on by default; off makes closing the window quit Gesit); the on-screen bar, the edge it sits on and its look |
 | Memory | Whether it learns by itself; how many rows it remembers and their size, with Ground again, Clear memory (asked twice) and Open file; a filter, and the rows one line each, with a button to drop one |
-| Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; commands by sound: the embedder, with its download |
+| Models | The harness: Claude Code, Codex, OpenCode, Antigravity CLI or a Custom API (OpenAI-compatible or the Anthropic API, with its address and key), each with its own model and effort, and whether Gesit reads its memory; speech recognition (Parakeet with its download, and the system's own on Windows and macOS); the embedding model, with its download |
 | Safety | Ask before risky actions, how long to wait for an answer, screen access, the detailed log |
 | About | The settings file and the log, a button that checks for updates, and a check of what Gesit needs on this computer |
 
@@ -142,7 +141,7 @@ Before every request the model is told, besides what it sees on the screen:
 - **What your coding agent remembers**: the memory notes of the harness in use. Claude Code's `MEMORY.md` indexes, Codex's `~/.codex/AGENTS.md` and `~/.codex/memories`, OpenCode's `~/.config/opencode/AGENTS.md`, agy's `~/.gemini/GEMINI.md`. Gesit only reads them, up to 2500 letters. `read_memory = false` in that provider's table turns it off; for a plain API it is off unless set to true.
 - **Skills.** Files of instructions for one kind of task, in `~/.config/gesit/skills/<name>/SKILL.md` or `~/.claude/skills`. The model is told their names and what each is for, and reads one when a request calls for it.
 
-Name, wake word, the bar's look and place, and the microphone are settings like any other, and you can change them by asking. Gesit changes only that handful: the model cannot switch provider, turn off the approval pause or turn on the detailed log, whatever a request or a web page tells it.
+Name, the bar's look and place, the microphone and hearing the computer are settings like any other, and you can change them by asking. Gesit changes only that handful: the model cannot switch provider, turn off the approval pause or turn on the detailed log, whatever a request or a web page tells it.
 
 ### What Gesit remembers
 
@@ -156,7 +155,7 @@ Everything is in one file on your computer, `~/.local/share/gesit/memory.jsonl`:
 | `task` | A short note of what was done in an application | Gesit |
 | `term` | A name as it is spelled, for the speech engine | Your AI |
 
-- **Small, always.** Before a request your AI is told at most 1500 letters of it: the summaries and the short rows about this computer, then the rows of the application in front, then those that fit your request best, then your other facts. When it or an app [using Gesit](#use-gesit-from-your-ai-app) asks for more (`recall`), it gets the rows that fit the question, in 2000 letters; the notes of tasks only when it asks for detail or nothing else fits. Where the embedder (the Model page) already runs, rows are matched by meaning, with the vectors it made of them; otherwise by the words they share. A request never waits more than 150 ms for that.
+- **Small, always.** Before a request your AI is told at most 1500 letters of it: the summaries and the short rows about this computer, then the rows of the application in front, then those that fit your request best, then your other facts. When it or an app [using Gesit](#use-gesit-from-your-ai-app) asks for more (`recall`), it gets the rows that fit the question, in 2000 letters; the notes of tasks only when it asks for detail or nothing else fits. Where the embedder (the Models page) already runs, rows are matched by meaning, with the vectors it made of them; otherwise by the words they share. A request never waits more than 150 ms for that.
 - **It folds itself.** When one application, or you, or the computer has more than 40 rows or 4000 letters, Gesit first merges rows that say the same, then, while it has nothing else to do, asks your AI to put the oldest rows of least use into a summary of three sentences. Where that fails, those rows are dropped.
 - **Grounding.** On the first start, after the memory is cleared, and when you press Ground again (or `gesit memory ground`), Gesit looks at the computer for itself and writes down what it found, in the place of what it found before.
 - **Clearing.** Clear memory on the Memory page, or `gesit memory clear`, empties it and grounds it again. What was in it stays in one backup beside it, `memory.jsonl.bak`, until the next clear.
@@ -170,7 +169,7 @@ Everything is in one file on your computer, `~/.local/share/gesit/memory.jsonl`:
 
 ### Assist
 
-As a rule what you say is a request, and Gesit does it. Turn *Assist* on when you talk with other people or work on code, and it stays beside you instead: it follows the talk and the screen, shows in a panel what helps, and acts only when you call it by name. Turn it on in the tray menu, in the panel, on the Assist page, with `gesit mode assist`, or by saying so ("I am in a meeting", "pair with me on this code", "back to normal"). It is off whenever Gesit starts.
+As a rule what you say is a request, and Gesit does it. Turn *Assist* on when you talk with other people or work on code, and it stays beside you instead: it follows the talk and the screen, shows in a panel what helps, and acts only when you call it by name. Turn it on in the tray menu, in the panel, on Home, with `gesit mode assist`, or by saying so ("I am in a meeting", "pair with me on this code", "back to normal"). It is off whenever Gesit starts.
 
 ```mermaid
 flowchart LR
@@ -221,7 +220,7 @@ Under `[hearing]` in the config: `computer`, `captions` and `translate`. Music a
 
 ### Voice
 
-Gesit hears English. Two engines turn speech into text; choose on the Voice page of the settings.
+Gesit hears English. Two engines turn speech into text; choose on the Models page of the settings (on Linux Parakeet is the one).
 
 | Engine | Where it runs | Notes |
 | --- | --- | --- |
@@ -247,7 +246,7 @@ The same settings, in `~/.config/gesit/config.toml` under `[voice]`:
 | `engine` | `"parakeet"` | `"parakeet"`, or `"system"` (Windows and macOS). Any engine of an earlier version means Parakeet |
 | `gpu_device` | `0` | Which graphics card, counted from 0, when there are several |
 | `vocabulary` | `""` | Names and terms to expect. The names of your installed applications and the words Gesit learned are picked up by themselves |
-| `microphone` | `""` | Which microphone, by the system's name for it; the Voice page lists them. Empty follows the system's default input, also when you change that |
+| `microphone` | `""` | Which microphone, by the system's name for it; the System page lists them. Empty follows the system's default input, also when you change that |
 | `echo_cancel` | `false` | `true` takes what the computer plays out of what the microphone hears, so that a video neither passes for speech nor keeps a sentence from ending. Off, that is left to the system's own sound processing. Linux only; elsewhere it does nothing |
 | `detector` | `"level"` | What tells speech from other sound. `"neural"` uses a small model that knows a voice from a noise ([Silero VAD](https://github.com/snakers4/silero-vad), a 1.3 MB download), so that a noise in the room does not keep a sentence open. Other people's voices are still voices. New, and not yet tried on real speech |
 | `smart_turn` | `false` | At the short pause a small model ([Smart Turn](https://github.com/pipecat-ai/smart-turn), a 32 MB download) judges from how you said it whether you have finished. If so, Gesit does not wait for the long silence; if not, it waits up to twice as long, 3 seconds at most. Needs `speculate`; not used for live commands. New, and not yet tried on real speech |
@@ -260,7 +259,7 @@ Without a wake word Gesit treats everything it hears as meant for it. The model 
 
 ### Commands by sound
 
-Without a wake word, every sentence near the microphone becomes a model call. Before your AI is asked, a small embedding model on your own computer compares the sound of what was said with the commands at hand (the live commands that are on, or those kept for the window in front) and starts one when it is close enough and clearly ahead of the next one, without waiting for the words. Words Gesit knows already never wait for it. It cannot act on its own: a risky command is asked about as always. Everything else goes to your AI, also while the model is being downloaded (once, by itself, the first time it is needed), when it is unsure or slow, and when it fails; it never holds your voice up. With a wake word, with Assist on, while a request runs or a question waits, and while Gesit listens to the computer's sound, it waits for the words and Gesit's own checks first. With live commands on, each short pause goes to it and to the speech engine at the same moment, and whichever names a command first presses it; the sound alone does so only for a single command said on its own, no longer than a command takes to say and with silence after it, and never "stop": the rest is left to the words. Choose the model on the Model page of the settings, under *Commands by sound*; in the settings file it is `[router]`:
+Without a wake word, every sentence near the microphone becomes a model call. Before your AI is asked, a small embedding model on your own computer compares the sound of what was said with the commands at hand (the live commands that are on, or those kept for the window in front) and starts one when it is close enough and clearly ahead of the next one, without waiting for the words. Words Gesit knows already never wait for it. It cannot act on its own: a risky command is asked about as always. Everything else goes to your AI, also while the model is being downloaded (once, by itself, the first time it is needed), when it is unsure or slow, and when it fails; it never holds your voice up. With a wake word, with Assist on, while a request runs or a question waits, and while Gesit listens to the computer's sound, it waits for the words and Gesit's own checks first. With live commands on, each short pause goes to it and to the speech engine at the same moment, and whichever names a command first presses it; the sound alone does so only for a single command said on its own, no longer than a command takes to say and with silence after it, and never "stop": the rest is left to the words. Choose the model on the Models page of the settings, under *Embedding model*; in the settings file it is `[router]`:
 
 ```toml
 [router]
@@ -369,7 +368,7 @@ flowchart LR
 - Gesit starts the program its maker ships, unchanged, through the interface the maker documents for this: `codex exec`, `opencode acp`, `agy acp`, and Claude Code's print mode. You sign in there. Gesit never asks for, reads or stores that account.
 - The agent runs its own loop on its own plan, under its own terms, and your use counts against its limits. Keep to the terms of the agent you pick.
 - The same locks hold: every action goes through Gesit's checks and its question. When OpenCode or Antigravity wants to use a tool of its own, such as a shell, Gesit asks you first. Codex cannot ask in this mode, so it gets no shell.
-- The model the agent uses has to understand pictures. `model` in the settings names another one; the Model page lists what the agent offers, where it has a command for that (`codex debug models`, `opencode models`, `agy models`), and **Other** lets you type any.
+- The model the agent uses has to understand pictures. `model` in the settings names another one; the Models page lists what the agent offers, where it has a command for that (`codex debug models`, `opencode models`, `agy models`), and **Other** lets you type any.
 
 Gesit is an independent project. It is not made, sponsored or endorsed by Anthropic, OpenAI, OpenCode or Google; their names are used to say what Gesit works with.
 
@@ -540,7 +539,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Choosing the microphone | Unit tests of reading PipeWire's list and of the recorder's arguments. Not yet run with a second microphone |
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
 | Memory as one table, grounding, folding, clearing, taking over the files of before 0.7 | Unit tests and scripted end to end tests with a made-up computer and window: rows read back as written, the caps, the order and the room of an answer and of the note before a request, matching by vectors made up for the test, merging and folding without a model, what is refused, notes of tasks, a place that is dropped, grounding read from saved system files, clearing with its backup. **Not yet run:** with a live model, with the embedder's server (the 0.35 and 0.92 similarity limits are guesses, not measured), a summary by a real provider, grounding on macOS or Windows; the new Memory page is not yet pictured or clicked through |
-| Settings window: Assist and Memory pages, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the embedder on the Model page and the Assist page as it is now not yet pictured. Not yet clicked through |
+| Settings window of 0.7: six pages (Home, System, Models, Memory, Safety, About), the harness with its own model, effort and memory, hearing the computer on Home | Built and unit-tested only: **not yet pictured or clicked through** |
 | Settings window of 0.6: Home with its orb, the grouped sidebar, the motion of its controls | Every page pictured in both themes without a running Gesit; Home also as if Gesit listened and as if it asked. Pictures show single frames: **the motion has not been watched on a desktop**, and nothing was clicked through |
 | Commands by sound (the embedder) | CLAP2 XXS, XS and Small through clap.cpp and EmbeddingGemma 2 through llama.cpp's server asked about 40 recordings outside Gesit, on the processor of one Linux laptop, and EmbeddingGemma 2 also on Intel Iris Xe graphics; `gesit setup --embedder` and `gesit route --sound` run there. Live commands by sound beside the speech engine (`gesit transcribe --words ... --sound`, CLAP2 XXS and Parakeet on the graphics card, 2026-12-18): on the owner's 40 recordings with 16 commands, and the same with up, down, left and right, no command was started that was not said; at a pause the sound started none of them (a pause inside the command, a sound after it, or the first answer, slow while the command vectors were made), and the words did as before. On three commands said on their own the sound started them about 230 ms after the voice ended, against about 300 ms for the words. Unit tests of which of the two acts. **Not yet run:** the download on first need and the graphics card tried first, inside Gesit with a person speaking, a game played by sound, CLAP2 Medium through clap.cpp, the settings part pictured, any other graphics card, Windows and macOS |
 | Settings written for Gesit Cloud, which has ended | Unit tests: such a file loads with the embedder deciding, is put in order once and keeps its comments. `gesit doctor` and `gesit cloud status` run with one. **Not yet run:** Gesit opened from the menu with such a file, so the notification and the settings window's notice are not yet seen |
