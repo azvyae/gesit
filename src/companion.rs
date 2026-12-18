@@ -298,6 +298,15 @@ pub fn in_front(browser: &str, focus: Option<Focus>, front: Option<&Front>) -> I
     }
 }
 
+/// Who a step comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum By {
+    /// A model or an app, in a request or a call.
+    Model,
+    /// A live or prepared command, carried out without a model.
+    Live,
+}
+
 /// What becomes of a step while a browser is connected.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Instead {
@@ -438,9 +447,14 @@ fn leaves(keys: &str) -> bool {
 ///   - a click, a drag, holding a key or a button -> refused
 ///   - moving the pointer, letting go, turning and the game controller ->
 ///     kept
+///   - the one exception: a live or prepared command made only of presses
+///     (`Action::only_presses`, a game played by voice) in a tab of the
+///     user's own, outside the group, is pressed with the keyboard, holds
+///     and `ms` included, unless it is one of the shortcuts above that
+///     work tabs (new tab, close, back, forward, reload, next, previous)
 /// - the browser's own pages and windows, another application, or nothing
 ///   known -> kept
-pub fn instead(action: &Action, browser: &str, front: InFront) -> Instead {
+pub fn instead(action: &Action, browser: &str, front: InFront, by: By) -> Instead {
     match action {
         Action::Open {
             app: None,
@@ -462,6 +476,20 @@ pub fn instead(action: &Action, browser: &str, front: InFront) -> Instead {
     let InFront::Tab { own } = front else {
         return Instead::Keep;
     };
+    // The companion leaves that tab alone and nothing in it is read or
+    // clicked: the keys are the user's game.
+    if by == By::Live && own == Some(false) && action.only_presses() {
+        let tabs = match action {
+            Action::Key { keys, .. } => key_call(keys),
+            _ => None,
+        };
+        return match tabs {
+            Some(Instead::Call(Action::Browser { tool, args })) if tool != "press_key" => {
+                Instead::Call(Action::Browser { tool, args })
+            }
+            _ => Instead::Keep,
+        };
+    }
     let refuse = || Instead::Refuse(refused(browser, own));
     match action {
         Action::Key { keys, .. } => key_call(keys).unwrap_or_else(|| match leaves(keys) {
@@ -865,7 +893,12 @@ pub(crate) mod tests {
 
     /// What becomes of a step with a tab of the group in front.
     fn with_tab(line: &str) -> Instead {
-        instead(&step(line), "Chrome", InFront::Tab { own: Some(true) })
+        instead(
+            &step(line),
+            "Chrome",
+            InFront::Tab { own: Some(true) },
+            By::Model,
+        )
     }
 
     fn browser(tool: &str, args: Value) -> Instead {
@@ -882,7 +915,7 @@ pub(crate) mod tests {
             InFront::Unknown,
             InFront::Tab { own: None },
         ] {
-            let open = |line: &str| instead(&step(line), "Chrome", front);
+            let open = |line: &str| instead(&step(line), "Chrome", front, By::Model);
             assert_eq!(
                 open(r#"{"do":"open","url":" https://example.com/a "}"#),
                 browser("tab_open", json!({"url": "https://example.com/a"}))
@@ -1044,12 +1077,91 @@ pub(crate) mod tests {
             &step(r#"{"do":"click","x":3,"y":4}"#),
             "Chrome",
             InFront::Tab { own: Some(false) },
+            By::Model,
         );
         let Instead::Refuse(text) = own else { panic!() };
         assert!(
             text.contains("user's own") && text.contains("tab_open"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_one_exception_a_game_by_voice_in_a_tab_of_the_users_own_is_pressed() {
+        let theirs = InFront::Tab { own: Some(false) };
+        let live = |line: &str| instead(&step(line), "Chrome", theirs, By::Live);
+        // 2048 in the user's own tab: the keyboard, as before, holds and
+        // their length included.
+        for line in [
+            r#"{"do":"key","keys":"left"}"#,
+            r#"{"do":"key","keys":"up","ms":200}"#,
+            r#"{"do":"key","keys":"space"}"#,
+            r#"{"do":"key","keys":"ctrl+l"}"#,
+            r#"{"do":"hold","keys":"shift"}"#,
+            r#"{"do":"release"}"#,
+        ] {
+            assert_eq!(live(line), Instead::Keep, "{line}");
+        }
+        // Words that work tabs still go to the companion, which works them
+        // in the group.
+        assert_eq!(
+            live(r#"{"do":"key","keys":"ctrl+t"}"#),
+            browser("tab_open", json!({}))
+        );
+        assert_eq!(
+            live(r#"{"do":"key","keys":"ctrl+tab"}"#),
+            browser("tab_switch", json!({"to": "next"}))
+        );
+        assert_eq!(
+            live(r#"{"do":"key","keys":"alt+left"}"#),
+            browser("navigate", json!({"front": true, "url": "back"}))
+        );
+        // Not presses alone, or not by voice: as everywhere else.
+        assert!(matches!(
+            live(r#"{"do":"click","x":3,"y":4}"#),
+            Instead::Refuse(_)
+        ));
+        assert!(matches!(
+            live(r#"{"do":"type","text":"hi"}"#),
+            Instead::Call(_)
+        ));
+        let model = instead(
+            &step(r#"{"do":"key","keys":"left"}"#),
+            "Chrome",
+            theirs,
+            By::Model,
+        );
+        assert_eq!(
+            model,
+            browser("press_key", json!({"front": true, "key": "ArrowLeft"}))
+        );
+        let model_hold = instead(
+            &step(r#"{"do":"hold","keys":"shift"}"#),
+            "Chrome",
+            theirs,
+            By::Model,
+        );
+        assert!(matches!(model_hold, Instead::Refuse(_)));
+        // In the group nothing changes: the companion presses.
+        let ours = InFront::Tab { own: Some(true) };
+        assert_eq!(
+            instead(
+                &step(r#"{"do":"key","keys":"left"}"#),
+                "Chrome",
+                ours,
+                By::Live
+            ),
+            browser("press_key", json!({"front": true, "key": "ArrowLeft"}))
+        );
+        assert!(matches!(
+            instead(
+                &step(r#"{"do":"hold","keys":"shift"}"#),
+                "Chrome",
+                ours,
+                By::Live
+            ),
+            Instead::Refuse(_)
+        ));
     }
 
     #[test]
@@ -1062,7 +1174,7 @@ pub(crate) mod tests {
                 r#"{"do":"scroll","x":5,"y":5,"dy":3}"#,
             ] {
                 assert_eq!(
-                    instead(&step(line), "Chrome", front),
+                    instead(&step(line), "Chrome", front, By::Live),
                     Instead::Keep,
                     "{line} {front:?}"
                 );

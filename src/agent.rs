@@ -21,7 +21,7 @@ use crate::actions::{
     Action, Line, LineSplitter, ScreenInfo, Step, Unwrap, parse_line, screens_note, shorten,
 };
 use crate::calls::Work;
-use crate::companion::{InFront, Instead};
+use crate::companion::{By, InFront, Instead};
 use crate::config::Config;
 use crate::context::World;
 use crate::desktop::Desktop;
@@ -1674,7 +1674,7 @@ async fn execute(
 
     // While a browser is connected, everything in it goes through the
     // companion, whoever wrote the step.
-    let action = match browser_rule(ctx, &action).await {
+    let action = match browser_rule(ctx, &action, By::Model).await {
         Instead::Keep => action,
         Instead::Call(call) => {
             crate::debug!(
@@ -1848,7 +1848,7 @@ async fn use_browser(
 /// What becomes of a step while a browser is connected
 /// ([`crate::companion::instead`]). Where the companion says where the keys
 /// are, the system is not asked.
-async fn browser_rule(ctx: &Ctx, action: &Action) -> Instead {
+async fn browser_rule(ctx: &Ctx, action: &Action, by: By) -> Instead {
     let Some(browser) = ctx.companions.browser() else {
         return Instead::Keep;
     };
@@ -1862,7 +1862,7 @@ async fn browser_rule(ctx: &Ctx, action: &Action) -> Instead {
             crate::companion::in_front(&browser, None, ctx.world.front().await.as_ref())
         }
     };
-    crate::companion::instead(action, &browser, front)
+    crate::companion::instead(action, &browser, front, by)
 }
 
 /// Whether a live command has to wait for the user's yes, which only the
@@ -1874,7 +1874,7 @@ pub fn live_needs_yes(ctx: &Ctx, action: &Action) -> bool {
 /// Carries out a live command. False when the user has to be asked first,
 /// which takes the long way round, through the model.
 pub async fn act_live(ctx: &Ctx, action: &Action) -> Result<bool> {
-    match browser_rule(ctx, action).await {
+    match browser_rule(ctx, action, By::Live).await {
         Instead::Keep => {}
         Instead::Refuse(text) => anyhow::bail!(text),
         Instead::Call(Action::Browser { tool, args }) => {
@@ -2341,6 +2341,12 @@ pub(crate) mod tests {
                 refused.to_string().contains("Chrome is connected"),
                 "{refused}"
             );
+            // A game in a tab of the user's own: its keys are pressed with
+            // the keyboard, while "new tab" still goes to the companion.
+            connected.heard(r#"{"type":"front","focused":true,"page":true,"own":false}"#);
+            let game = act_live(&rig.ctx, &key("left")).await.unwrap_err();
+            assert!(game.to_string().contains("screen is not shared"), "{game}");
+            assert!(act_live(&rig.ctx, &key("ctrl+t")).await.unwrap());
             // Another application in front: keys are keys again.
             connected.heard(r#"{"type":"front","focused":false,"page":true,"own":true}"#);
             let keys = act_live(&rig.ctx, &key("ctrl+w")).await.unwrap_err();
@@ -2354,7 +2360,8 @@ pub(crate) mod tests {
             *asked.lock().unwrap(),
             [
                 r#"tab_close {"front":true}"#,
-                r#"press_key {"front":true,"key":"PageDown"}"#
+                r#"press_key {"front":true,"key":"PageDown"}"#,
+                "tab_open {}"
             ]
         );
     }
