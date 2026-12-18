@@ -98,7 +98,7 @@ The same program can be built on Linux for Windows: `rustup target add x86_64-pc
 
 ## Use
 
-Open **Gesit** from the application menu. Its settings window opens and a tray icon appears: Gesit is listening. Close the window whenever you like; Gesit stays in the tray.
+Open **Gesit** from the application menu. Its settings window opens and a tray icon appears: Gesit is listening. The window opens on **Home**, which says what Gesit is doing, has the one button for it (Start Gesit, Listen or Stop listening, Allow and Deny) and names what is in use, each a way to its page. Close the window whenever you like; Gesit stays in the tray.
 
 - The first time, your desktop asks once to share the screen and allow control. The answer is remembered.
 - **Say what you want done.** "Open the calculator and add 128 and 64." It starts on the request while you are finishing the sentence.
@@ -411,7 +411,7 @@ flowchart LR
     work --> companion[Browser companion] --> tabs[The tabs you give it]
 ```
 
-Open Gesit, then register it once in your app. `gesit setup --mcp` says how for each app, as does **Use Gesit from your AI app** on the Model page; both only say it and change nothing. For Claude Code:
+Open Gesit, then register it once in your app. `gesit setup --mcp` says how for each app, as does **AI apps** on the Connect page; both only say it and change nothing. For Claude Code:
 
 ```sh
 claude mcp add --scope user gesit -- gesit mcp
@@ -590,6 +590,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
 | Memory of this computer and of each application | Unit tests and scripted end to end tests with a made-up computer and window: the files read back as written, the caps, the order and the room of an answer, what is refused, notes of tasks, a place that is dropped. **Not yet run with a live model**; reading where a window stands is not yet tried on X11, macOS or Windows; the new rows of the Memory page are not yet pictured |
 | Settings window: Assist and Memory pages, decision model on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the choice of decision model pictured with the one on this computer in use; the Assist page as it is now not yet pictured. Not yet clicked through |
+| Settings window of 0.6: Home with its orb, the grouped sidebar, the Connect page, the motion of its controls | Every page pictured in both themes without a running Gesit; Home also as if Gesit listened and as if it asked, and Connect with made-up browsers and a row's steps open. Pictures show single frames: **the motion has not been watched on a desktop**, and nothing was clicked through |
 | Decision by sound (`kind = "embed"`) | CLAP2 XXS, XS and Small through clap.cpp and EmbeddingGemma 2 through llama.cpp's server asked about 40 recordings outside Gesit, on the processor of one Linux laptop, and EmbeddingGemma 2 also on Intel Iris Xe graphics; `gesit setup --embedder` and `gesit route --sound` run there. Unit tests against a stand-in server. **Not yet run:** inside Gesit with a person speaking, CLAP2 Medium through clap.cpp, the settings part pictured, any other graphics card, Windows and macOS |
 | Settings written for Gesit Cloud, which has ended | Unit tests: such a file loads with the router off, is put in order once and keeps its comments. `gesit doctor` and `gesit cloud status` run with one. **Not yet run:** Gesit opened from the menu with such a file, so the notification and the settings window's notice are not yet seen |
 | Local decision model and prompt-cache order | The model itself was asked about 120 sentences outside Gesit. **Not yet run:** a person speaking to Gesit with it on, and how much of a request real providers take from their cache |

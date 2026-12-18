@@ -961,6 +961,12 @@ pub fn remark(ui: &mut Ui, color: Color32, text: &str) {
     ui.label(RichText::new(text).font(small_font()).color(color));
 }
 
+/// The same on one line, cut short rather than run under what stands
+/// beside it.
+pub fn remark_line(ui: &mut Ui, color: Color32, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).font(small_font()).color(color)).truncate());
+}
+
 /// A short state in a row's control column, in small quiet words after a
 /// dot of its colour: "In use", "Ready".
 pub fn tag(ui: &mut Ui, theme: &Theme, dot: Color32, text: &str) {

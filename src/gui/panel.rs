@@ -661,7 +661,7 @@ impl Panel {
                     let label = if set { "Change" } else { "Tell it" };
                     open = widgets::button(ui, &theme, Kind::Plain, label).clicked();
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        widgets::remark(ui, theme.quiet, &going_by(board));
+                        widgets::remark_line(ui, theme.quiet, &going_by(board));
                     });
                 });
             });

@@ -1190,15 +1190,48 @@ struct Pictures {
     asked: bool,
 }
 
-/// What is pictured: every page, and the Connect page once more with a
-/// browser's steps open. Each with the name of its file.
-fn shots() -> Vec<(Page, String, Option<Browser>)> {
-    let mut shots: Vec<(Page, String, Option<Browser>)> = Page::ALL
+/// One picture: the page, the name of its file, the browser whose steps
+/// are open, and what Gesit is made to seem to be doing.
+struct Shot {
+    page: Page,
+    name: String,
+    steps: Option<Browser>,
+    activity: Option<&'static str>,
+}
+
+/// What is pictured: every page, Home once more as if Gesit listened and
+/// as if it asked, and the Connect page with a browser's steps open.
+fn shots() -> Vec<Shot> {
+    let shot = |page: Page, name: &str, steps, activity| Shot {
+        page,
+        name: name.to_string(),
+        steps,
+        activity,
+    };
+    let mut shots: Vec<Shot> = Page::ALL
         .iter()
-        .map(|page| (*page, page.name().to_lowercase(), None))
+        .map(|page| shot(*page, &page.name().to_lowercase(), None, None))
         .collect();
-    shots.push((Page::Connect, "connect-open".into(), Some(Browser::Chrome)));
+    shots.push(shot(Page::Home, "home-listening", None, Some("listening")));
+    shots.push(shot(Page::Home, "home-asking", None, Some("asking")));
+    shots.push(shot(
+        Page::Connect,
+        "connect-open",
+        Some(Browser::Chrome),
+        None,
+    ));
     shots
+}
+
+/// What a picture shows Gesit doing, made up.
+fn pictured_state(activity: &str) -> State {
+    State {
+        activity: activity.into(),
+        listening: true,
+        wants_listening: true,
+        question: "Delete the 3 files in Downloads/old-invoices".into(),
+        ..State::default()
+    }
 }
 
 /// Made-up browsers for the pictures: one waiting, one not connected, one
@@ -1272,6 +1305,8 @@ struct Window {
     /// When the Connect page last asked which browsers are connected.
     /// The browser whose steps are shown.
     steps: Option<Browser>,
+    /// For a picture: what Gesit seems to be doing.
+    made_up: Option<State>,
     /// The desktop asks for no animation.
     calm: bool,
     started: Instant,
@@ -1357,6 +1392,7 @@ impl Window {
             copied: None,
             asked_browsers: false,
             steps: None,
+            made_up: None,
             calm: crate::overlay::wants_calm(),
             started: Instant::now(),
             page_at: Instant::now(),
@@ -1387,7 +1423,7 @@ impl Window {
         if let Some(image) = taken {
             let file = pictures.dir.join(format!(
                 "settings-{}-{}.jpg",
-                shots[pictures.page].1,
+                shots[pictures.page].name,
                 if self.theme.dark { "dark" } else { "light" }
             ));
             let written = crate::frames::encode_jpeg(&flatten(&image), 92)
@@ -1400,9 +1436,10 @@ impl Window {
             pictures.frames = 0;
             pictures.asked = false;
             match shots.get(pictures.page) {
-                Some((next, _, steps)) => {
-                    self.go(*next);
-                    self.steps = *steps;
+                Some(next) => {
+                    self.go(next.page);
+                    self.steps = next.steps;
+                    self.made_up = next.activity.map(pictured_state);
                 }
                 None => {
                     // A picture run changes nothing: not even what closing
@@ -1907,10 +1944,12 @@ impl Window {
                             .wrap(),
                         );
                         ui.add_space(6.0);
-                        let detail = if head.mood == Mood::Fail {
-                            theme.fail
-                        } else {
-                            theme.quiet
+                        // A question is what the user decides on: it stands in
+                        // full ink.
+                        let detail = match head.mood {
+                            Mood::Fail => theme.fail,
+                            Mood::Warm => theme.text,
+                            _ => theme.quiet,
                         };
                         ui.add(
                             egui::Label::new(
@@ -4016,7 +4055,10 @@ impl eframe::App for Window {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.absorb(ctx);
-        let shared = self.shared.lock().unwrap().clone();
+        let mut shared = self.shared.lock().unwrap().clone();
+        if let Some(state) = &self.made_up {
+            shared.state = Some(state.clone());
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| self.draw(ui, &shared));
@@ -4090,7 +4132,7 @@ pub fn run(start_error: Option<String>, pictures: Option<PathBuf>) -> Result<()>
                 shared.connected = connected;
                 drop(shared);
                 window.asked_browsers = true;
-                window.page = shots()[0].0;
+                window.page = shots()[0].page;
             }
             Ok(Box::new(window))
         }),
