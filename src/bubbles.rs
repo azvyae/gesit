@@ -365,26 +365,18 @@ fn has(text: &str, phrase: &str) -> bool {
 /// The kinds the words alone point to, for when the embedder cannot say.
 /// Cheap and narrow: each rule wants words that leave little doubt.
 pub fn by_rules(talk: &str, app: &str, title: &str) -> Vec<Kind> {
-    let lines: Vec<(bool, &str)> = talk
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            line.strip_prefix("Me:")
-                .map(|rest| (true, rest.trim()))
-                .or_else(|| line.strip_prefix("Them:").map(|rest| (false, rest.trim())))
-        })
-        .collect();
+    let lines = spoken(talk);
     let start = lines.len().saturating_sub(CONTEXT_LINES);
     let recent = &lines[start..];
     let mut kinds = Vec::new();
 
-    // Their newest line asks something of the user, and the user has not
-    // answered it yet.
-    if let Some((false, last)) = recent.last() {
-        let words = crate::agent::normalize(last);
-        if last.contains('?') || ASKED.iter().any(|phrase| has(&words, phrase)) {
-            kinds.push(Kind::Reply);
-        }
+    // What they said since the user last spoke asks something of the user:
+    // a question is often finished in a line of its own ("... and how you
+    // overcame it.").
+    let waiting = waiting_for_me(recent);
+    let words = crate::agent::normalize(&waiting);
+    if waiting.contains('?') || ASKED.iter().any(|phrase| has(&words, phrase)) {
+        kinds.push(Kind::Reply);
     }
 
     let all = crate::agent::normalize(
@@ -418,13 +410,70 @@ pub fn by_rules(talk: &str, app: &str, title: &str) -> Vec<Kind> {
     kinds
 }
 
-/// The kinds that fit: the embedder's where it answered and found any, else
-/// the rules'.
+/// Questions that ask the user to take a side, where a debate fits even
+/// though the question is put to them.
+const TAKE_A_SIDE: [&str; 9] = [
+    "do you agree",
+    "do you disagree",
+    "what do you think about",
+    "what is your opinion",
+    "what s your opinion",
+    "your take",
+    "which is better",
+    "which one would you",
+    "would you rather",
+];
+
+/// The kinds that fit. The words decide what the talk is doing: a question
+/// put to the user, a debate, the user searching for a word. The embedder
+/// can only add a reply or code, and only EmbeddingGemma 2: CLAP2's text
+/// side was taught on descriptions of sounds and put an interview down as a
+/// debate. A question put to the user that does not ask them to take a side
+/// leaves the debate out: an interview is answered, not argued.
 pub fn kinds(near: Option<&Near>, talk: &str, app: &str, title: &str) -> Vec<Kind> {
-    match near.map(by_scores) {
-        Some(found) if !found.is_empty() => found,
-        _ => by_rules(talk, app, title),
+    let mut found = by_rules(talk, app, title);
+    if found.contains(&Kind::Reply) && found.contains(&Kind::Stance) {
+        let asked = crate::agent::normalize(&waiting_for_me(&spoken(talk)));
+        let side = TAKE_A_SIDE.iter().any(|phrase| has(&asked, phrase));
+        if !side {
+            found.retain(|kind| *kind != Kind::Stance);
+        }
     }
+    if let Some(near) = near.filter(|near| !near.clap) {
+        for kind in by_scores(near) {
+            if matches!(kind, Kind::Reply | Kind::Code) && !found.contains(&kind) {
+                found.push(kind);
+            }
+        }
+    }
+    // A question waiting for the user comes first.
+    found.sort_by_key(|kind| *kind != Kind::Reply);
+    found
+}
+
+/// What the other side said since the user last spoke, oldest first.
+fn waiting_for_me(lines: &[(bool, &str)]) -> String {
+    let start = lines
+        .iter()
+        .rposition(|(mine, _)| *mine)
+        .map_or(0, |at| at + 1);
+    lines[start..]
+        .iter()
+        .map(|(_, text)| *text)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The talk as (said by the user, words) pairs.
+fn spoken(talk: &str) -> Vec<(bool, &str)> {
+    talk.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("Me:")
+                .map(|rest| (true, rest.trim()))
+                .or_else(|| line.strip_prefix("Them:").map(|rest| (false, rest.trim())))
+        })
+        .collect()
 }
 
 /// The bubbles for these kinds, at most `MOST`, in their order. Every kind
@@ -588,13 +637,37 @@ mod tests {
     }
 
     #[test]
-    fn the_embedder_comes_first_and_the_rules_stand_in() {
+    fn the_words_decide_and_the_embedder_only_adds() {
         let talk = "Them: What do you think?\n";
-        let found = near(false, &[(Kind::Code, 0.8)]);
-        assert_eq!(kinds(Some(&found), talk, "", ""), vec![Kind::Code]);
+        let code = near(false, &[(Kind::Code, 0.8)]);
+        assert_eq!(
+            kinds(Some(&code), talk, "", ""),
+            vec![Kind::Reply, Kind::Code]
+        );
         let nothing = near(false, &[]);
         assert_eq!(kinds(Some(&nothing), talk, "", ""), vec![Kind::Reply]);
         assert_eq!(kinds(None, talk, "", ""), vec![Kind::Reply]);
+        // The embedder never starts a debate or a search for a word.
+        let wrong = near(false, &[(Kind::Stance, 0.9), (Kind::Word, 0.9)]);
+        assert!(kinds(Some(&wrong), "Them: Nice to meet you.\n", "", "").is_empty());
+        // CLAP2 is not asked about talk at all.
+        let clap = near(true, &[(Kind::Code, 0.9)]);
+        assert!(kinds(Some(&clap), "Them: Nice to meet you.\n", "", "").is_empty());
+    }
+
+    #[test]
+    fn an_interview_question_is_answered_not_debated() {
+        // What the user saw: an interview became a debate.
+        let interview = "Them: How would your colleagues describe you?\nMe: I think they would say dependable.\nThem: That's great. Can you tell me about a challenge you faced at work?\nThem: and how you overcame it.\n";
+        let clap = near(true, &[(Kind::Stance, 0.5), (Kind::Word, 0.5)]);
+        assert_eq!(kinds(Some(&clap), interview, "", ""), vec![Kind::Reply]);
+        assert_eq!(
+            bubbles(&kinds(None, interview, "", "")),
+            vec![Bubble::Reply]
+        );
+        // Asked to take a side, both fit.
+        let side = "Them: I think we should move to Postgres. Do you agree?\n";
+        assert_eq!(kinds(None, side, "", ""), vec![Kind::Reply, Kind::Stance]);
     }
 
     #[test]

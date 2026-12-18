@@ -1162,6 +1162,18 @@ pub fn shrink(ui: &mut Ui, theme: &Theme) -> Response {
     })
 }
 
+/// The button that changes how see-through a window is: a drawn ring with
+/// as much of its inside filled as the window is opaque.
+pub fn see_through(ui: &mut Ui, theme: &Theme, opacity: f32) -> Response {
+    corner_button(ui, theme, "Opacity", |painter, centre, stroke| {
+        painter.circle_stroke(centre, 5.5, stroke);
+        let inner = 4.0 * opacity.clamp(0.0, 1.0);
+        if inner > 0.5 {
+            painter.circle_filled(centre, inner, stroke.color);
+        }
+    })
+}
+
 /// An entry of the sidebar: the page that is shown has the accent's bar at
 /// its edge and stands in bold.
 pub fn rail_item(ui: &mut Ui, theme: &Theme, selected: bool, text: &str) -> Response {

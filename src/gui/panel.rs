@@ -328,10 +328,30 @@ struct Panel {
     copied: Option<Instant>,
     /// Put the caret in the field on the next frame.
     focus: bool,
+    /// How opaque its surfaces are, 0.55 to 1; the text stays opaque.
+    opacity: f32,
     pictures: Option<Pictures>,
 }
 
 impl Panel {
+    /// The theme with the panel's surfaces as opaque as the user set them.
+    /// Text, the accent and the lines keep theirs, so what is written can be
+    /// read on anything behind.
+    fn look(&self) -> Theme {
+        let mut theme = self.theme.clone();
+        if self.opacity < 1.0 {
+            for colour in [
+                &mut theme.ground,
+                &mut theme.rail,
+                &mut theme.surface,
+                &mut theme.raised,
+            ] {
+                *colour = colour.gamma_multiply(self.opacity);
+            }
+        }
+        theme
+    }
+
     fn new(cc: &eframe::CreationContext<'_>, pictures: Option<PathBuf>) -> Self {
         let theme = match std::env::var("GESIT_THEME").as_deref() {
             Ok("light") => Theme::light(),
@@ -375,6 +395,12 @@ impl Panel {
             seen_card: None,
             copied: None,
             focus: true,
+            // Pictures show the panel opaque.
+            opacity: if pictures.is_none() {
+                window::remembered_panel_opacity()
+            } else {
+                1.0
+            },
             pictures: pictures.map(|dir| Pictures {
                 dir,
                 samples: samples(),
@@ -519,7 +545,7 @@ impl Panel {
     // --- The dot -------------------------------------------------------------
 
     fn dot(&mut self, ui: &mut Ui, board: &Board) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let rect = ui.max_rect();
         let response = ui
             .interact(rect, Id::new("gesit-panel-dot"), Sense::click_and_drag())
@@ -557,7 +583,7 @@ impl Panel {
     // --- The open panel ------------------------------------------------------
 
     fn draw(&mut self, ui: &mut Ui, board: &Board, notice: &str) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let full = ui.max_rect();
         let radius = theme::WINDOW_RADIUS;
         let header = Rect::from_min_max(full.min, pos2(full.right(), full.top() + HEADER));
@@ -594,7 +620,7 @@ impl Panel {
     }
 
     fn header(&mut self, ui: &mut Ui, rect: Rect, board: &Board) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         // The whole strip moves the window, on the press itself; its
         // controls keep theirs, and its outer edge resizes.
         window::grab(ui.ctx(), &[rect.shrink(window::EDGE)]);
@@ -622,6 +648,16 @@ impl Panel {
                 {
                     self.small = true;
                 }
+                let percent = (self.opacity * 100.0).round();
+                if widgets::see_through(ui, &theme, self.opacity)
+                    .on_hover_text(format!(
+                        "Opacity {percent}%: click to make the panel more see-through"
+                    ))
+                    .clicked()
+                {
+                    self.opacity = window::next_opacity(self.opacity);
+                    window::remember_panel_opacity(self.opacity);
+                }
             });
         });
     }
@@ -629,7 +665,7 @@ impl Panel {
     /// The field at the bottom, where the user types, with the mode's own
     /// switches above it.
     fn entry(&mut self, ui: &mut Ui, board: &Board, notice: &str) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let (hint, action) = match board.mode {
             Mode::Assist => ("Ask anything about the talk", "Ask"),
             Mode::Assistant => ("Type what you want done", "Do it"),
@@ -670,7 +706,7 @@ impl Panel {
     }
 
     fn switches(&mut self, ui: &mut Ui, board: &Board) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         if board.mode == Mode::Assistant || board.call.is_empty() {
             return;
         }
@@ -695,14 +731,14 @@ impl Panel {
             .is_some_and(|card| !card.code.is_empty());
         let share = if code { 0.75 } else { 0.55 };
         self.card(ui, board, room * share);
-        let theme = self.theme.clone();
+        let theme = self.look();
         self.talk(ui, board, &theme);
     }
 
     /// The bubbles that fit the talk now. They change quietly as it goes,
     /// never take the focus, and word nothing until one is clicked.
     fn bubbles(&mut self, ui: &mut Ui, board: &Board) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         if board.bubbles.is_empty() {
             widgets::remark_line(
                 ui,
@@ -727,7 +763,7 @@ impl Panel {
 
     /// What the user is busy with: a line about it, or the fields for it.
     fn context(&mut self, ui: &mut Ui, board: &Board) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let Some((about, path)) = &mut self.context else {
             let mut open = false;
             ui.horizontal(|ui| {
@@ -800,7 +836,7 @@ impl Panel {
     /// The help on offer: what to say, the code to write, or what Gesit
     /// answered. `room` is the height it may take.
     fn card(&mut self, ui: &mut Ui, board: &Board, room: f32) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let card = board.card.as_ref();
         let title = card_title(board.mode, card);
         let edge = if card.is_some() {
@@ -1259,6 +1295,7 @@ mod tests {
                     seen_card: None,
                     copied: None,
                     focus: false,
+                    opacity: 1.0,
                     pictures: None,
                 };
                 let window = Rect::from_min_size(pos2(0.0, 0.0), size_for(board, false));

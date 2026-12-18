@@ -120,10 +120,35 @@ pub const PANEL_MIN: Vec2 = vec2(320.0, 240.0);
 /// The largest size taken from the file: anything above is a broken file.
 const PANEL_MAX: Vec2 = vec2(4000.0, 3000.0);
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 struct Remembered {
-    width: f32,
-    height: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    height: Option<f32>,
+    /// How opaque the open panel is, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opacity: Option<f32>,
+}
+
+/// The opacities the panel's button steps through, most opaque first.
+pub const OPACITIES: [f32; 4] = [1.0, 0.85, 0.7, 0.55];
+
+/// An opacity the panel may be given: from the faintest step to fully
+/// opaque, so its text always stands on something.
+pub fn panel_opacity(opacity: f32) -> Option<f32> {
+    opacity
+        .is_finite()
+        .then(|| opacity.clamp(OPACITIES[OPACITIES.len() - 1], 1.0))
+}
+
+/// The step after `now`, back to opaque after the faintest.
+pub fn next_opacity(now: f32) -> f32 {
+    OPACITIES
+        .iter()
+        .copied()
+        .find(|step| *step < now - 0.01)
+        .unwrap_or(OPACITIES[0])
 }
 
 /// A size the panel may be given: within the smallest and largest.
@@ -137,7 +162,16 @@ pub fn panel_size(size: Vec2) -> Option<Vec2> {
 /// The size in the panel's file, if it holds one.
 pub fn read_panel_size(text: &str) -> Option<Vec2> {
     let remembered: Remembered = serde_json::from_str(text).ok()?;
-    panel_size(vec2(remembered.width, remembered.height))
+    panel_size(vec2(remembered.width?, remembered.height?))
+}
+
+/// The opacity in the panel's file; opaque when it holds none.
+pub fn read_panel_opacity(text: &str) -> f32 {
+    serde_json::from_str::<Remembered>(text)
+        .ok()
+        .and_then(|remembered| remembered.opacity)
+        .and_then(panel_opacity)
+        .unwrap_or(1.0)
 }
 
 fn panel_file() -> std::path::PathBuf {
@@ -152,23 +186,48 @@ pub fn remembered_panel_size() -> Option<Vec2> {
     read_panel_size(&std::fs::read_to_string(panel_file()).ok()?)
 }
 
-/// Keeps the size the user gave the panel for the next time it opens.
-pub fn remember_panel_size(size: Vec2) {
+/// The opacity the user last gave the panel. Never in tests.
+pub fn remembered_panel_opacity() -> f32 {
+    if cfg!(test) {
+        return 1.0;
+    }
+    std::fs::read_to_string(panel_file()).map_or(1.0, |text| read_panel_opacity(&text))
+}
+
+/// Changes what the panel's file holds and keeps the rest.
+fn change_panel_file(change: impl FnOnce(&mut Remembered)) {
     if cfg!(test) {
         return;
     }
-    let Some(size) = panel_size(size) else {
-        return;
-    };
     let path = panel_file();
-    let text = serde_json::to_string(&Remembered {
-        width: size.x,
-        height: size.y,
-    });
-    if let (Some(dir), Ok(text)) = (path.parent(), text) {
+    let mut remembered: Remembered = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    change(&mut remembered);
+    if let (Some(dir), Ok(text)) = (path.parent(), serde_json::to_string(&remembered)) {
         let _ = std::fs::create_dir_all(dir);
         let _ = std::fs::write(&path, text);
     }
+}
+
+/// Keeps the size the user gave the panel for the next time it opens.
+pub fn remember_panel_size(size: Vec2) {
+    let Some(size) = panel_size(size) else {
+        return;
+    };
+    change_panel_file(|remembered| {
+        remembered.width = Some(size.x);
+        remembered.height = Some(size.y);
+    });
+}
+
+/// Keeps the opacity the user gave the panel for the next time it opens.
+pub fn remember_panel_opacity(opacity: f32) {
+    let Some(opacity) = panel_opacity(opacity) else {
+        return;
+    };
+    change_panel_file(|remembered| remembered.opacity = Some(opacity));
 }
 
 #[cfg(test)]
@@ -224,5 +283,27 @@ mod tests {
         assert_eq!(read_panel_size("not json"), None);
         assert_eq!(read_panel_size(r#"{"width":500}"#), None);
         assert_eq!(panel_size(vec2(f32::NAN, 400.0)), None);
+    }
+
+    #[test]
+    fn the_panel_file_keeps_its_size_and_opacity_apart() {
+        assert_eq!(
+            read_panel_size(r#"{"width":500,"height":400}"#),
+            Some(vec2(500.0, 400.0))
+        );
+        assert_eq!(read_panel_opacity(r#"{"width":500,"height":400}"#), 1.0);
+        assert_eq!(read_panel_size(r#"{"opacity":0.7}"#), None);
+        assert_eq!(read_panel_opacity(r#"{"opacity":0.7}"#), 0.7);
+        // Too faint to read is the faintest step.
+        assert_eq!(read_panel_opacity(r#"{"opacity":0.1}"#), 0.55);
+        assert_eq!(read_panel_opacity("broken"), 1.0);
+    }
+
+    #[test]
+    fn the_opacity_button_steps_round() {
+        assert_eq!(next_opacity(1.0), 0.85);
+        assert_eq!(next_opacity(0.85), 0.7);
+        assert_eq!(next_opacity(0.55), 1.0);
+        assert_eq!(next_opacity(0.9), 0.85);
     }
 }
