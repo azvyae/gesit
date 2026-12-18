@@ -1,8 +1,12 @@
-//! Draws the bar: a capsule with one small light and the caption. How it
-//! looks is the theme's: plain and dark, plain and light, or with an orb, a
-//! rim and a glow that flow through the palette of the moment. Everything
-//! is computed per pixel on the CPU into a small canvas, which is all an
-//! X11 window needs and costs nothing while the bar is hidden.
+//! Draws the bar: a capsule with a living orb and the caption. The orb is a
+//! few lobes melted into one soft shape that drifts and breathes, swells
+//! with the voice, lines up while speech becomes text and draws in to a
+//! core with a comet around it while Gesit works. How it looks is the
+//! theme's: plain and dark, plain and light, or with a rim and a glow that
+//! flow through the palette of the moment. Everything is computed per pixel
+//! on the CPU into a small canvas, which is all an X11 window needs and
+//! costs nothing while the bar is hidden; a frame in which only the orb
+//! moved draws the orb's square alone.
 //!
 //! Lengths are in units, one unit being one pixel on a 96 dpi screen; the
 //! canvas multiplies by its scale.
@@ -108,11 +112,31 @@ pub fn choices(look: &Look, caption: &Drawn, scale: f32) -> Vec<Rect> {
     spots
 }
 
-const ORB: f32 = 10.5;
-/// The light of a plain theme at rest, and the ring that turns around it
-/// while Gesit works.
-const DOT: f32 = 5.0;
-const RING: f32 = 9.6;
+/// The orb: how large its lobes are and how far they drift from its centre
+/// at rest, how far apart two still melt into one, and the slow periods of
+/// their drift, in seconds.
+const LOBE: f32 = 5.6;
+const SPREAD: f32 = 3.2;
+const MELT: f32 = 3.6;
+const DRIFT: [f32; 4] = [3.7, 4.6, 5.3, 6.0];
+/// The lobes while the speech is turned into text: how large, how far
+/// apart, and how long one stretch and one travel of the shimmer take.
+const BEAD: f32 = 3.5;
+const BEADS_APART: f32 = 5.2;
+const STRETCH: f32 = 1.6;
+const SHIMMER: f32 = 1.1;
+/// The core while Gesit works, and the comet that circles it: its radius,
+/// how long one turn takes and how much of the circle its tail covers.
+const CORE: f32 = 4.2;
+const RING: f32 = 10.5;
+const TURN: f32 = 1.25;
+const TAIL: f32 = 4.2;
+/// The disc that carries the check mark.
+const ORB: f32 = 9.8;
+/// How far the ring of a finished request spreads from the orb.
+const BURST: f32 = 23.0;
+/// One slow breath of a question waiting on its answer, in seconds.
+const PULSE: f32 = 2.4;
 const BODY: [f32; 3] = [0.055, 0.071, 0.094];
 const TEXT: [f32; 3] = [0.953, 0.965, 0.973];
 const QUIET: [f32; 3] = [0.64, 0.68, 0.73];
@@ -236,10 +260,23 @@ pub struct Look {
     pub text: f32,
     /// 0 writes the caption in the main colour, 1 in the quiet one.
     pub dim: f32,
+    /// Seconds of the orb's own life: its drift, breath and turns. Stands
+    /// still when the desktop asks for less motion.
+    pub life: f32,
     /// How far the orb has become a check mark.
     pub check: f32,
-    /// How much Gesit is at work: 1 while it transcribes or acts.
+    /// How much Gesit is at work: 1 while it acts.
     pub busy: f32,
+    /// How far the lobes have lined up into the shimmer of transcribing.
+    pub line: f32,
+    /// How far the one ring of a finished request has spread, 0 to 1; at 1
+    /// it is gone.
+    pub ring: f32,
+    /// How far the orb is through its flinch at an error, 0 to 1; at 1 it
+    /// is at rest.
+    pub flinch: f32,
+    /// How far the orb has dimmed and sunk with words that were no request.
+    pub fade: f32,
     /// How visible a question's buttons are.
     pub choices: f32,
     /// The button under the pointer, and the one being pressed.
@@ -272,6 +309,142 @@ fn segment(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
     let t = (((px - a.0) * dx + (py - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
     let (cx, cy) = (a.0 + t * dx - px, a.1 + t * dy - py);
     (cx * cx + cy * cy).sqrt()
+}
+
+/// The smaller of two distances, with the corner between them rounded over
+/// `melt`: two shapes that come near flow into one.
+fn smooth_min(a: f32, b: f32, melt: f32) -> f32 {
+    let h = (melt - (a - b).abs()).max(0.0) / melt;
+    a.min(b) - h * h * melt * 0.25
+}
+
+impl Look {
+    /// Everything but the orb is as in `other`: the capsule, its caption
+    /// and its buttons look the same, so only the orb needs drawing again.
+    fn same_frame(&self, other: &Look) -> bool {
+        self.width == other.width
+            && self.height == other.height
+            && self.opacity == other.opacity
+            && self.shift == other.shift
+            && self.text == other.text
+            && self.dim == other.dim
+            && self.choices == other.choices
+            && self.hover == other.hover
+            && self.pressed == other.pressed
+            && self.bottom == other.bottom
+    }
+}
+
+/// The orb of one frame: three or four lobes that drift around its centre
+/// and melt into one soft shape, never a still circle.
+struct Orb {
+    /// Each lobe's centre and radius, from the orb's centre, in units.
+    lobes: [(f32, f32, f32); 4],
+    melt: f32,
+    /// Where the light inside it is brightest, and how wide it spreads.
+    light: (f32, f32),
+    glow: f32,
+    /// How far from the centre anything of the orb can be.
+    reach: f32,
+}
+
+impl Orb {
+    fn of(look: &Look) -> Orb {
+        use std::f32::consts::{FRAC_PI_2, PI, TAU};
+        let t = look.life;
+        let level = look.level.clamp(0.0, 1.0);
+        let line = look.line.clamp(0.0, 1.0);
+        let busy = look.busy.clamp(0.0, 1.0);
+        let check = look.check.clamp(0.0, 1.0);
+        // The flinch of an error: a quick contraction that lets go slowly.
+        let flinch = if look.flinch < 1.0 {
+            let eased = 1.0 - (1.0 - look.flinch.max(0.0)).powi(2);
+            0.2 * (PI * eased).sin()
+        } else {
+            0.0
+        };
+        let breath = 1.0 + 0.05 * (TAU * t / 4.2).sin();
+        let stretch = 0.6 + 0.4 * (TAU * t / STRETCH).sin();
+        let mut lobes = [(0.0, 0.0, 0.0); 4];
+        for (i, lobe) in lobes.iter_mut().enumerate() {
+            let n = i as f32;
+            let turn = if i % 2 == 0 { 1.0 } else { -1.0 };
+            // At rest the lobes drift slowly around the centre; a voice
+            // pushes them out and makes them restless.
+            let angle =
+                n * FRAC_PI_2 + turn * TAU * t / DRIFT[i] + level * 0.7 * (t * 2.9 + n * 1.7).sin();
+            let out = SPREAD * (0.75 + 0.25 * (TAU * t / (DRIFT[i] * 0.8) + n).sin())
+                + level * 3.4 * (0.6 + 0.4 * (t * 3.7 + n * 2.1).sin());
+            let (mut x, mut y) = (out * angle.cos(), out * angle.sin());
+            let mut r = LOBE
+                * (0.9 + 0.1 * (TAU * t / DRIFT[(i + 1) % 4] + n * 0.9).sin())
+                * breath
+                * (1.0 + 0.45 * level * (0.8 + 0.2 * (t * 4.3 + n).sin()));
+            // Transcribing: in a row, stretching and gathering, with a
+            // wave running along it.
+            let row_x = (n - 1.5) * BEADS_APART * stretch;
+            let row_y = 0.9 * (TAU * t / SHIMMER - n * 0.9).sin();
+            x += (row_x - x) * line;
+            y += (row_y - y) * line;
+            r += (BEAD - r) * line;
+            // At work: drawn in to a small core that still breathes.
+            x *= 1.0 - 0.85 * busy;
+            y *= 1.0 - 0.85 * busy;
+            r += (CORE * (1.0 + 0.04 * (TAU * t / 3.2).sin()) - r) * busy;
+            // Finished: gathered into the disc that carries the check.
+            x *= 1.0 - 0.85 * check;
+            y *= 1.0 - 0.85 * check;
+            r += (ORB - r) * check;
+            *lobe = (x * (1.0 - flinch), y * (1.0 - flinch), r * (1.0 - flinch));
+        }
+        let rest_light = (
+            1.8 * (TAU * t / 5.1).sin(),
+            -1.5 + 1.0 * (TAU * t / 4.4).cos(),
+        );
+        let row_light = (2.0 * BEADS_APART * stretch * (TAU * t / SHIMMER).sin(), 0.0);
+        let light = (
+            rest_light.0 + (row_light.0 - rest_light.0) * line,
+            rest_light.1 + (row_light.1 - rest_light.1) * line,
+        );
+        let size = lobes.iter().map(|l| l.2).sum::<f32>() / 4.0;
+        // In a row the beads stay a little apart.
+        let melt = MELT * (1.0 + 0.3 * level) * (1.0 - 0.45 * line);
+        let reach = lobes
+            .iter()
+            .map(|(x, y, r)| (x * x + y * y).sqrt() + r)
+            .fold(0.0, f32::max)
+            + melt * 0.25
+            + 1.0;
+        Orb {
+            lobes,
+            melt,
+            light,
+            glow: (size * (0.75 - 0.25 * line)).max(2.0),
+            reach,
+        }
+    }
+
+    /// Distance from a point to the orb's outline, negative inside, and
+    /// how near each lobe is to it.
+    fn distance(&self, x: f32, y: f32) -> (f32, [f32; 4]) {
+        // Written out plainly: this runs for every pixel near the orb.
+        let mut each = [0.0; 4];
+        for (d, &(cx, cy, r)) in each.iter_mut().zip(&self.lobes) {
+            let (dx, dy) = (x - cx, y - cy);
+            *d = (dx * dx + dy * dy).sqrt() - r;
+        }
+        let mut field = each[0];
+        for &d in &each[1..] {
+            field = smooth_min(field, d, self.melt);
+        }
+        (field, each)
+    }
+
+    /// How bright the light inside is at a point, 0 to 1.
+    fn lit(&self, x: f32, y: f32) -> f32 {
+        let (dx, dy) = (x - self.light.0, y - self.light.1);
+        (-(dx * dx + dy * dy) / (2.0 * self.glow * self.glow)).exp()
+    }
 }
 
 /// One pixel being built up, colour premultiplied by alpha.
@@ -336,6 +509,23 @@ pub struct Canvas {
     style: Style,
     /// What the last frame covered, to be wiped by the next.
     last: Area,
+    /// The look and the caption of the last frame, so that a frame in which
+    /// only the orb moved draws the orb alone.
+    drawn: Option<(Look, CaptionKey)>,
+}
+
+/// What tells one caption from another without reading its pixels.
+type CaptionKey = (u64, usize, usize, usize);
+
+fn caption_key(caption: &Drawn) -> Option<CaptionKey> {
+    // A caption made by hand has no stamp: only an empty one is known.
+    let known = caption.stamp != 0 || (caption.main.is_empty() && caption.choices.is_empty());
+    known.then_some((
+        caption.stamp,
+        caption.width,
+        caption.height,
+        caption.choices.len(),
+    ))
 }
 
 impl Canvas {
@@ -355,6 +545,7 @@ impl Canvas {
             bytes: vec![0; width * height * 4],
             style: Style::of(theme),
             last: Area::default(),
+            drawn: None,
         }
     }
 
@@ -378,10 +569,12 @@ impl Canvas {
 
     /// Draws one frame and returns the part of the canvas that changed.
     pub fn draw(&mut self, look: &Look, caption: &Drawn) -> Area {
+        use std::f32::consts::TAU;
         let previous = self.last;
-        self.wipe(previous);
-        self.last = Area::default();
+        let before = self.drawn.take();
         if look.opacity <= 0.002 {
+            self.wipe(previous);
+            self.last = Area::default();
             return previous;
         }
         let scale = self.scale;
@@ -393,13 +586,13 @@ impl Canvas {
         let (half_width, half_height) = (width / 2.0, height / 2.0);
         let level = look.level.clamp(0.0, 1.0);
 
-        // The part of the canvas this frame can touch.
-        let to_px = |units: f32| (units * scale).floor().max(0.0) as usize;
-        let area = {
-            let x = to_px(left - PAD);
-            let y = to_px(top - PAD);
-            let right = (((left + width + PAD) * scale).ceil() as usize).min(self.width);
-            let bottom = (((top + height + PAD) * scale).ceil() as usize).min(self.height);
+        // The pixels between two corners, in units, within the canvas.
+        let (canvas_width, canvas_height) = (self.width, self.height);
+        let span = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            let x = (x0 * scale).floor().max(0.0) as usize;
+            let y = (y0 * scale).floor().max(0.0) as usize;
+            let right = ((x1 * scale).ceil().max(0.0) as usize).min(canvas_width);
+            let bottom = ((y1 * scale).ceil().max(0.0) as usize).min(canvas_height);
             Area {
                 x: x.min(right),
                 y: y.min(bottom),
@@ -407,6 +600,52 @@ impl Canvas {
                 height: bottom.saturating_sub(y),
             }
         };
+        // The part of the canvas this frame can touch.
+        let area = span(
+            left - PAD,
+            top - PAD,
+            left + width + PAD,
+            top + height + PAD,
+        );
+
+        // The orb sits in the bar's round start; words that were no request
+        // let it sink a little as they fade.
+        let orb_x = left + BAR / 2.0;
+        let orb_y = top + BAR / 2.0 + 2.5 * look.fade;
+        let orb = Orb::of(look);
+        let orb_alpha = 1.0 - 0.55 * look.fade.clamp(0.0, 1.0);
+
+        // When only the orb moved, only its square is drawn again: a plain
+        // bar at rest sends a small patch, not the whole capsule. A flowing
+        // bar's rim moves everywhere, and a question's edge breathes.
+        let key = caption_key(caption);
+        let only_orb = !style.flowing
+            && look.choices <= 0.004
+            && previous == area
+            && key.is_some()
+            && before.is_some_and(|(was, was_key)| was.same_frame(look) && Some(was_key) == key);
+        let region = if only_orb {
+            let square = span(
+                orb_x - BAR / 2.0,
+                orb_y - BAR / 2.0,
+                orb_x + BAR / 2.0,
+                orb_y + BAR / 2.0,
+            );
+            // Kept within what the frame covers.
+            let x = square.x.max(area.x);
+            let y = square.y.max(area.y);
+            let right = (square.x + square.width).min(area.x + area.width);
+            let bottom = (square.y + square.height).min(area.y + area.height);
+            Area {
+                x,
+                y,
+                width: right.saturating_sub(x),
+                height: bottom.saturating_sub(y),
+            }
+        } else {
+            area
+        };
+        self.wipe(if only_orb { region } else { previous });
 
         // The flow of colour runs along the bar. It is worked out once per
         // column, for the top and the bottom of the bar, and blended between.
@@ -419,7 +658,7 @@ impl Canvas {
             let two = 0.5 + 0.5 * (along * 1.3 + look.phase * 1.1 + 2.0 + lead).sin();
             mix(mix(first, second, one), third, two * 0.65)
         };
-        let columns: Vec<([f32; 3], [f32; 3])> = (area.x..area.x + area.width)
+        let columns: Vec<([f32; 3], [f32; 3])> = (region.x..region.x + region.width)
             .map(|px| {
                 if !style.flowing {
                     return (accent, accent);
@@ -429,9 +668,10 @@ impl Canvas {
             })
             .collect();
 
-        let orb_x = left + BAR / 2.0;
-        let orb_y = top + BAR / 2.0;
-        let orb = ORB * (1.0 + 0.25 * level);
+        // A question waiting on its answer: its edge breathes, slowly, in
+        // the colour of the moment.
+        let breath = 0.5 - 0.5 * (TAU * look.life / PULSE).cos();
+        let attention = look.choices.clamp(0.0, 1.0) * (0.12 + 0.4 * breath);
         let halo = 3.0 + 9.0 * level;
         let glow_reach = if style.flowing {
             (13.0 + 11.0 * level).min(PAD - 2.0)
@@ -439,14 +679,31 @@ impl Canvas {
             // Nothing glows: only the edge's own softness is outside.
             1.0
         };
-        let glow_strength = 0.36 + 0.4 * level;
-        // A flat bar's dot grows with the voice, and into the disc that
-        // carries the check mark.
-        let dot = DOT * (1.0 + 0.9 * level) + (ORB - DOT) * look.check;
-        let turn = look.phase * 2.0;
+        let glow_strength = (0.36 + 0.4 * level) * (1.0 + 0.6 * attention);
+        // The lobes' colours in the flowing theme: the palette around it.
+        let lobe_colours = [first, second, third, mix(first, third, 0.5)];
+        // The comet that circles the core while Gesit works.
+        let head = TAU * look.life / TURN;
+        // The one ring of a finished request, spreading with an ease-out
+        // and fading as it goes.
+        let burst = (look.ring < 1.0).then(|| {
+            let p = look.ring.clamp(0.0, 1.0);
+            let spread = 1.0 - (-8.0 * p).exp2();
+            let reach = ORB + (BURST - ORB) * spread;
+            (reach, 0.8 + 0.7 * p, 0.5 * (1.0 - p) * (1.0 - p))
+        });
+        let mut orb_reach = orb.reach + if style.flowing { halo * 3.0 } else { 0.0 };
+        if look.busy > 0.01 {
+            orb_reach = orb_reach.max(RING + 2.0);
+        }
+        if let Some((reach, thick, _)) = burst {
+            orb_reach = orb_reach.max(reach + thick + 1.0);
+        }
 
-        // Where the caption sits, in pixels.
-        let text_x = ((left + TEXT_LEFT) * scale).round() as i64;
+        // Where the caption sits, in pixels. It slides the last few units
+        // into place as it fades in.
+        let slide = (1.0 - look.text.clamp(0.0, 1.0)) * 6.0;
+        let text_x = ((left + TEXT_LEFT + slide) * scale).round() as i64;
         let text_top = if height > BAR + 0.5 {
             top + TEXT_INSET
         } else {
@@ -474,10 +731,10 @@ impl Canvas {
             .collect();
         let buttons_from = spots.first().map_or(f32::MAX, |spot| spot.x - 1.0);
 
-        for py in area.y..area.y + area.height {
+        for py in region.y..region.y + region.height {
             let y = (py as f32 + 0.5) / scale;
             let down = ((y - top) / height).clamp(0.0, 1.0);
-            for px in area.x..area.x + area.width {
+            for px in region.x..region.x + region.width {
                 let x = (px as f32 + 0.5) / scale;
                 let edge = rounded(x - centre_x, y - centre_y, half_width, half_height, radius);
                 let cast = rounded(
@@ -490,7 +747,7 @@ impl Canvas {
                 if edge > glow_reach && cast > 20.0 {
                     continue;
                 }
-                let (above, below) = columns[px - area.x];
+                let (above, below) = columns[px - region.x];
                 let colour = mix(above, below, down);
                 let mut pixel = Pixel::default();
 
@@ -518,25 +775,80 @@ impl Canvas {
                     // A hairline, so the bar keeps its shape on any desktop.
                     let line = ((0.5 - (edge + 0.5).abs()) * scale + 0.5).clamp(0.0, 1.0);
                     pixel.over(style.line, style.line_alpha * line * inside);
+                    if attention > 0.0 {
+                        let band = ((1.1 - (edge + 1.1).abs()) * scale + 0.5).clamp(0.0, 1.0);
+                        pixel.over(accent, attention * band * inside);
+                    }
                 }
 
-                // The orb and its halo.
+                // The orb, and what moves around it.
                 let (dx, dy) = (x - orb_x, y - orb_y);
-                let from_orb = (dx * dx + dy * dy).sqrt();
-                if inside > 0.0 && !style.flowing && from_orb < RING + 2.0 {
-                    // At work: an arc turns around the dot, its tail fading.
-                    if look.busy > 0.01 {
-                        let ring = (0.5 - ((from_orb - RING).abs() - 0.75) * scale).clamp(0.0, 1.0);
+                let near = dx * dx + dy * dy;
+                if inside > 0.0 && near < orb_reach * orb_reach {
+                    let from_orb = near.sqrt();
+                    let (field, each) = orb.distance(dx, dy);
+                    // In the flowing theme each lobe carries its own colour
+                    // of the palette, and they blend where they melt.
+                    let tint = if style.flowing {
+                        let mut sum = [0.0; 3];
+                        let mut weight = 0.0;
+                        for (d, colour) in each.iter().zip(&lobe_colours) {
+                            // Nearer lobes weigh more, without an exp per lobe.
+                            let apart = 1.0 + 0.4 * (d - field);
+                            let w = 1.0 / (apart * apart);
+                            weight += w;
+                            sum[0] += colour[0] * w;
+                            sum[1] += colour[1] * w;
+                            sum[2] += colour[2] * w;
+                        }
+                        [sum[0] / weight, sum[1] / weight, sum[2] / weight]
+                    } else {
+                        accent
+                    };
+                    // A soft light around it, only where things glow.
+                    if style.flowing && field > 0.0 {
+                        let fall = (-field / halo).exp();
+                        pixel.over(tint, (0.2 + 0.45 * level) * fall * inside * orb_alpha);
+                    }
+                    // The ring of a finished request.
+                    if let Some((reach, thick, strength)) = burst {
+                        let ring =
+                            (0.5 - ((from_orb - reach).abs() - thick) * scale).clamp(0.0, 1.0);
                         if ring > 0.0 {
-                            let behind =
-                                (turn * 1.6 - dy.atan2(dx)).rem_euclid(std::f32::consts::TAU);
-                            let tail = (1.0 - behind / 4.2).max(0.0);
-                            pixel.over(accent, 0.9 * look.busy * ring * tail * inside);
+                            let shade = if style.flowing { first } else { accent };
+                            pixel.over(shade, strength * ring * inside);
                         }
                     }
-                    let disc = (0.5 - (from_orb - dot) * scale).clamp(0.0, 1.0);
-                    if disc > 0.0 {
-                        pixel.over(accent, disc * inside);
+                    // At work: a comet circles the core, its tail fading
+                    // and thinning behind it.
+                    if look.busy > 0.01 && (from_orb - RING).abs() < 2.0 {
+                        let behind = (head - dy.atan2(dx)).rem_euclid(TAU);
+                        let tail = (1.0 - behind / TAIL).max(0.0);
+                        if tail > 0.0 {
+                            let thick = 0.45 + 0.55 * tail;
+                            let ring =
+                                (0.5 - ((from_orb - RING).abs() - thick) * scale).clamp(0.0, 1.0);
+                            let shade = if style.flowing {
+                                mix(second, first, tail)
+                            } else {
+                                accent
+                            };
+                            pixel.over(
+                                shade,
+                                0.95 * look.busy * ring * tail.powf(1.4) * inside * orb_alpha,
+                            );
+                        }
+                    }
+                    let cover = (0.5 - field * scale).clamp(0.0, 1.0);
+                    if cover > 0.0 {
+                        // One light, brighter toward a core that wanders.
+                        let light = orb.lit(dx, dy);
+                        let body = if style.flowing {
+                            mix(mix(tint, [1.0; 3], 0.5 * light), first, 0.6 * look.check)
+                        } else {
+                            mix(accent, [1.0; 3], 0.3 * light * (1.0 - look.check))
+                        };
+                        pixel.over(body, cover * inside * orb_alpha);
                         if look.check > 0.01 {
                             let stroke = segment(dx, dy, (-4.4, 0.4), (-1.4, 3.3)).min(segment(
                                 dx,
@@ -545,41 +857,8 @@ impl Canvas {
                                 (4.6, -3.3),
                             ));
                             let mark = (0.5 - (stroke - 1.05) * scale).clamp(0.0, 1.0);
-                            pixel.over(style.body, mark * look.check * disc);
-                        }
-                    }
-                } else if inside > 0.0 && style.flowing && from_orb < orb + halo * 3.0 {
-                    if from_orb > orb && level > 0.01 {
-                        let fall = (-(from_orb - orb) / halo).exp();
-                        pixel.over(first, 0.5 * level * fall * inside);
-                    }
-                    let disc = (0.5 - (from_orb - orb) * scale).clamp(0.0, 1.0);
-                    if disc > 0.0 {
-                        let angle = dy.atan2(dx);
-                        let one = 0.5 + 0.5 * (angle - turn).cos();
-                        let two = 0.5 + 0.5 * (angle - turn * 0.7 + 2.1).cos();
-                        let three = 0.5 + 0.5 * (angle + turn * 0.65 + 4.2).cos();
-                        let sum = one + two + three + 0.001;
-                        let mut lobes = [0.0; 3];
-                        for (channel, lobe) in lobes.iter_mut().enumerate() {
-                            *lobe = (first[channel] * one
-                                + second[channel] * two
-                                + third[channel] * three)
-                                / sum;
-                        }
-                        // Lit from its centre, like a bead of light.
-                        let depth = 1.0 - (from_orb / orb).min(1.0);
-                        let lit = mix(lobes, [1.0; 3], 0.5 * depth * depth.sqrt());
-                        pixel.over(mix(lit, first, look.check), disc);
-                        if look.check > 0.01 {
-                            let stroke = segment(dx, dy, (-4.4, 0.4), (-1.4, 3.3)).min(segment(
-                                dx,
-                                dy,
-                                (-1.4, 3.3),
-                                (4.6, -3.3),
-                            ));
-                            let mark = (0.5 - (stroke - 1.05) * scale).clamp(0.0, 1.0);
-                            pixel.over(BODY, mark * look.check * disc);
+                            let ink = if style.flowing { BODY } else { style.body };
+                            pixel.over(ink, mark * look.check * cover * inside);
                         }
                     }
                 }
@@ -665,7 +944,12 @@ impl Canvas {
             }
         }
         self.last = area;
-        previous.union(&area)
+        self.drawn = key.map(|key| (*look, key));
+        if only_orb {
+            region
+        } else {
+            previous.union(&area)
+        }
     }
 
     /// The canvas over a plain backdrop, as packed RGB: what the bar looks
@@ -698,8 +982,13 @@ mod tests {
             palette: Palette::CALM,
             text: 0.0,
             dim: 0.0,
+            life: 0.3,
             check: 0.0,
             busy: 0.0,
+            line: 0.0,
+            ring: 1.0,
+            flinch: 1.0,
+            fade: 0.0,
             choices: 0.0,
             hover: None,
             pressed: None,
@@ -886,22 +1175,66 @@ mod tests {
 
     #[test]
     fn a_ring_turns_around_the_dot_while_gesit_works() {
-        let lit = |canvas: &Canvas| {
+        // The lit pixels around the orb, beyond the reach of its core.
+        let (cx, cy) = (CANVAS_WIDTH / 2.0, CANVAS_HEIGHT - PAD - BAR / 2.0);
+        let lit = |canvas: &Canvas| -> Vec<usize> {
             canvas
                 .bytes
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .filter(|p| p[1] > 150)
-                .count()
+                .enumerate()
+                .filter(|(at, p)| {
+                    let x = (at % canvas.width) as f32 / canvas.scale - cx;
+                    let y = (at / canvas.width) as f32 / canvas.scale - cy;
+                    let from = (x * x + y * y).sqrt();
+                    p[1] > 150 && (RING - 1.5..RING + 1.5).contains(&from)
+                })
+                .map(|(at, _)| at)
+                .collect()
         };
         let mut canvas = Canvas::themed(2.0, Theme::Quiet);
         canvas.draw(&look(), &Drawn::default());
-        let resting = lit(&canvas);
+        let resting = lit(&canvas).len();
         let mut working = look();
         working.busy = 1.0;
         canvas.draw(&working, &Drawn::default());
-        assert!(lit(&canvas) > resting + 40, "{} {resting}", lit(&canvas));
+        let now = lit(&canvas);
+        assert!(now.len() > resting + 40, "{} {resting}", now.len());
+        // A moment later it has moved on around the core.
+        working.life += TURN / 3.0;
+        canvas.draw(&working, &Drawn::default());
+        let later = lit(&canvas);
+        let shared = later.iter().filter(|at| now.contains(at)).count();
+        assert!(shared * 2 < now.len(), "{shared} of {}", now.len());
+    }
+
+    #[test]
+    fn only_the_orb_is_drawn_again_while_nothing_else_moves() {
+        let mut type_ = super::super::text::Typesetter::new();
+        let caption = type_.draw(
+            &super::super::text::Caption::new("Close Chrome"),
+            TEXT_MAX,
+            2.0,
+        );
+        let mut open = look();
+        open.width = TEXT_LEFT + caption.width as f32 / 2.0 + TEXT_RIGHT;
+        open.text = 1.0;
+        for theme in [Theme::Quiet, Theme::Paper] {
+            let mut canvas = Canvas::themed(2.0, theme);
+            let whole = canvas.draw(&open, &caption);
+            let mut later = open;
+            later.life += 0.5;
+            let patch = canvas.draw(&later, &caption);
+            assert!(patch.width * 3 < whole.width, "{theme:?} {patch:?}");
+            // The patch is what a whole frame would have drawn there.
+            let mut fresh = Canvas::themed(2.0, theme);
+            fresh.draw(&later, &caption);
+            assert!(canvas.bytes == fresh.bytes, "{theme:?}");
+            // Anything else that changes draws the whole bar again.
+            later.text = 0.5;
+            assert_eq!(canvas.draw(&later, &caption), whole, "{theme:?}");
+        }
     }
 
     #[test]
@@ -966,6 +1299,53 @@ mod tests {
             .filter(|p| p[0] > 215 && p[1] > 215 && p[2] > 215)
             .count();
         assert!(bright > 50, "{bright}");
+    }
+
+    /// What a frame costs at twice the size, as the bar moves on frame by
+    /// frame. Run with `cargo test frame_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn frame_cost() {
+        let mut type_ = super::super::text::Typesetter::new();
+        let said = type_.draw(
+            &super::super::text::Caption::new("Open the terminal and run apt update"),
+            TEXT_MAX,
+            2.0,
+        );
+        let empty = Drawn::default();
+        let mut open = look();
+        open.width = TEXT_LEFT + said.width as f32 / 2.0 + TEXT_RIGHT;
+        open.text = 1.0;
+        let mut working = look();
+        working.busy = 1.0;
+        let mut loud = look();
+        loud.level = 0.8;
+        let cases: [(&str, Look, &Drawn); 4] = [
+            ("resting", look(), &empty),
+            ("loud", loud, &empty),
+            ("working", working, &empty),
+            ("open", open, &said),
+        ];
+        for theme in Theme::ALL {
+            for (name, base, caption) in &cases {
+                let mut canvas = Canvas::themed(2.0, theme);
+                let mut moving = *base;
+                let frames = 60;
+                let mut pixels = 0;
+                let start = std::time::Instant::now();
+                for frame in 0..frames {
+                    moving.phase = base.phase + frame as f32 * 0.033;
+                    moving.life = base.life + frame as f32 * 0.033;
+                    let area = canvas.draw(&moving, caption);
+                    pixels += area.width * area.height;
+                }
+                let each = start.elapsed().as_secs_f64() * 1e6 / frames as f64;
+                println!(
+                    "{theme:?} {name}: {each:.0} us a frame, {} pixels sent",
+                    pixels / frames
+                );
+            }
+        }
     }
 
     #[test]
