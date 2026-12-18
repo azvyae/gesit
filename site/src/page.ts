@@ -26,6 +26,7 @@ import {
     type Locale,
     media,
     origin,
+    productHunt,
     repo,
     video,
 } from "./site";
@@ -243,6 +244,7 @@ ${top(locale, c, "")}
 <p class="actions"><a class="plain" href="${repo}">${icon("github")}<span>${escapeHtml(c.hero_code)}</span></a>
 <a class="plain" href="#video">${escapeHtml(c.hero_cta_video)}</a></p>
 <p class="small">${escapeHtml(c.hero_note)}</p>
+<p class="ph"><a href="${productHunt}"><img src="/producthunt.svg" alt="${escapeHtml(c.ph_alt)}" width="250" height="54"></a></p>
 </div>
 ${demo("order", c)}
 </section>

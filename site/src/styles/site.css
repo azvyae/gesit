@@ -249,6 +249,18 @@ code {
     display: inline-flex;
     gap: 10px;
 }
+.ph {
+    margin-top: 20px;
+}
+.ph a {
+    display: inline-block;
+    border-radius: 10px;
+}
+.ph img {
+    display: block;
+    width: 216px;
+    height: auto;
+}
 .kofi {
     background: var(--court);
     color: var(--line);
