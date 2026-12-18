@@ -41,11 +41,8 @@ pub(crate) use debug;
 
 mod actions;
 mod agent;
-mod browser_host;
 mod calls;
-mod companion;
 mod config;
-mod connect;
 mod context;
 mod crisp;
 mod crossing;
@@ -100,7 +97,6 @@ mod system_stt;
 mod tray;
 mod update;
 mod voice;
-mod wake;
 mod wishes;
 
 use std::io::{BufRead, IsTerminal, Read, Write};
@@ -188,12 +184,9 @@ Usage:
                             or embeddinggemma-2 (by Google, with llama.cpp);
                             without a name, the one in the settings
   gesit setup --mcp [app]   say how Gesit is registered in your AI app: claude,
-                            codex, opencode, antigravity, t3code, amp, herdr or
-                            other; without a name, in all of them. It only says
-                            it and changes nothing
-  gesit setup --browser chrome|chromium|edge|brave|firefox
-                            let that browser reach Gesit, and say how to load
-                            the browser companion
+                            codex, opencode, antigravity, amp or other; without
+                            a name, in all of them. It only says it and changes
+                            nothing
   gesit mcp                 the server such an app starts, to see and work this
                             computer through Gesit
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
@@ -255,12 +248,8 @@ enum Command {
     SetupEmbedder(Option<embed::Embedder>),
     /// Says how an AI app is told about `gesit mcp`.
     SetupMcp(Option<String>),
-    /// Connects a browser and says how the companion is loaded.
-    SetupBrowser(connect::Browser),
     /// The tools of Gesit for any AI app.
     Mcp,
-    /// What a browser starts for its companion.
-    BrowserHost,
     /// Asks the local router about something said, and does nothing.
     Route(route::RouteState),
     /// Asks the embedder about a recording, and does nothing.
@@ -309,9 +298,6 @@ enum Command {
 }
 
 fn parse_args(args: &[String]) -> Result<Command> {
-    if browser_host::started_by_browser(args) {
-        return Ok(Command::BrowserHost);
-    }
     let Some(command) = args.first() else {
         return Ok(Command::Help);
     };
@@ -427,12 +413,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
             let name = rest[1..].join(" ");
             Ok(Command::SetupMcp((!name.is_empty()).then_some(name)))
         }
-        "setup" if rest.first().is_some_and(|flag| flag == "--browser") => match rest {
-            [_, browser] => Ok(Command::SetupBrowser(connect::Browser::named(browser)?)),
-            _ => bail!("setup --browser takes chrome, chromium, edge, brave or firefox"),
-        },
         "mcp" => Ok(Command::Mcp),
-        "browser-host" => Ok(Command::BrowserHost),
         "route" => {
             let mut state = route::RouteState::default();
             let (mut words, mut sound) = (Vec::new(), None);
@@ -491,7 +472,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
                         engine = Some(stt::Download::Large(config::LargeAsr::QwenOmni))
                     }
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b, --fun-asr, --vibevoice-asr or --qwen3-omni, or --pad, --router, --embedder, --mcp or --browser by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b, --fun-asr, --vibevoice-asr or --qwen3-omni, or --pad, --router, --embedder or --mcp by itself, not \"{other}\""
                     ),
                 }
             }
@@ -1066,10 +1047,8 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::SetupPad => println!("{}", setup::pad_steps()),
         Command::SetupRouter(wanted) => setup::fetch_router(wanted)?,
         Command::SetupEmbedder(embedder) => setup::fetch_embedder(embedder)?,
-        Command::SetupMcp(app) => println!("{}", connect::mcp_steps(app.as_deref())?),
-        Command::SetupBrowser(browser) => println!("{}", connect::set_up_browser(browser)?),
+        Command::SetupMcp(app) => println!("{}", mcp::steps(app.as_deref())),
         Command::Mcp => mcp::serve()?,
-        Command::BrowserHost => browser_host::serve()?,
         Command::Route(state) => route::command(&state)?,
         Command::RouteSound { file, state } => embed::command(std::path::Path::new(&file), state)?,
         Command::CloudEnded => println!("Gesit Cloud has ended: Gesit is free, with your own AI."),
@@ -1357,7 +1336,7 @@ mod tests {
     }
 
     #[test]
-    fn ai_apps_and_browsers_are_connected_by_name() {
+    fn ai_apps_are_told_about_by_name() {
         assert_eq!(
             parse_args(&args("setup --mcp")).unwrap(),
             Command::SetupMcp(None)
@@ -1366,21 +1345,11 @@ mod tests {
             parse_args(&args("setup --mcp claude code")).unwrap(),
             Command::SetupMcp(Some("claude code".into()))
         );
-        assert_eq!(
-            parse_args(&args("setup --browser firefox")).unwrap(),
-            Command::SetupBrowser(connect::Browser::Firefox)
-        );
-        assert!(parse_args(&args("setup --browser")).is_err());
-        assert!(parse_args(&args("setup --browser lynx")).is_err());
         assert_eq!(parse_args(&args("mcp")).unwrap(), Command::Mcp);
-        assert_eq!(
-            parse_args(&args("browser-host")).unwrap(),
-            Command::BrowserHost
-        );
-        assert_eq!(
-            parse_args(&args("chrome-extension://abc/")).unwrap(),
-            Command::BrowserHost
-        );
+        // The browser companion is gone: what an old browser setup starts is
+        // refused, never taken for a request.
+        assert!(parse_args(&args("chrome-extension://abc/")).is_err());
+        assert!(parse_args(&args("browser-host")).is_err());
     }
 
     #[test]

@@ -16,7 +16,8 @@ const SYSTEM: &str = "System";
 const DESKTOP: &str = "Desktop";
 const SCREENS: &str = "Screens";
 const MICROPHONE: &str = "Microphone";
-const BROWSERS: &str = "Browsers with the companion";
+/// A line Gesit wrote while it had a browser companion; it is dropped.
+const GONE: &str = "Browsers with the companion:";
 
 /// What Gesit knows of the computer at the moment. What is empty is not known
 /// now, and what was written of it before stays.
@@ -26,7 +27,6 @@ pub struct Seen {
     pub desktop: String,
     pub screens: Vec<ScreenInfo>,
     pub microphone: String,
-    pub browser: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -57,13 +57,6 @@ impl Device {
         text
     }
 
-    fn get(&self, name: &str) -> Option<&str> {
-        self.lines
-            .iter()
-            .find_map(|line| Some(line.strip_prefix(name)?.strip_prefix(':')?.trim()))
-            .filter(|value| !value.is_empty())
-    }
-
     fn set(&mut self, name: &str, value: &str) {
         let value = one_line(value, MAX_LETTERS - name.len() - 2);
         if value.is_empty() {
@@ -85,17 +78,7 @@ impl Device {
         self.set(DESKTOP, &seen.desktop);
         self.set(SCREENS, &arrangement(&seen.screens));
         self.set(MICROPHONE, &seen.microphone);
-        if let Some(browser) = &seen.browser {
-            let known = self.get(BROWSERS).unwrap_or_default();
-            let mut browsers: Vec<&str> =
-                known.split(", ").filter(|name| !name.is_empty()).collect();
-            let browser = one_line(browser, 40);
-            if !browsers.contains(&browser.as_str()) {
-                browsers.push(&browser);
-            }
-            let browsers = browsers.join(", ");
-            self.set(BROWSERS, &browsers);
-        }
+        self.lines.retain(|line| !line.starts_with(GONE));
     }
 
     /// All of it on one line. Empty when nothing is known.
@@ -159,10 +142,12 @@ mod tests {
             desktop: "GNOME on Wayland".into(),
             screens: vec![screen(1, (0, 0), (1920, 1080))],
             microphone: "Desk Microphone".into(),
-            browser: Some("Chrome".into()),
         });
         assert_eq!(Device::parse(&device.render()), device);
-        let edited = format!("{}- The left hinge is loose\n", device.render());
+        let edited = format!(
+            "{}- Browsers with the companion: Chrome\n- The left hinge is loose\n",
+            device.render()
+        );
         let mut device = Device::parse(&edited);
         device.refresh(&Seen {
             screens: vec![
@@ -170,7 +155,6 @@ mod tests {
                 screen(2, (-1280, 100), (1280, 1024)),
                 screen(3, (100, 1080), (1280, 1024)),
             ],
-            browser: Some("Firefox".into()),
             ..Seen::default()
         });
         assert_eq!(
@@ -180,7 +164,6 @@ mod tests {
                 "Desktop: GNOME on Wayland",
                 "Screens: screen 1 is 1920x1080, screen 2 is 1280x1024 to the left, screen 3 is 1280x1024 below",
                 "Microphone: Desk Microphone",
-                "Browsers with the companion: Chrome, Firefox",
                 "The left hinge is loose",
             ]
         );

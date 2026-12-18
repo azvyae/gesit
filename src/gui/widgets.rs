@@ -226,11 +226,6 @@ impl Group<'_> {
         self.last = now;
     }
 
-    /// The `Ui` the rows are added to, for what is not a row.
-    pub fn ui(&mut self) -> &mut Ui {
-        self.ui
-    }
-
     /// A setting: what it is on the left, its control on the right. The
     /// control is laid out from the right edge, so the first thing added
     /// sits furthest right.
@@ -983,21 +978,6 @@ pub fn tag(ui: &mut Ui, theme: &Theme, dot: Color32, text: &str) {
     ui.painter().galley(at, label, Color32::PLACEHOLDER);
 }
 
-/// A state in a row's control column: a dot and its word.
-pub fn status(ui: &mut Ui, theme: &Theme, dot: Color32, text: &str) {
-    let label = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), body_font(), theme.text);
-    let size = vec2(label.size().x + 16.0, CONTROL_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
-    let middle = rect.center().y;
-    ui.painter()
-        .circle_filled(pos2(rect.left() + 4.0, middle), 4.0, dot);
-    let at = pos2(rect.left() + 16.0, (middle - label.size().y / 2.0).round());
-    ui.painter().galley(at, label, Color32::PLACEHOLDER);
-}
-
 /// A single-line text field.
 pub fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
     ui.add(
@@ -1195,39 +1175,6 @@ pub fn rail_item(ui: &mut Ui, theme: &Theme, selected: bool, text: &str) -> Resp
         focus_ring(ui, theme, rect.shrink(3.0), theme::CONTROL_RADIUS as f32);
     }
     response
-}
-
-/// Content that opens by its height and closes the same way. The height it
-/// had last is kept, so the first opening grows to it.
-pub fn reveal(ui: &mut Ui, id: Id, open: bool, body: impl FnOnce(&mut Ui)) {
-    let how = eased(ui, id, open, 0.16);
-    if how <= 0.0 {
-        return;
-    }
-    let ctx = ui.ctx().clone();
-    let full = ctx.data(|data| data.get_temp::<f32>(id)).unwrap_or(0.0);
-    let width = ui.available_width();
-    let shown = full * how;
-    let top = ui.cursor().min;
-    let room = Rect::from_min_size(top, vec2(width, if how < 1.0 { shown } else { 10_000.0 }));
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .id_salt(id)
-            .max_rect(Rect::from_min_size(top, vec2(width, 10_000.0)))
-            .layout(Layout::top_down(Align::Min)),
-    );
-    child.set_clip_rect(room.intersect(ui.clip_rect()));
-    child.multiply_opacity(how);
-    body(&mut child);
-    let height = child.min_rect().height();
-    if (height - full).abs() > 0.5 {
-        ctx.data_mut(|data| data.insert_temp(id, height));
-        if how < 1.0 {
-            ctx.request_repaint();
-        }
-    }
-    let used = if how < 1.0 { height * how } else { height };
-    ui.allocate_exact_size(vec2(width, used), Sense::hover());
 }
 
 /// A link to another page that states what is in use there: its name above,

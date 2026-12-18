@@ -27,7 +27,6 @@ use crate::config::{
     self, Autonomy, Config, Edge, Engine, Pace, ProviderConfig, QwenSize, Replies, RouterKind,
     Theme as BarTheme,
 };
-use crate::connect::{self, Browser, Link};
 use crate::edit::{self, Change};
 use crate::embed::{self, Embedder};
 use crate::hardware::{self, Machine};
@@ -55,8 +54,6 @@ const GRIP: f32 = 48.0;
 const MARGIN: f32 = 48.0;
 /// How often the window asks Gesit what it is doing.
 const POLL: Duration = Duration::from_millis(500);
-/// How often the Connect page asks which browsers are connected.
-const COMPANIONS: Duration = Duration::from_secs(2);
 /// Gesit starts over this long after the last change, so that several
 /// changes in a row cost one restart.
 const SETTLE: Duration = Duration::from_millis(450);
@@ -211,20 +208,18 @@ enum Page {
     Hearing,
     Memory,
     Model,
-    Connect,
     Safety,
     About,
 }
 
 impl Page {
-    const ALL: [Page; 9] = [
+    const ALL: [Page; 8] = [
         Page::Home,
         Page::General,
         Page::Voice,
         Page::Hearing,
         Page::Memory,
         Page::Model,
-        Page::Connect,
         Page::Safety,
         Page::About,
     ];
@@ -236,7 +231,7 @@ impl Page {
             "Gesit",
             &[Page::General, Page::Voice, Page::Hearing, Page::Memory],
         ),
-        ("AI", &[Page::Model, Page::Connect]),
+        ("AI", &[Page::Model]),
         ("", &[Page::Safety, Page::About]),
     ];
 
@@ -248,25 +243,10 @@ impl Page {
             Page::Hearing => "Assist",
             Page::Memory => "Memory",
             Page::Model => "Model",
-            Page::Connect => "Connect",
             Page::Safety => "Safety",
             Page::About => "About",
         }
     }
-}
-
-/// Why the browser rows have steps at all.
-const WHY_STEPS: &str = "Browsers install an extension by themselves only from their store, so the companion is loaded by hand once, in three steps.";
-
-/// What a press on the Connect page asks for.
-#[derive(Debug, Clone, PartialEq)]
-enum Act {
-    Connect(Browser),
-    /// Show or hide a browser's steps.
-    Steps(Browser, bool),
-    Copy(String),
-    Open(Browser),
-    Show(PathBuf),
 }
 
 /// What can be downloaded from this window.
@@ -324,19 +304,6 @@ struct Shared {
     /// What the last look for updates found, and whether one is under way.
     news: Option<Arc<update::News>>,
     looking: bool,
-    /// The browsers on this computer. None until they were looked for.
-    browsers: Option<Arc<Vec<connect::Here>>>,
-    /// The browsers the running Gesit has, by the names they gave.
-    connected: Vec<String>,
-    /// A page that shows them is open: they are asked for every two seconds.
-    watch: bool,
-    /// Whether Gesit is registered in each AI app that has a command for
-    /// it, by its key. None until they were asked.
-    registered: Option<Arc<BTreeMap<&'static str, connect::Registered>>>,
-    /// The app Gesit is being registered in.
-    registering: Option<&'static str>,
-    /// Why registering failed.
-    register_error: Option<String>,
 }
 
 enum Job {
@@ -350,12 +317,6 @@ enum Job {
     Models(String, ProviderConfig),
     /// Look for newer versions. Sent only when the user presses for it.
     Updates,
-    /// Look which browsers are here and which were set up.
-    Browsers,
-    /// Ask the AI apps whether Gesit is registered in them.
-    Registered,
-    /// Register Gesit in this AI app, with its own command.
-    Register(&'static str),
 }
 
 /// Sends one request to the Gesit in the tray. Unlike the command line,
@@ -383,35 +344,6 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?)
-}
-
-/// Asks the AI apps that have a command for it, or the one named, whether
-/// Gesit is registered in them, all at once.
-fn ask_registered(only: Option<&str>) -> Result<BTreeMap<&'static str, connect::Registered>> {
-    let apps: Vec<connect::App> = connect::known_apps()
-        .into_iter()
-        .filter(|app| app.register.is_some() && only.is_none_or(|key| key == app.key))
-        .collect();
-    runtime()?.block_on(async {
-        let mut asking = tokio::task::JoinSet::new();
-        for app in apps {
-            asking.spawn(async move { (app.key, connect::registered(&app).await) });
-        }
-        let mut found = BTreeMap::new();
-        while let Some(Ok((key, registered))) = asking.join_next().await {
-            found.insert(key, registered);
-        }
-        Ok(found)
-    })
-}
-
-/// Registers Gesit in one AI app, with the app's own command.
-fn register_in(key: &str) -> Result<()> {
-    let app = connect::known_apps()
-        .into_iter()
-        .find(|app| app.key == key)
-        .ok_or_else(|| anyhow!("Gesit does not know {key}"))?;
-    runtime()?.block_on(connect::register(&app))
 }
 
 /// Looks at the AI apps on this computer.
@@ -467,8 +399,6 @@ fn fetch(wanted: Fetch, shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<(
 /// The background thread: carries requests to Gesit and keeps asking what
 /// it is doing, so the window never waits on the socket.
 fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
-    // When the browsers were last asked for.
-    let mut asked = None;
     loop {
         match jobs.recv_timeout(POLL) {
             Ok(Job::Tell(request)) => {
@@ -534,63 +464,13 @@ fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
                     ctx.request_repaint();
                 });
             }
-            Ok(Job::Browsers) => {
-                let (shared, ctx) = (shared.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    let found = connect::browsers_here();
-                    shared.lock().unwrap().browsers = Some(Arc::new(found));
-                    ctx.request_repaint();
-                });
-            }
-            Ok(Job::Registered) => {
-                let (shared, ctx) = (shared.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    let found = ask_registered(None).unwrap_or_default();
-                    shared.lock().unwrap().registered = Some(Arc::new(found));
-                    ctx.request_repaint();
-                });
-            }
-            Ok(Job::Register(key)) => {
-                let (shared, ctx) = (shared.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    let done = register_in(key);
-                    let found = ask_registered(Some(key)).unwrap_or_default();
-                    let mut shared = shared.lock().unwrap();
-                    let mut all = shared.registered.as_deref().cloned().unwrap_or_default();
-                    all.extend(found);
-                    shared.registered = Some(Arc::new(all));
-                    shared.registering = None;
-                    shared.register_error = done.err().map(|e| format!("{e:#}"));
-                    drop(shared);
-                    ctx.request_repaint();
-                });
-            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let state = read_state();
-        let watch = shared.lock().unwrap().watch;
-        let due = asked.is_none_or(|at: Instant| at.elapsed() >= COMPANIONS);
-        let connected = if watch && state.is_some() && due {
-            asked = Some(Instant::now());
-            match tell(&Request::Companions) {
-                Ok(Reply::Done(names)) => Some(names.lines().map(str::to_string).collect()),
-                _ => Some(Vec::new()),
-            }
-        } else if watch && state.is_none() {
-            Some(Vec::new())
-        } else {
-            None
-        };
         let mut shared = shared.lock().unwrap();
         if shared.state != state {
             shared.state = state;
-            ctx.request_repaint();
-        }
-        if let Some(names) = connected
-            && shared.connected != names
-        {
-            shared.connected = names;
             ctx.request_repaint();
         }
     }
@@ -1285,44 +1165,36 @@ struct Pictures {
     asked: bool,
 }
 
-/// One picture: the page, the name of its file, the browser whose steps
-/// are open, and what Gesit is made to seem to be doing.
+/// One picture: the page, the name of its file, and what Gesit is made to
+/// seem to be doing.
 struct Shot {
     page: Page,
     name: String,
-    steps: Option<Browser>,
     activity: Option<&'static str>,
     /// The larger models shown: the Voice page with their panel open, the
     /// Model page with the decision model on this computer open.
     larger: bool,
 }
 
-/// What is pictured: every page, Home once more as if Gesit listened and
-/// as if it asked, and the Connect page with a browser's steps open.
+/// What is pictured: every page, and Home once more as if Gesit listened
+/// and as if it asked.
 fn shots() -> Vec<Shot> {
-    let shot = |page: Page, name: &str, steps, activity| Shot {
+    let shot = |page: Page, name: &str, activity| Shot {
         page,
         name: name.to_string(),
-        steps,
         activity,
         larger: false,
     };
     let mut shots: Vec<Shot> = Page::ALL
         .iter()
-        .map(|page| shot(*page, &page.name().to_lowercase(), None, None))
+        .map(|page| shot(*page, &page.name().to_lowercase(), None))
         .collect();
-    shots.push(shot(Page::Home, "home-listening", None, Some("listening")));
-    shots.push(shot(Page::Home, "home-asking", None, Some("asking")));
-    shots.push(shot(
-        Page::Connect,
-        "connect-open",
-        Some(Browser::Chrome),
-        None,
-    ));
+    shots.push(shot(Page::Home, "home-listening", Some("listening")));
+    shots.push(shot(Page::Home, "home-asking", Some("asking")));
     for (page, name) in [(Page::Voice, "voice-larger"), (Page::Model, "model-larger")] {
         shots.push(Shot {
             larger: true,
-            ..shot(page, name, None, None)
+            ..shot(page, name, None)
         });
     }
     shots
@@ -1337,24 +1209,6 @@ fn pictured_state(activity: &str) -> State {
         question: "Delete the 3 files in Downloads/old-invoices".into(),
         ..State::default()
     }
-}
-
-/// Made-up browsers for the pictures: one waiting, one not connected, one
-/// connected.
-fn pictured_browsers() -> (Vec<connect::Here>, Vec<String>) {
-    let folder = config::data_dir().join("companion");
-    let here = |browser, set_up, flavour| connect::Here {
-        browser,
-        program: None,
-        set_up,
-        folder: folder.join(flavour),
-    };
-    let found = vec![
-        here(Browser::Chrome, true, "chrome"),
-        here(Browser::Edge, false, "chrome"),
-        here(Browser::Firefox, true, "firefox"),
-    ];
-    (found, vec!["Firefox".to_string()])
 }
 
 /// The pixels of a picture of the window, over the grey its rounded corners
@@ -1405,11 +1259,6 @@ struct Window {
     typing: [Typing; 2],
     /// What was copied last, to say so.
     copied: Option<String>,
-    /// The browsers were looked for since the Connect page was opened.
-    asked_browsers: bool,
-    /// When the Connect page last asked which browsers are connected.
-    /// The browser whose steps are shown.
-    steps: Option<Browser>,
     /// For a picture: what Gesit seems to be doing.
     made_up: Option<State>,
     /// The desktop asks for no animation.
@@ -1499,8 +1348,6 @@ impl Window {
             decider: None,
             typing: [Typing::No; 2],
             copied: None,
-            asked_browsers: false,
-            steps: None,
             made_up: None,
             calm: crate::overlay::wants_calm(),
             started: Instant::now(),
@@ -1549,7 +1396,6 @@ impl Window {
             match shots.get(pictures.page) {
                 Some(next) => {
                     self.go(next.page);
-                    self.steps = next.steps;
                     self.made_up = next.activity.map(pictured_state);
                     if next.larger {
                         self.engine = Engine::Large;
@@ -1757,7 +1603,6 @@ impl Window {
         self.notice = None;
         // Opened again: the apps may be other versions by now.
         self.asked_apps = false;
-        self.asked_browsers = self.pictures.is_some();
         self.typing = [Typing::No; 2];
     }
 
@@ -1840,11 +1685,6 @@ impl Window {
         let grab = ui.interact(grip, Id::new("gesit-grip"), Sense::click_and_drag());
         if grab.drag_started_by(PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-        }
-
-        let watch = matches!(self.page, Page::Home | Page::Connect) && self.pictures.is_none();
-        if shared.watch != watch {
-            self.shared.lock().unwrap().watch = watch;
         }
 
         self.rail(ui, rail, shared);
@@ -2023,7 +1863,6 @@ impl Window {
                                 Page::Hearing => self.hearing(ui, &config, shared),
                                 Page::Memory => self.remembered(ui, &config),
                                 Page::Model => self.model(ui, &config, shared),
-                                Page::Connect => self.connect(ui, shared),
                                 Page::Safety => self.safety(ui, &config),
                                 Page::About => self.about(ui, shared),
                             },
@@ -2104,23 +1943,12 @@ impl Window {
                 && matches!(state.activity.as_str(), "listening" | "working" | "asking")
         });
         let microphone = microphone_label(&self.microphones, config.voice.microphone.trim());
-        let browsers = match shared.connected.as_slice() {
-            [] => "None connected".to_string(),
-            [one] => one.clone(),
-            many => format!("{} connected", many.len()),
-        };
         let assist = state.is_some_and(|state| state.mode == Mode::Assist);
         let dot = |on: bool| Some(if on { theme.accent } else { theme.quiet });
         let cells = [
             ("AI", ai, None, Page::Model),
             ("Speech", speech.to_string(), None, Page::Voice),
             ("Microphone", microphone, dot(hearing), Page::Voice),
-            (
-                "Browsers",
-                browsers,
-                dot(!shared.connected.is_empty()),
-                Page::Connect,
-            ),
             (
                 "Assist",
                 if assist { "On" } else { "Off" }.to_string(),
@@ -2745,7 +2573,7 @@ impl Window {
             );
             g.row(
                 "Also read what Claude Code remembers",
-                "Gives it the memory notes Claude Code keeps on this computer, which T3 Code uses too. They go to your model with each request.",
+                "Gives it the memory notes Claude Code keeps on this computer. They go to your model with each request.",
                 |ui| {
                     let mut on = config.shares_memory();
                     let label = "Also read what Claude Code remembers";
@@ -3174,271 +3002,6 @@ impl Window {
                 },
             );
         });
-    }
-
-    /// The browsers and the AI apps that can work with Gesit.
-    fn connect(&mut self, ui: &mut Ui, shared: &Shared) {
-        let theme = self.theme.clone();
-        widgets::page(
-            ui,
-            &theme,
-            "Connect",
-            "Let Gesit work in your browser, and let your AI app work through Gesit.",
-        );
-        if !self.asked_browsers {
-            self.asked_browsers = true;
-            self.send(Job::Browsers);
-            self.send(Job::Registered);
-        }
-        self.browsers(ui, shared);
-        self.other_apps(ui, shared);
-    }
-
-    fn browsers(&mut self, ui: &mut Ui, shared: &Shared) {
-        let theme = self.theme.clone();
-        widgets::section(ui, &theme, "Browsers");
-        ui.add_space(2.0);
-        ui.label(RichText::new(WHY_STEPS).color(theme.quiet));
-        ui.add_space(theme::STEP);
-        let Some(found) = shared.browsers.clone() else {
-            widgets::group(ui, &theme, |g| g.fact("Looking for browsers", "", |_| {}));
-            return;
-        };
-        if found.is_empty() {
-            widgets::group(ui, &theme, |g| {
-                g.fact(
-                    "No browser Gesit can connect was found",
-                    "Gesit works with Chrome, Edge, Brave, Chromium and Firefox.",
-                    |_| {},
-                )
-            });
-            return;
-        }
-        let mut action = None;
-        widgets::group(ui, &theme, |g| {
-            for here in found.iter() {
-                let state = connect::link(here.browser, here.set_up, &shared.connected);
-                let open = self.steps == Some(here.browser);
-                let note = if state == Link::Connected {
-                    ""
-                } else {
-                    state.words()
-                };
-                g.row(here.browser.name(), note, |ui| match state {
-                    Link::Connected => widgets::status(ui, &theme, theme.accent, "Connected"),
-                    Link::Off => {
-                        if widgets::button(ui, &theme, Kind::Primary, "Connect").clicked() {
-                            action = Some(Act::Connect(here.browser));
-                        }
-                    }
-                    Link::Waiting => {
-                        let label = if open {
-                            "Hide the steps"
-                        } else {
-                            "Show the steps"
-                        };
-                        if widgets::button(ui, &theme, Kind::Plain, label).clicked() {
-                            action = Some(Act::Steps(here.browser, !open));
-                        }
-                    }
-                });
-                let shown = open && state != Link::Connected;
-                let id = Id::new(("steps", here.browser.name()));
-                widgets::reveal(g.ui(), id, shown, |ui| {
-                    ui.add_space(4.0);
-                    egui::Frame::new()
-                        .fill(theme.surface)
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(egui::Margin::symmetric(20, 6))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            widgets::group(ui, &theme, |steps| {
-                                if let Some(act) = self.browser_steps(steps, &theme, here) {
-                                    action = Some(act);
-                                }
-                            });
-                        });
-                    ui.add_space(12.0);
-                });
-            }
-        });
-        if let Some(act) = action {
-            self.act(ui, act, &found);
-        }
-    }
-
-    /// The three steps that load the companion in one browser.
-    fn browser_steps(&self, g: &mut Group<'_>, theme: &Theme, here: &connect::Here) -> Option<Act> {
-        let mut action = None;
-        let browser = here.browser;
-        let name = browser.name();
-        let page = browser.extensions_page();
-        let first = if browser.opens_its_page() {
-            format!("Starts {name} with {page}.")
-        } else {
-            format!(
-                "{name} opens its own pages only from its address bar: this starts {name} and copies {page}, paste it there."
-            )
-        };
-        g.row("1. Open the extensions page", &first, |ui| {
-            let copied = self.copied.as_deref() == Some(page);
-            if widgets::button(
-                ui,
-                theme,
-                Kind::Plain,
-                if copied { "Copied" } else { "Copy" },
-            )
-            .clicked()
-            {
-                action = Some(Act::Copy(page.to_string()));
-            }
-            if widgets::button(ui, theme, Kind::Primary, &format!("Open {name}")).clicked() {
-                action = Some(Act::Open(browser));
-            }
-        });
-        let folder = here.folder.display().to_string();
-        let (second, third) = if browser == Browser::Firefox {
-            (
-                "2. Press Load Temporary Add-on and pick manifest.json in this folder",
-                "Firefox keeps an add-on loaded this way until it is closed.",
-            )
-        } else {
-            (
-                "2. Turn on Developer mode, press Load unpacked and pick this folder",
-                "",
-            )
-        };
-        g.row(second, &folder, |ui| {
-            if widgets::button(ui, theme, Kind::Plain, "Show folder").clicked() {
-                action = Some(Act::Show(here.folder.clone()));
-            }
-            let copied = self.copied.as_deref() == Some(folder.as_str());
-            let label = if copied { "Copied" } else { "Copy path" };
-            if widgets::button(ui, theme, Kind::Plain, label).clicked() {
-                action = Some(Act::Copy(folder.clone()));
-            }
-        });
-        g.fact("3. This row says Connected when it worked.", third, |_| {});
-        action
-    }
-
-    fn act(&mut self, ui: &Ui, act: Act, found: &[connect::Here]) {
-        match act {
-            Act::Connect(browser) => match connect::connect(browser) {
-                Ok(_) => {
-                    self.notice = None;
-                    self.steps = Some(browser);
-                    self.send(Job::Browsers);
-                }
-                Err(e) => {
-                    self.notice = Some(format!(
-                        "{} could not be connected. {}",
-                        browser.name(),
-                        sentence(&format!("{e:#}"))
-                    ));
-                }
-            },
-            Act::Steps(browser, open) => self.steps = open.then_some(browser),
-            Act::Copy(text) => {
-                ui.ctx().copy_text(text.clone());
-                self.copied = Some(text);
-            }
-            Act::Open(browser) => {
-                let Some(here) = found.iter().find(|here| here.browser == browser) else {
-                    return;
-                };
-                let page = browser.extensions_page();
-                if !browser.opens_its_page() {
-                    ui.ctx().copy_text(page.to_string());
-                    self.copied = Some(page.to_string());
-                }
-                if let Err(e) = connect::open_extensions(here) {
-                    self.notice = Some(sentence(&format!("{e:#}")));
-                }
-            }
-            Act::Show(folder) => {
-                if let Err(e) = open_path(&folder) {
-                    self.notice = Some(sentence(&format!("{e:#}")));
-                }
-            }
-        }
-    }
-
-    /// How an AI app of the user's own gets to work through Gesit: a button
-    /// that registers it with the app's own command where the app has one
-    /// and is here, the steps otherwise.
-    fn other_apps(&mut self, ui: &mut Ui, shared: &Shared) {
-        let theme = self.theme.clone();
-        widgets::section(ui, &theme, "AI apps");
-        let mut copy = None;
-        let mut register = None;
-        let busy = shared.registering;
-        widgets::group(ui, &theme, |g| {
-            g.fact(
-                "Your AI app thinks, Gesit works the computer",
-                "Register Gesit in the app you already use. It can then see the screen, use your applications and ask you things, and work your browser once it is connected above. Gesit still asks you before anything risky, and has to be open.",
-                |_| {},
-            );
-            if let Some(error) = &shared.register_error {
-                g.fact("Gesit could not be registered", &sentence(error), |_| {});
-            }
-            for app in crate::connect::known_apps() {
-                let known = shared.registered.as_ref().and_then(|all| all.get(app.key));
-                let state = match known {
-                    Some(connect::Registered::Missing) | None => None,
-                    Some(state) => Some(state),
-                };
-                if let (Some(state), Some(_)) = (state, &app.register) {
-                    let note = match state {
-                        connect::Registered::Yes => {
-                            "Gesit is registered here, for all your projects.".to_string()
-                        }
-                        connect::Registered::Unknown(why) if !why.is_empty() => {
-                            format!("Not connected, as far as it says: {}", sentence(why))
-                        }
-                        _ => "Not connected. The button runs the app's own command for it."
-                            .to_string(),
-                    };
-                    g.row(app.name, &note, |ui| match state {
-                        connect::Registered::Yes => {
-                            widgets::status(ui, &theme, theme.accent, "Connected")
-                        }
-                        _ if busy == Some(app.key) => {
-                            widgets::status(ui, &theme, theme.quiet, "Connecting")
-                        }
-                        _ => {
-                            if widgets::button(ui, &theme, Kind::Primary, "Connect").clicked()
-                                && busy.is_none()
-                            {
-                                register = Some(app.key);
-                            }
-                        }
-                    });
-                    continue;
-                }
-                g.command(app.name, app.about, &app.copy, |ui| {
-                    let label = if self.copied.as_deref() == Some(app.key) {
-                        "Copied"
-                    } else {
-                        "Copy"
-                    };
-                    if widgets::button(ui, &theme, Kind::Plain, label).clicked() {
-                        copy = Some((app.key, app.copy.clone()));
-                    }
-                });
-            }
-        });
-        if let Some((key, text)) = copy {
-            ui.ctx().copy_text(text);
-            self.copied = Some(key.to_string());
-        }
-        if let Some(key) = register {
-            let mut shared = self.shared.lock().unwrap();
-            shared.registering = Some(key);
-            shared.register_error = None;
-            drop(shared);
-            self.send(Job::Register(key));
-        }
     }
 
     /// What decides before the user's own AI is asked: nothing, a small model
@@ -4364,12 +3927,6 @@ pub fn run(start_error: Option<String>, pictures: Option<PathBuf>) -> Result<()>
                 // A strong computer that does not exist, so that the larger
                 // models can be pictured on one that cannot run them.
                 window.machine = Machine::pictured();
-                let (found, connected) = pictured_browsers();
-                let mut shared = window.shared.lock().unwrap();
-                shared.browsers = Some(Arc::new(found));
-                shared.connected = connected;
-                drop(shared);
-                window.asked_browsers = true;
                 window.page = shots()[0].page;
             }
             Ok(Box::new(window))

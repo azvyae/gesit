@@ -111,8 +111,6 @@ How to call it: "steps" is a list of actions, each an object as shown below. The
 
 Use your own tools, such as a shell or file editing, only when the request is about files or code and the desktop is the slower way. Never use them to get around an approval that was not given, to take screenshots or to control the mouse and the keyboard.
 
-When you are told that the user's browser is connected, everything in it goes through "browser" actions, never through clicks, typing or keys in its window, and never through your own tools or another browser: Gesit refuses those and says which tool to use.
-
 "#,
     craft!()
 );

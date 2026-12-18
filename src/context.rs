@@ -918,7 +918,7 @@ mod tests {
             "Files Sharing",
             "Visual Studio Code",
             "LibreOffice Writer",
-            "T3 Code",
+            "OBS Studio",
         ]);
         let found = |wanted: &str| find_app(&apps, wanted).map(|app| app.name.as_str());
         assert_eq!(found("discord"), Some("Discord"));
@@ -929,7 +929,7 @@ mod tests {
         assert_eq!(found("vs code"), None);
         assert_eq!(found("visual studio"), Some("Visual Studio Code"));
         assert_eq!(found("writer"), Some("LibreOffice Writer"));
-        assert_eq!(found("t3code"), Some("T3 Code"));
+        assert_eq!(found("obsstudio"), Some("OBS Studio"));
         assert_eq!(found("spotify"), None);
         assert_eq!(found("  "), None);
     }

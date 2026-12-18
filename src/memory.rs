@@ -997,8 +997,8 @@ pub fn index_line(line: &str) -> Option<String> {
     (!plain.is_empty()).then_some(plain)
 }
 
-/// Where Claude Code, and T3 Code which runs on it, keep what they
-/// remember: one folder per project, each with an index.
+/// Where Claude Code keeps what it remembers: one folder per project, each
+/// with an index.
 pub fn shared_dirs() -> Vec<PathBuf> {
     let Ok(projects) = std::fs::read_dir(config::home().join(".claude").join("projects")) else {
         return Vec::new();

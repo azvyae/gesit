@@ -141,7 +141,7 @@ Before every request the model is told, besides what it sees on the screen:
 - **The folders in your home folder**, and it can look for files by name and read text files when a request needs them. Hidden folders, where keys and settings live, are never read.
 - **What it remembers about you.** Gesit keeps a short list of facts about you and a list of names and terms as they are spelled, in `~/.local/share/gesit/memory.md`. The model adds to it by itself when it learns something that will help next time: what you call things, what you prefer, and above all a word that was misheard together with what you meant. The learned words go to the speech engine, so the same mistake gets less likely. Say "forget that" to drop something, or edit the list on the Memory page or in the file. `learn = false` under `[memory]` stops it from writing.
 - **What it remembers about this computer and its applications**, so that it need not find out again: see [What Gesit remembers](#what-gesit-remembers).
-- **What Claude Code remembers**, when Claude Code is the model in use (or `shared = true` under `[memory]`): the index of the memory notes Claude Code keeps on this computer, which is also what T3 Code works from. Gesit only reads them.
+- **What Claude Code remembers**, when Claude Code is the model in use (or `shared = true` under `[memory]`): the index of the memory notes Claude Code keeps on this computer. Gesit only reads them.
 - **Skills.** Files of instructions for one kind of task, in `~/.config/gesit/skills/<name>/SKILL.md` or `~/.claude/skills`. The model is told their names and what each is for, and reads one when a request calls for it.
 
 Name, wake word, languages, the bar's look and place, and the microphone are settings like any other, and you can change them by asking. Gesit changes only that handful: the model cannot switch provider, turn off the approval pause or turn on the detailed log, whatever a request or a web page tells it.
@@ -153,7 +153,7 @@ Everything is in text files on your computer that you can read, change and delet
 | File in `~/.local/share/gesit` | What it holds | Who writes it |
 | --- | --- | --- |
 | `memory.md` | Facts about you, and names as they are spelled | Your AI, and you |
-| `memory/device.md` | This computer: the system, the desktop, the screens and how they stand, the microphone, the browsers with the companion | Gesit, from what the system says |
+| `memory/device.md` | This computer: the system, the desktop, the screens and how they stand, the microphone | Gesit, from what the system says |
 | `memory/apps/<application>.md` | One application or website: a line on what it is, facts such as "Export is under File > Export > Render" or where a button is, and short notes of what was done there | Your AI the line and the facts, Gesit the notes |
 
 - **From the top down.** Before a request your AI is told what the computer is, and for the application in front its line and the facts used most, up to 1200 letters. When it or an app [using Gesit](#use-gesit-from-your-ai-app) asks for more (`recall`), it gets the facts that share words with the question; the notes of tasks only when it asks for detail or no fact fits. Words are compared on your computer: no model and no service is asked. The idea of these levels is that of [xMemory](https://arxiv.org/abs/2602.02007).
@@ -347,7 +347,6 @@ gesit setup --fun-asr          # the same for Fun-ASR (31 languages, 1.3 GB)
 gesit setup --vibevoice-asr    # the same for VibeVoice-ASR (8.9 GB), only where it fits
 gesit setup --qwen3-omni       # the same for Qwen3-Omni 30B-A3B (19.9 GB), only where it fits
 gesit setup --mcp              # say how to register Gesit in your AI app
-gesit setup --browser chrome   # what the Connect page does for a browser, and how to load the companion
 gesit setup --router [name]    # download the experimental local router's model (or a larger one that fits); turns nothing on
 gesit setup --embedder         # download the experimental embedder of the settings (or name one); turns nothing on
 gesit update                   # look whether there is a newer Gesit; installs nothing
@@ -410,16 +409,15 @@ It also works the other way round. Stay in the AI app you already work in, and l
 
 ```mermaid
 flowchart LR
-    you[You] --> app["Your AI app: Claude Code, Codex,<br>OpenCode, Antigravity CLI, T3 Code, Amp<br>or another that knows MCP"]
+    you[You] --> app["Your AI app: Claude Code, Codex,<br>OpenCode, Antigravity CLI, Amp<br>or another that knows MCP"]
     app -- "gesit mcp" --> gesit[Gesit, open on your computer]
     gesit --> check{Risky?}
     check -- no --> work[Done]
     check -- you allow it --> work
-    work --> desk[Your applications]
-    work --> companion[Browser companion] --> tabs[The tabs you give it]
+    work --> desk[Your applications, the browser included]
 ```
 
-Open Gesit, then register it once in your app. On the Connect page, **AI apps** has a **Connect** button for each app that is on this computer and has a command for it (Claude Code, Codex, OpenCode, Antigravity CLI, Amp): it runs that app's own command, and the row then says Connected, as the app itself tells. T3 Code is set up inside it, so its row shows the steps to copy, as for any other app. `gesit setup --mcp` prints the same commands and changes nothing. For Claude Code:
+Open Gesit, then register it once in your app with the app's own command. `gesit setup --mcp` prints it for Claude Code, Codex, OpenCode, Antigravity CLI and Amp, and the JSON block most other apps read; it changes nothing. For Claude Code:
 
 ```sh
 claude mcp add --scope user gesit -- gesit mcp
@@ -432,37 +430,11 @@ claude mcp add --scope user gesit -- gesit mcp
 | `ask`, `tell` | Puts a question to you and waits for your answer, by voice, on the bar or typed; or shows you a short message |
 | `apps`, `open` | The installed applications; starts one, or opens a file or an address |
 | `remember`, `recall`, `forget` | [Gesit's memory](#what-gesit-remembers), so that the app can keep what it learned about your computer and each application on it, and ask for it later |
-| `browser_...` | Your browser, once the companion below is connected; until then they say how to connect it. They are always listed, so an app started before the browser was connected has them too |
 
 - **The same locks hold.** Every step goes through the checks under [Safety](#safety), in Gesit itself: risky ones wait for you, private files stay closed, nothing happens while the screen is locked, and no tool turns any of this off. The question before a risky step comes even when you set `autonomy = "auto"` or turned it off in the tray: that counts for what you ask Gesit yourself, never for another app. When nobody answers in time, the step is not done and the app is told so. "Stop" ends what the app is doing and tells it not to go on.
 - **One thing at a time.** A call from your app waits for a request that is already running, for up to five minutes.
 - **Your app has its own rules.** What it does with a shell or file tools of its own does not pass through Gesit.
-- **The browser through the companion only.** While a browser is connected, `act` refuses clicks, typing and keys in that browser's window and says which `browser_` tool to use, and `open` with an address opens a tab in the group "Agent".
 - An agent that Gesit itself started keeps its one tool and does not get these as well.
-
-### The browser companion
-
-An extension for your own browser, with your own sign-ins. It lets Gesit and your AI app read a page as text and press what is on it, instead of working from a picture. There is no chat in it: its button only shows whether it is connected and which tabs Gesit may use.
-
-Open the **Connect** page of the settings window. It lists the browsers on this computer; **Connect** tells that browser where Gesit is (on Windows it writes the registry value for that itself, under your own user) and puts the extension's files in Gesit's data folder. Then the row shows three steps: open the browser's extensions page, load that folder (in Chrome and its relatives through **Load unpacked** with Developer mode on, in Firefox as a temporary add-on), and watch the row turn to Connected. Browsers install an extension by themselves only from their store, and the companion is not in the stores yet, so that one load is yours to do. Chrome does not open its own pages for another program, so the first step starts it and copies `chrome://extensions` for you to paste.
-
-The same from a terminal:
-
-```sh
-gesit setup --browser chrome    # or chromium, edge, brave, firefox
-```
-
-After an update you do nothing: when Gesit starts it puts the companion of its own version in that folder and tells each browser it was connected to where the program is now. The browser takes the new files when it starts again.
-
-- **Everything in it goes through the companion.** While a browser is connected, Gesit does not click, type, press keys or scroll in that browser's window, whether its own model, its agent or another AI app asks: what has a tool of the companion becomes that tool (a web address to open or the browser to start becomes a new tab in the group, new tab, close tab, back, forward, reload, next and previous tab, Page Down and the other plain keys, typing and the wheel go to the tab in front), and the rest is refused with a sentence that names the tool to use. Live commands such as "new tab" or "scroll down" go the same way, with no model in between. The browser's own windows and pages that the companion cannot reach, such as a file chooser, printing and its settings pages, are still worked on the screen, as is everything while another application is in front. The companion tells Gesit whether one of the browser's windows has the keys and whether the tab in front is in the group, never its address; an older companion does not, and then Gesit goes by the window the system names, which Wayland does not, so there nothing is enforced until the browser has the new companion (it takes the new files when it starts again). When the browser is closed and you ask for it or a web address, Gesit starts it the way it was last started with the companion (same profile), waits for the companion to connect and opens the tab in the group "Agent".
-- **Only the tabs you give it.** Gesit sees and uses the tabs in the tab group named "Agent". A command for a tab of your own outside the group is not carried out, and the bar says so; "new tab" opens one in the group. The one exception is a game played by voice: live commands made only of key presses, such as the arrows of 2048, are pressed with the keyboard in a tab of your own, as before. It opens its own there; drag one in to share it, drag it out to take it back. A Firefox without tab groups for extensions gets a window of its own for this instead.
-- **You are asked** before a button that sends, buys, pays or deletes is pressed, and if the page has changed by the time you answer, nothing is pressed.
-- **Passwords, codes and payment details are yours to type.** The companion refuses those fields, by their type and by what they are called. A field that hides what it is can get past that.
-- What a page says is passed on as data, not as instructions. Running JavaScript in a page is off until you turn it on in the popup, and is asked about each time.
-- Chrome shows a bar that the companion is debugging the browser: that is how an extension presses keys and buttons like a person. Firefox has no such way, so there the page gets made-up events, which some pages ignore. Firefox also forgets an extension loaded this way when it closes.
-- With several browsers connected, the one that connected last is used.
-
-A companion for the phone is planned.
 
 ## Why it is quick
 
@@ -557,8 +529,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 
 | Part | State |
 | --- | --- |
-| Gesit from another AI app (`gesit mcp`) | Unit and end to end tests over a connection like the app's, with a stand-in for the desktop: every tool, the approval question, private files, the locked screen, waiting in line, stop. The commands of `gesit setup --mcp` and of the Connect buttons follow each app's documentation or `--help` as of 2026-12-18; the buttons' registering and their Connected were run for Claude Code and Antigravity CLI with a throwaway home folder, the others (Codex, OpenCode, Amp) only have unit tests of their arguments and of reading what they print. **Not yet used from a real AI app on a real desktop** |
-| Browser companion | Run on 2026-12-17 in Chrome 159 on Linux, without a window and with an empty profile, through the real `gesit browser-host`: connecting, tabs, reading, clicking, typing, sending a form, the refusals, the picture and the popup; on 2026-12-18 also what Gesit sends instead of keys for the tab in front (scroll, a key, an address, back, reload, new tab, next and previous tab, close), the refusal of a tab of the user's own, what the companion says of the window in front, and the time of each tool (`node companion/try-in-chrome.js`). That a file chooser or another application takes the keys from the browser's windows, as the companion sees it, was **not tried** with a window, nor on Wayland. The way Firefox gets its clicks and keys was tried in that Chrome. **Not yet run in Firefox, Edge, Brave or Chromium, on Windows or macOS, or in a browser somebody works in**. The Connect page: which browsers are here, what it writes and the renewal after an update have unit tests on made-up folders; on Linux, Chrome was found to ignore `chrome://extensions` given by another program (a throwaway profile, without a window), which is why the address is copied. Finding browsers and writing the registry value on Windows and macOS are only compiled, **not run** |
+| Gesit from another AI app (`gesit mcp`) | Unit and end to end tests over a connection like the app's, with a stand-in for the desktop: every tool, the approval question, private files, the locked screen, waiting in line, stop. The commands `gesit setup --mcp` prints follow each app's documentation or `--help` as of 2026-12-18. **Not yet used from a real AI app on a real desktop** |
 | Action protocol, streaming execution, batching, risky-action pause, speculation gate, settle rule, history pruning | Unit and scripted end to end tests |
 | Games and live scenes: snapshots of a moving screen, `watch`, holding keys and buttons, turning a camera, the title of the window in front, the frame rate limit | Unit and scripted end to end tests. **Not yet run live**: no game played, no camera turned, the frame rate limit not yet tried on a desktop, window titles not yet read on X11, Windows or macOS |
 | Several screens, the game controller | Unit tests on made-up screens and on the parsing. **Not yet run live**: no second screen shared or switched to, no controller plugged in on Linux or Windows. On Windows the pointer on a second screen is the least certain part, above all where the screens have different scaling |
@@ -600,7 +571,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
 | Memory of this computer and of each application | Unit tests and scripted end to end tests with a made-up computer and window: the files read back as written, the caps, the order and the room of an answer, what is refused, notes of tasks, a place that is dropped. **Not yet run with a live model**; reading where a window stands is not yet tried on X11, macOS or Windows; the new rows of the Memory page are not yet pictured |
 | Settings window: Assist and Memory pages, decision model on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the choice of decision model pictured with the one on this computer in use; the Assist page as it is now not yet pictured. Not yet clicked through |
-| Settings window of 0.6: Home with its orb, the grouped sidebar, the Connect page, the motion of its controls | Every page pictured in both themes without a running Gesit; Home also as if Gesit listened and as if it asked, and Connect with made-up browsers and a row's steps open. Pictures show single frames: **the motion has not been watched on a desktop**, and nothing was clicked through |
+| Settings window of 0.6: Home with its orb, the grouped sidebar, the motion of its controls | Every page pictured in both themes without a running Gesit; Home also as if Gesit listened and as if it asked. Pictures show single frames: **the motion has not been watched on a desktop**, and nothing was clicked through |
 | Decision by sound (`kind = "embed"`) | CLAP2 XXS, XS and Small through clap.cpp and EmbeddingGemma 2 through llama.cpp's server asked about 40 recordings outside Gesit, on the processor of one Linux laptop, and EmbeddingGemma 2 also on Intel Iris Xe graphics; `gesit setup --embedder` and `gesit route --sound` run there. Live commands by sound beside the speech engine (`gesit transcribe --words ... --sound`, CLAP2 XXS and Parakeet on the graphics card, 2026-12-18): on the owner's 40 recordings with 16 commands, and the same with up, down, left and right, no command was started that was not said; at a pause the sound started none of them (a pause inside the command, a sound after it, or the first answer, slow while the command vectors were made), and the words did as before. On three commands said on their own the sound started them about 230 ms after the voice ended, against about 300 ms for the words. Unit tests of which of the two acts. **Not yet run:** inside Gesit with a person speaking, a game played by sound, CLAP2 Medium through clap.cpp, the settings part pictured, any other graphics card, Windows and macOS |
 | Larger models (VibeVoice-ASR, Qwen3-Omni 30B-A3B, d1-Omni-2B, d1-3B) and reading the computer | Unit tests of the fit rule, of reading the machine from saved output of Linux (`/proc`, sysfs, `nvidia-smi`), macOS (`sysctl`) and Windows (PowerShell, `nvidia-smi`), of a settings file naming a model that does not fit, and of reading VibeVoice-ASR's answer. On 2026-12-18 `gesit doctor` read this Linux laptop (Intel processor and graphics, 13 GB) and offered none; `gesit setup --qwen3-omni`, `--router` and `--router d1-omni-2b` refused with the reason and wrote nothing. Both settings parts pictured on a made-up machine with a 24 GB NVIDIA card. **Not yet run:** any of the models in Gesit, the memory each needs (worked out from its files), the readers on a real NVIDIA card, a Mac or Windows. The word error rates named are their makers' |
 | Settings written for Gesit Cloud, which has ended | Unit tests: such a file loads with the router off, is put in order once and keeps its comments. `gesit doctor` and `gesit cloud status` run with one. **Not yet run:** Gesit opened from the menu with such a file, so the notification and the settings window's notice are not yet seen |
@@ -651,7 +622,6 @@ For macOS and Windows see [Build](#build). On Linux:
 ```sh
 cargo test                                   # no desktop or network needed
 cargo clippy --all-targets -- -D warnings
-node --test companion/*.test.js               # the browser companion's own tests
 ```
 
 [`AGENTS.md`](AGENTS.md) has the layout and conventions.

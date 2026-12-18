@@ -635,7 +635,7 @@ impl Default for Hearing {
 pub struct Remembering {
     /// Let the model write down what it learns about the user.
     pub learn: bool,
-    /// Also read what Claude Code, and T3 Code on top of it, remember.
+    /// Also read what Claude Code remembers.
     /// Left out: only when Claude Code is the provider, since then nothing
     /// goes to anyone who does not have it already.
     pub shared: Option<bool>,

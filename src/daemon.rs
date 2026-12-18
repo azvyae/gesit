@@ -65,8 +65,6 @@ const MOST_WAITING: usize = 3;
 const CALL_WAIT: Duration = Duration::from_secs(300);
 /// How long until it looks again whether that is over, unless it is told.
 const CALL_AGAIN: Duration = Duration::from_millis(500);
-/// The longest answer taken from a browser: a picture of a page.
-const BROWSER_ROOM: u64 = 32 << 20;
 
 /// What became of something that was said, for the log. Never the words.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -542,13 +540,6 @@ pub async fn run() -> Result<()> {
     if debug {
         log!("debug logging is on: what is heard and done is written here");
     }
-    // A browser that was connected before gets the companion of this
-    // version, and the path of this program.
-    tokio::task::spawn_blocking(|| {
-        for line in crate::connect::refresh() {
-            log!("{line}");
-        }
-    });
     let http = http_client()?;
     let provider = Provider::new(config.active_provider(), http.clone())?;
     log!("provider: {}", provider.label());
@@ -581,7 +572,6 @@ pub async fn run() -> Result<()> {
         pending_confirm: Mutex::new(None),
         pending_answer: Mutex::new(None),
         caller: Default::default(),
-        companions: Default::default(),
         #[cfg(test)]
         pretend: Default::default(),
         task_seq: AtomicU64::new(0),
@@ -2367,42 +2357,6 @@ impl Daemon {
         answered
     }
 
-    /// Serves a browser's companion for as long as it is connected.
-    async fn serve_browser(
-        &self,
-        browser: &str,
-        mut read: impl tokio::io::AsyncBufRead + Unpin,
-        mut write: impl AsyncWriteExt + Unpin,
-    ) {
-        let (connected, mut calls) = self.ctx.companions.connect(browser);
-        log!("a browser is connected");
-        self.write_device();
-        let sending = async {
-            while let Some(mut call) = calls.recv().await {
-                call.push('\n');
-                if write.write_all(call.as_bytes()).await.is_err() {
-                    return;
-                }
-            }
-        };
-        let hearing = async {
-            let mut line = String::new();
-            loop {
-                line.clear();
-                let got = (&mut read).take(BROWSER_ROOM).read_line(&mut line).await;
-                if !matches!(got, Ok(length) if length > 0 && line.ends_with('\n')) {
-                    return;
-                }
-                connected.heard(&line);
-            }
-        };
-        tokio::select! {
-            _ = sending => {}
-            _ = hearing => {}
-        }
-        log!("a browser is gone");
-    }
-
     /// Starts over with the config as it is now, if a change asked for
     /// that. A meeting is not cut short for it: then it waits for the
     /// meeting's end. True when it does start over.
@@ -3836,11 +3790,6 @@ impl Daemon {
                     Err(e) => Reply::Error(format!("{e:#}")),
                 }
             }
-            Request::Companions => Reply::Done(self.ctx.companions.browsers().join("\n")),
-            Request::Companion { browser } => {
-                self.serve_browser(&browser, read, write).await;
-                return;
-            }
             Request::Quit => {
                 self.quit.notify_one();
                 Reply::Done("stopping".into())
@@ -4301,12 +4250,11 @@ mod tests {
     }
 }
 
-/// What AI apps and browsers ask of Gesit, over a connection like theirs.
+/// What AI apps ask of Gesit, over a connection like theirs.
 #[cfg(all(test, unix))]
 mod app_tests {
     use super::*;
     use crate::agent::tests::{Rig, rig};
-    use crate::companion::tests::browse;
     use crate::config::Autonomy;
     use crate::hands::Seen;
     use serde_json::{Value, json};
@@ -4515,7 +4463,6 @@ mod app_tests {
             ("screen", json!({})),
             ("act", json!({"steps": [{"do": "key", "keys": "a"}]})),
             ("recall", json!({})),
-            ("browser_tabs_list", json!({})),
         ] {
             let e = call(&daemon, name, arguments).await.unwrap_err();
             assert!(e.contains("locked"), "{name}: {e}");
@@ -4627,96 +4574,5 @@ mod app_tests {
         call(&daemon, "tell", json!({"text": "Done with it"}))
             .await
             .unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_browser_comes_is_used_and_goes() {
-        let (_rig, daemon) = gesit("browser");
-        let open = async || match ask(&daemon, Request::Companions).await {
-            Reply::Done(name) => name,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(open().await, "");
-        let e = call(&daemon, "browser_tabs_list", json!({}))
-            .await
-            .unwrap_err();
-        assert!(e.contains("no browser is connected"), "{e}");
-
-        let hello = Request::Companion {
-            browser: "Chrome".into(),
-        };
-        let stream = connection(&daemon, &hello).await;
-        until(|| daemon.ctx.companions.browser().is_some()).await;
-        assert_eq!(open().await, "Chrome");
-        let page = tokio::spawn(async move {
-            let (read, mut write) = stream.into_split();
-            let mut lines = BufReader::new(read).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let sent: Value = serde_json::from_str(&line).unwrap();
-                if sent["type"] != "tool" {
-                    continue;
-                }
-                let answer =
-                    json!({"type": "result", "id": sent["id"], "ok": true, "text": "42  Example"});
-                write
-                    .write_all(format!("{answer}\n").as_bytes())
-                    .await
-                    .unwrap();
-            }
-        });
-        let seen = call(&daemon, "browser_tabs_list", json!({})).await.unwrap();
-        assert_eq!(seen.text, "42  Example");
-        page.abort();
-        until(|| daemon.ctx.companions.browser().is_none()).await;
-        assert_eq!(open().await, "");
-    }
-
-    #[tokio::test]
-    async fn pressing_what_buys_in_a_page_is_asked_about() {
-        presses_pay_now("buys", Autonomy::Ask).await;
-        presses_pay_now("buys-auto", Autonomy::Auto).await;
-    }
-
-    async fn presses_pay_now(name: &str, autonomy: Autonomy) {
-        let (_rig, daemon) = gesit_that(name, autonomy);
-        let pressed = Arc::new(Mutex::new(Vec::new()));
-        let (_connected, calls) = daemon.ctx.companions.connect("Chrome");
-        let page = {
-            let pressed = pressed.clone();
-            move |tool: &str, args: &Value| {
-                if tool == "describe" {
-                    let target = json!({"label": "Pay now", "kind": "button", "submits": true, "site": "shop.example", "mark": "m1"});
-                    return Ok(target.to_string());
-                }
-                pressed.lock().unwrap().push(args.clone());
-                Ok("Clicked".to_string())
-            }
-        };
-        let click = || call(&daemon, "browser_click", json!({"ref": "r1"}));
-        let work = async {
-            let (seen, ()) = tokio::join!(click(), async {
-                until(|| confirming(&daemon)).await;
-                daemon.answer(false);
-            });
-            assert!(seen.unwrap_err().contains("did not approve"));
-            let form = json!({"ref": "r2", "text": "50", "submit": true});
-            let sent = refused(&daemon, "browser_type", form).await;
-            assert!(sent.unwrap_err().contains("did not approve"));
-            assert!(pressed.lock().unwrap().is_empty());
-            let (seen, ()) = tokio::join!(click(), async {
-                until(|| confirming(&daemon)).await;
-                daemon.answer(true);
-            });
-            assert_eq!(seen.unwrap().text, "Clicked");
-            // With what was asked about, for the page to compare.
-            assert_eq!(
-                *pressed.lock().unwrap(),
-                [json!({"ref": "r1", "mark": "m1"})]
-            );
-        };
-        tokio::select! {
-            () = work => {}
-            () = browse(&daemon.ctx.companions, calls, page) => panic!("the browser went"),
-        }
     }
 }

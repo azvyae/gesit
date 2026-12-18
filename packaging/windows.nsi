@@ -1,6 +1,6 @@
 ; The Windows installer, for the current user: no administrator needed.
-; Built by windows.sh, which passes VERSION, PROGRAM, COMPANION,
-; ICON and OUT.
+; Built by windows.sh, which passes VERSION, PROGRAM, ICON and
+; OUT.
 Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
@@ -45,8 +45,8 @@ FunctionEnd
 
 Section
     !insertmacro StopGesit
-    SetOutPath "$INSTDIR\companion"
-    File /r "${COMPANION}"
+    ; The browser companion of Gesit 0.6 and before is gone.
+    RMDir /r "$INSTDIR\companion"
     SetOutPath "$INSTDIR"
     File "/oname=gesit.exe" "${PROGRAM}"
     WriteUninstaller "$INSTDIR\uninstall.exe"

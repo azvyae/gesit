@@ -235,9 +235,9 @@ learn = true           # let it write down what helps next time: your name,
                        # what you prefer, words it misheard, how an
                        # application is used and what was done there. Never
                        # passwords
-# Also give it the memory notes Claude Code keeps on this computer, which
-# T3 Code uses too. Unset: yes when the provider is Claude Code, which
-# reads them anyway; no for every other model.
+# Also give it the memory notes Claude Code keeps on this computer. Unset: yes
+# when the provider is Claude Code, which reads them anyway; no for every
+# other model.
 # shared = true
 
 # A quick decision before your AI is asked: one of the commands at hand is done

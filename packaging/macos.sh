@@ -15,8 +15,6 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/gesit.iconset" o
 
 install -m 755 target/release/gesit "$app/Contents/MacOS/gesit"
 install -m 644 LICENSE "$app/Contents/Resources/LICENSE"
-mkdir -p "$app/Contents/Resources/companion"
-cp -R companion/browser "$app/Contents/Resources/companion/"
 sed "s/@VERSION@/$version/g" packaging/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 

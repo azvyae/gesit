@@ -429,13 +429,6 @@ pub fn step(action: &Action, picture: (u32, u32)) -> Option<String> {
         Action::Open { app: Some(app), .. } => format!("opened {}", shorten(app.trim(), 60)),
         Action::Open { url: Some(url), .. } => format!("opened {}", site(url)?),
         Action::Open { .. } => "opened a file".into(),
-        Action::Browser { tool, args } => match tool.as_str() {
-            "tab_open" | "navigate" => format!("opened {}", site(args["url"].as_str()?)?),
-            "click" => "clicked in the page".into(),
-            "type" => "typed text in the page".into(),
-            "press_key" => "pressed a key in the page".into(),
-            _ => return None,
-        },
         _ => return None,
     })
 }
@@ -813,10 +806,6 @@ mod tests {
         assert_eq!(
             words(r#"{"do":"open","path":"~/Secret plan.pdf"}"#).unwrap(),
             "opened a file"
-        );
-        assert_eq!(
-            words(r#"{"do":"browser","tool":"type","args":{"text":"hunter2"}}"#).unwrap(),
-            "typed text in the page"
         );
         assert_eq!(words(r#"{"do":"say","text":"hello"}"#), None);
     }
