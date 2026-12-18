@@ -199,7 +199,10 @@ Usage:
                             so and installs nothing. Gesit never looks by itself
   gesit transcribe <file.wav>   hear a 16 kHz mono WAV as the microphone would be
                             heard, and print each request with its timing;
-                            --words up,down looks for live commands instead;
+                            --words up,down looks for live commands instead,
+                            and --sound has the embedder of the settings hear
+                            each stretch beside the speech engine, as Gesit
+                            does: which of the two acted, and when;
                             --detector level|neural and --smart-turn try the
                             two models of the voice settings on it
   gesit route \"<text>\" [--app <title>] [--commands a,b,c]
@@ -285,6 +288,8 @@ enum Command {
         detector: Option<config::Detector>,
         /// Also when the settings have it off.
         smart_turn: bool,
+        /// With `words`: the embedder hears each stretch as well.
+        sound: bool,
     },
     Send {
         request: Request,
@@ -477,7 +482,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
         "transcribe" => {
             let mut rest = rest.iter();
             let file = rest.next().context("transcribe needs a WAV file")?.clone();
-            let (mut words, mut detector, mut smart_turn) = (None, None, false);
+            let (mut words, mut detector, mut smart_turn, mut sound) = (None, None, false, false);
             while let Some(flag) = rest.next() {
                 match flag.as_str() {
                     "--words" => {
@@ -495,17 +500,22 @@ fn parse_args(args: &[String]) -> Result<Command> {
                         });
                     }
                     "--smart-turn" => smart_turn = true,
+                    "--sound" => sound = true,
                     other => bail!("transcribe does not know \"{other}\""),
                 }
             }
             if words.is_some() && (detector.is_some() || smart_turn) {
                 bail!("--words goes by itself: live commands have their own pauses");
             }
+            if sound && words.is_none() {
+                bail!("--sound goes with --words: the embedder only names live commands");
+            }
             Ok(Command::Transcribe {
                 file,
                 words,
                 detector,
                 smart_turn,
+                sound,
             })
         }
         "screens" => match rest {
@@ -621,10 +631,12 @@ fn transcribe(
     words: Option<&str>,
     detector: Option<config::Detector>,
     smart_turn: bool,
+    sound: bool,
 ) -> Result<()> {
     use voice::{SAMPLE_RATE, Vad};
 
     let config = config::Config::load()?;
+    let router = config.router.clone();
     let fast = config.voice.pace == config::Pace::Fast;
     let mut voice = config.voice;
     voice.detector = detector.unwrap_or(voice.detector);
@@ -635,7 +647,7 @@ fn transcribe(
     // Smart Turn has more of it waited for.
     samples.resize(samples.len() + 4 * SAMPLE_RATE as usize, 0);
     if let Some(words) = words {
-        return live_words(&voice, &samples, words);
+        return live_words(&voice, &samples, words, sound.then_some(&router));
     }
     let mut vad = Vad::new(&voice);
     if fast {
@@ -715,8 +727,17 @@ fn transcribe(
 }
 
 /// The same for live commands: prints each word that would have been acted
-/// on, when it was said and how long it took to make out.
-fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()> {
+/// on, when it was said and how long it took to make out. With `router`, the
+/// embedder hears each stretch beside the speech engine, as in Gesit: at a
+/// pause the one that names a command first acts, the embedder only on a
+/// stretch as short as one command (`Live::by_sound`); at the end of what
+/// was said, what is left goes both ways again, without that limit.
+fn live_words(
+    voice: &config::Voice,
+    samples: &[i16],
+    words: &str,
+    router: Option<&config::Routing>,
+) -> Result<()> {
     use live::{Does, Live, Said};
     use voice::{FRAME, Manner, SAMPLE_RATE, Vad, VadEvent};
 
@@ -726,46 +747,181 @@ fn live_words(voice: &config::Voice, samples: &[i16], words: &str) -> Result<()>
         .collect();
     let live = Live::new(&words)?;
     tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
+        .worker_threads(2)
         .enable_all()
         .build()?
         .block_on(async {
             let http = providers::http_client()?;
             let engine = stt::Stt::open(voice, &http, false, |_, _| {}).await?;
             eprintln!("speech to text: {}", engine.label());
+            let embed = match router {
+                Some(router) => Some((embed::Embed::open(router, &http, None).await?, router)),
+                None => None,
+            };
             let mut vad = Vad::new(voice);
             vad.set_manner(Manner::Words);
-            for frame in samples.as_chunks::<FRAME>().0 {
-                let Some(VadEvent::Paused(audio)) = vad.feed(frame) else {
-                    continue;
+            let frames = samples.as_chunks::<FRAME>().0;
+            // A pause since the start or the last cut was no command
+            // (`Takes::went_on`'s neighbour, `paused_in_it`).
+            let mut paused_in_it = false;
+            for (at_frame, frame) in frames.iter().enumerate() {
+                let event = vad.feed(frame);
+                if matches!(
+                    event,
+                    Some(VadEvent::Started | VadEvent::Ended { .. } | VadEvent::Dropped)
+                ) {
+                    paused_in_it = false;
+                }
+                let (audio, pause) = match event {
+                    Some(VadEvent::Paused(audio)) => (audio, true),
+                    Some(VadEvent::Ended { audio, .. }) if embed.is_some() => (audio, false),
+                    _ => continue,
                 };
                 let clip = vad.clip(audio);
                 let voiced = clip.voiced_ms();
-                let at =
-                    clip.voiced.last().copied().unwrap_or(clip.end) as f64 / SAMPLE_RATE as f64;
+                let last = clip.voiced.last().copied().unwrap_or(clip.end);
+                let at = last as f64 / SAMPLE_RATE as f64;
+                // How long the silence was waited for before anything began.
+                let waited = (clip.end - last) * 1000 / u64::from(SAMPLE_RATE);
                 let started = Instant::now();
-                let (text, again) = live::transcript(&live, voiced, |words| {
-                    let (engine, audio) = (&engine, clip.audio.clone());
-                    async move { engine.transcribe(voice, audio, words.as_deref()).await }
-                })
-                .await?;
+                let by_words = async {
+                    let ask = |words: Option<String>| {
+                        let (engine, audio) = (&engine, clip.audio.clone());
+                        async move { engine.transcribe(voice, audio, words.as_deref()).await }
+                    };
+                    // At the end it is heard as any sentence is.
+                    let made = if pause {
+                        live::transcript(&live, voiced, ask).await
+                    } else {
+                        ask(None).await.map(|text| (text, None))
+                    };
+                    (made, started.elapsed().as_millis())
+                };
+                let by_sound = async {
+                    let (embed, router) = embed.as_ref()?;
+                    let state = route::RouteState {
+                        commands: live.words(),
+                        audio: Some(route::recording(&clip.audio)),
+                        ..route::RouteState::default()
+                    };
+                    let limit = Duration::from_millis(router.timeout_ms);
+                    let scores = tokio::time::timeout(limit, embed.scores(&state)).await;
+                    let ms = started.elapsed().as_millis();
+                    Some(match scores {
+                        Ok(Ok(Some(scores))) => {
+                            let decision = embed::matched(&scores.ranked, scores.limits);
+                            (Some((decision, scores.ranked)), ms)
+                        }
+                        Ok(Ok(None)) => (None, ms),
+                        Ok(Err(e)) => {
+                            eprintln!("the embedder failed: {e:#}");
+                            (None, ms)
+                        }
+                        Err(_) => (None, ms),
+                    })
+                };
+                let ((made, words_ms), sound) = tokio::join!(by_words, by_sound);
+                let (text, again) = made?;
                 if let Some(heard) = again {
                     println!("{at:.2} {heard} words, asked again without the expected ones");
                 }
-                let took = started.elapsed().as_millis();
-                match live.read(&text, voiced) {
-                    Some(Said::Commands(hits)) => {
-                        vad.consume(clip.end);
-                        let hits: Vec<String> = hits.into_iter().map(|(word, _)| word).collect();
-                        println!("{at:.2} {} ({took} ms)", hits.join(" "));
+                let said = live.read(&text, voiced);
+                let Some((decided, sound_ms)) = sound else {
+                    match said {
+                        Some(Said::Commands(hits)) => {
+                            vad.consume(clip.end);
+                            let hits: Vec<String> =
+                                hits.into_iter().map(|(word, _)| word).collect();
+                            println!("{at:.2} {} ({words_ms} ms)", hits.join(" "));
+                        }
+                        Some(Said::Stop) => println!("{at:.2} stop ({words_ms} ms)"),
+                        Some(Said::TooMany) => {
+                            vad.consume(clip.end);
+                            println!("{at:.2} - too many words, none taken ({words_ms} ms)");
+                        }
+                        None => println!("{at:.2} - heard \"{text}\" ({words_ms} ms)"),
                     }
-                    Some(Said::Stop) => println!("{at:.2} stop ({took} ms)"),
-                    Some(Said::TooMany) => {
-                        vad.consume(clip.end);
-                        println!("{at:.2} - too many words, none taken ({took} ms)");
+                    continue;
+                };
+                // What each of the two would carry out.
+                let named = decided.as_ref().and_then(|(decision, _)| match &decision.route {
+                    route::Route::Direct(command) => Some(command.clone()),
+                    _ => None,
+                });
+                let from_sound = named.as_deref().and_then(|command| {
+                    if pause {
+                        live.by_sound(command, voiced).map(|(word, _)| word)
+                    } else {
+                        Some(command.to_string())
                     }
-                    None => println!("{at:.2} - heard \"{text}\" ({took} ms)"),
+                });
+                let from_words = match &said {
+                    Some(Said::Commands(hits)) => Some(
+                        hits.iter()
+                            .map(|(word, _)| word.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    ),
+                    _ => None,
+                };
+                // The user went on speaking before the embedder answered:
+                // Gesit leaves the stretch to its words then (`Takes::went_on`).
+                let mut ahead = vad.clone();
+                let went_on = pause
+                    && frames[at_frame + 1..]
+                        .iter()
+                        .take((sound_ms / 20) as usize)
+                        .any(|frame| matches!(ahead.feed(frame), Some(VadEvent::Resumed)));
+                let unbroken = !paused_in_it;
+                let from_sound = from_sound.filter(|_| !went_on && unbroken);
+                let sound_first = sound_ms < words_ms;
+                let (acted, road, ms) = match (from_sound, from_words) {
+                    (Some(word), _) if sound_first => (Some(word), "by sound", sound_ms),
+                    (_, Some(words)) => (Some(words), "by words", words_ms),
+                    (Some(word), None) if !pause => (Some(word), "by sound", sound_ms),
+                    _ => (None, "", 0),
+                };
+                if acted.is_some() || matches!(said, Some(Said::TooMany)) {
+                    vad.consume(clip.end);
+                    paused_in_it = false;
+                } else if pause {
+                    paused_in_it = true;
                 }
+                let when = if pause { "pause" } else { "end" };
+                let outcome = match &acted {
+                    Some(word) => format!(
+                        "{word} {road}, {} ms after the voice",
+                        u128::from(waited) + ms
+                    ),
+                    None => "-".to_string(),
+                };
+                let heard_by_sound = match &decided {
+                    Some((decision, ranked)) => {
+                        let best = ranked.first().map_or("", |(command, _)| command.as_str());
+                        let what = match &named {
+                            Some(command) if pause && live.by_sound(command, voiced).is_none() => {
+                                format!("direct \"{command}\", too long for one command")
+                            }
+                            Some(command) if pause && !unbroken => {
+                                format!("direct \"{command}\", but with a pause in it")
+                            }
+                            Some(command) if went_on => {
+                                format!("direct \"{command}\", but the voice went on")
+                            }
+                            Some(command) => format!("direct \"{command}\""),
+                            None => format!("think (nearest \"{best}\")"),
+                        };
+                        let ahead = match ranked.get(..2) {
+                            Some([(_, first), (_, second)]) => first - second,
+                            _ => 0.0,
+                        };
+                        format!("{what} {:.2}, {ahead:.3} ahead", decision.confidence)
+                    }
+                    None => "nothing".to_string(),
+                };
+                println!(
+                    "{at:.2} {when} {voiced} ms voiced: {outcome} | sound {sound_ms} ms: {heard_by_sound} | words {words_ms} ms: \"{text}\""
+                );
             }
             Ok(())
         })
@@ -917,7 +1073,8 @@ fn run(command: Command) -> Result<ExitCode> {
             words,
             detector,
             smart_turn,
-        } => transcribe(&file, words.as_deref(), detector, smart_turn)?,
+            sound,
+        } => transcribe(&file, words.as_deref(), detector, smart_turn, sound)?,
         Command::Hands { token } => hands::serve(&token)?,
         Command::Doctor => {
             let all_required = setup::doctor();
@@ -1238,6 +1395,7 @@ mod tests {
                 words: None,
                 detector: None,
                 smart_turn: false,
+                sound: false,
             }
         );
         assert_eq!(
@@ -1247,6 +1405,7 @@ mod tests {
                 words: Some("up,down".into()),
                 detector: None,
                 smart_turn: false,
+                sound: false,
             }
         );
         assert_eq!(
@@ -1259,8 +1418,14 @@ mod tests {
                 words: None,
                 detector: Some(config::Detector::Neural),
                 smart_turn: true,
+                sound: false,
             }
         );
+        assert!(matches!(
+            parse_args(&args("transcribe speech.wav --words up,down --sound")).unwrap(),
+            Command::Transcribe { sound: true, .. }
+        ));
+        assert!(parse_args(&args("transcribe speech.wav --sound")).is_err());
         assert!(parse_args(&args("transcribe speech.wav --detector ears")).is_err());
         assert!(parse_args(&args("transcribe speech.wav --words up --smart-turn")).is_err());
         assert!(parse_args(&args("transcribe")).is_err());

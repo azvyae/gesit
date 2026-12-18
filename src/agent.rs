@@ -1818,11 +1818,16 @@ async fn use_browser(
     outcome.last_action_at = Some(Instant::now());
 }
 
+/// Whether a live command has to wait for the user's yes, which only the
+/// model asks for. Only the user's own requests set them up (see `execute`).
+pub fn live_needs_yes(ctx: &Ctx, action: &Action) -> bool {
+    ctx.asks(Origin::Gesit) && own_reason(ctx, action).is_some()
+}
+
 /// Carries out a live command. False when the user has to be asked first,
 /// which takes the long way round, through the model.
 pub async fn act_live(ctx: &Ctx, action: &Action) -> Result<bool> {
-    // Only the user's own requests set them up (see `execute`).
-    if ctx.asks(Origin::Gesit) && own_reason(ctx, action).is_some() {
+    if live_needs_yes(ctx, action) {
         return Ok(false);
     }
     let desktop = ctx.desktop.read().await.clone();

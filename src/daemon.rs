@@ -112,6 +112,33 @@ fn thrown_away(done: &[String]) -> Fate {
     }
 }
 
+/// How a live command was found: by the embedder from its sound, or by the
+/// speech engine from its words.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Road {
+    Sound,
+    Words,
+}
+
+/// The line for live commands that were carried out, `ms` after what was
+/// said went to be made out. Never the words.
+fn acted_line(count: usize, road: Road, ms: u128) -> String {
+    let road = match road {
+        Road::Sound => "by sound",
+        Road::Words => "by words",
+    };
+    format!("{count} live command(s) {road}, {ms} ms after it was said")
+}
+
+/// Whether a live command may be carried out from its sound alone, before
+/// its words are made out. Not while a question waits, where a yes or a no
+/// is in the words, nor while the computer is playing speech: the words of
+/// a live command are held against what it played (`Daemon::made_out`), and
+/// the sound cannot be.
+fn sound_may_decide(asking: bool, computer_speaks: bool) -> bool {
+    !asking && !computer_speaks
+}
+
 /// The line the log gets for everything that was said.
 fn heard_line(ms: u64, fate: Fate) -> String {
     let fate = match fate {
@@ -258,6 +285,14 @@ struct LookedThrough {
     /// What was made out, and how many commands it was the first time when it
     /// had to be asked for again ([`live::transcript`]).
     result: Result<(String, Option<usize>)>,
+}
+
+/// What the embedder made of the sound of a stretch tried at a pause, while
+/// the speech engine makes out its words.
+struct HeardBySound {
+    length: Length,
+    started: Instant,
+    route: Route,
 }
 
 /// What was made of an utterance at a pause, to be told or done once it
@@ -2804,11 +2839,41 @@ impl Daemon {
         // Something of the utterance in progress was a live command, and the
         // log has that already.
         let (mut acted, mut told) = (false, false);
-        let look_through = |clip: Clip, going: bool| {
+        // With an embedder the sound of a stretch tried at a pause goes to it
+        // at the moment it goes to the speech engine, and whichever names a
+        // live command first carries it out (`Takes::sound_may_settle`).
+        let (sound_tx, mut sound_rx) = unbounded_channel::<HeardBySound>();
+        let ask_by_sound = |clip: &Clip, started: Instant| {
+            let router = self
+                .asked_router()
+                .filter(|router| router.hears() && router.is_sure());
+            let (Some(router), Some(live)) = (router, self.ctx.live()) else {
+                return;
+            };
+            if !self.sound_may_decide() {
+                return;
+            }
+            let (daemon, sound_tx) = (self.clone(), sound_tx.clone());
+            let (length, audio) = (Length::of(clip), clip.audio.clone());
+            tokio::spawn(async move {
+                let recording = tokio::task::spawn_blocking(move || route::recording(&audio));
+                let state = RouteState {
+                    commands: live.words(),
+                    audio: recording.await.ok(),
+                    ..RouteState::default()
+                };
+                let route = daemon.decided(router.as_ref(), &state).await;
+                let _ = sound_tx.send(HeardBySound {
+                    length,
+                    started,
+                    route,
+                });
+            });
+        };
+        let look_through = |clip: Clip, going: bool, started: Instant| {
             let live = self.ctx.live();
             let (stt, voice, live_tx) = (stt.clone(), voice.clone(), live_tx.clone());
             tokio::spawn(async move {
-                let started = Instant::now();
                 let (length, done) = (Length::of(&clip), clip.done);
                 let (stt, voice, audio) = (&stt, &voice, &clip.audio);
                 let ask = |words: Option<String>| async move {
@@ -2840,6 +2905,8 @@ impl Daemon {
                             VadEvent::Started | VadEvent::Resumed => {
                                 if event == VadEvent::Started {
                                     (acted, told) = (false, false);
+                                } else {
+                                    takes.went_on();
                                 }
                                 self.speaking.store(true, Ordering::Relaxed);
                                 self.overlay.scene(Scene::Listening);
@@ -2953,8 +3020,35 @@ impl Daemon {
                         }
                     } }
                 }
+                Some(heard) = sound_rx.recv() => {
+                    let HeardBySound { length: of, started, route } = heard;
+                    // Only while its words are still being made out, and
+                    // only a stretch as short as the one command it names.
+                    let found = match (route, self.ctx.live()) {
+                        (Route::Direct(command), Some(live))
+                            if takes.sound_may_settle(of.end) && self.sound_may_decide() =>
+                        {
+                            live.by_sound(&command, of.voiced_ms)
+                        }
+                        _ => None,
+                    };
+                    if let Some(found) = found
+                        && self.act_on(std::slice::from_ref(&found), started, Road::Sound).await > 0
+                    {
+                        takes.settled_by_sound(of.end);
+                        taken.fetch_max(of.end, Ordering::Relaxed);
+                        self.speaking.store(false, Ordering::Relaxed);
+                        (acted, told) = (true, true);
+                        tell(of.ms, Fate::Live);
+                    }
+                }
                 Some(looked) = live_rx.recv() => {
                     let LookedThrough { length: of, done, going, started, result } = looked;
+                    if !takes.words_wanted(of.end) {
+                        // Its sound settled it first: the words are for
+                        // nothing.
+                        continue;
+                    }
                     let said = match result {
                         Ok((text, again)) => self.made_out(&text, of.voiced_ms, again),
                         Err(e) => {
@@ -2978,7 +3072,7 @@ impl Daemon {
                             _ => Vec::new(),
                         };
                         let fresh = takes.fresh(&commands);
-                        let did = self.act_on(&commands[fresh], started).await;
+                        let did = self.act_on(&commands[fresh], started, Road::Words).await;
                         if did > 0 {
                             (acted, told) = (true, false);
                         }
@@ -3247,8 +3341,16 @@ impl Daemon {
                 }
             }
             match takes.next() {
-                Next::Try(clip) => look_through(clip, false),
-                Next::Look(clip) => look_through(clip, true),
+                Next::Try(clip) => {
+                    let started = Instant::now();
+                    if takes.sound_may_settle(clip.end) {
+                        ask_by_sound(&clip, started);
+                    }
+                    look_through(clip, false, started);
+                }
+                // Never by its sound: the last word of a look may be the
+                // start of a sentence.
+                Next::Look(clip) => look_through(clip, true, Instant::now()),
                 // No live command, but something was said: a request. It was
                 // looked through with the words to expect already, so this
                 // time it is heard without them, as any sentence is.
@@ -3330,7 +3432,7 @@ impl Daemon {
             }
             Said::Commands(commands) => {
                 let rest = &commands[after_done(done, &commands)..];
-                let acted = rest.is_empty() || self.act_on(rest, started).await > 0;
+                let acted = rest.is_empty() || self.act_on(rest, started, Road::Words).await > 0;
                 acted.then_some(Fate::Live)
             }
             // No request either: the model is not to make sense of it.
@@ -3343,16 +3445,33 @@ impl Daemon {
 
     /// Carries out live commands, one after the other. Returns how many are
     /// done with. One that needs a yes first is not, nor what follows it.
-    async fn act_on(&self, commands: &[(String, Action)], started: Instant) -> usize {
+    /// Each word is on the bar, whole and without motion, at the moment its
+    /// action is sent; an error takes its place.
+    async fn act_on(&self, commands: &[(String, Action)], started: Instant, road: Road) -> usize {
         let mut done: Vec<&str> = Vec::new();
         for (word, action) in commands {
             if !done.is_empty() {
                 // Two presses in one frame of a game would count as one.
                 tokio::time::sleep(Duration::from_millis(40)).await;
             }
+            if agent::live_needs_yes(&self.ctx, action) {
+                break;
+            }
+            let shown: Vec<&str> = done.iter().copied().chain([word.as_str()]).collect();
+            self.overlay
+                .say_at_once(Scene::Hint, Caption::new(shown.join(", ")));
             match agent::act_live(&self.ctx, action).await {
                 Ok(true) => done.push(word),
-                Ok(false) => break,
+                Ok(false) => {
+                    // It turned to need a yes meanwhile: its word goes.
+                    if done.is_empty() {
+                        self.rest_bar();
+                    } else {
+                        self.overlay
+                            .say_at_once(Scene::Hint, Caption::new(done.join(", ")));
+                    }
+                    break;
+                }
                 Err(e) => {
                     let text = format!("{e:#}");
                     log!("a live command failed: {text}");
@@ -3363,13 +3482,20 @@ impl Daemon {
         }
         if !done.is_empty() {
             log!(
-                "{} live command(s), {} ms after it was said",
-                done.len(),
-                started.elapsed().as_millis()
+                "{}",
+                acted_line(done.len(), road, started.elapsed().as_millis())
             );
-            self.overlay.say(Scene::Hint, Caption::new(done.join(", ")));
         }
         done.len()
+    }
+
+    /// Whether a live command may be taken from its sound now
+    /// ([`sound_may_decide`]).
+    fn sound_may_decide(&self) -> bool {
+        let computer_speaks = self.hears_computer()
+            && (self.computer_sounding.load(Ordering::Relaxed)
+                || self.computer_busy.load(Ordering::Relaxed) > 0);
+        sound_may_decide(self.ctx.is_waiting(), computer_speaks)
     }
 
     /// Does a short command at once when it belongs to live commands that
@@ -3389,7 +3515,7 @@ impl Daemon {
         let Some((live, commands)) = found else {
             return false;
         };
-        if self.act_on(&commands, started).await == 0 {
+        if self.act_on(&commands, started, Road::Words).await == 0 {
             return false;
         }
         self.ctx.set_live(Some(live));
@@ -3527,8 +3653,13 @@ impl Daemon {
         let Some(live) = self.ctx.live() else {
             return !self.ctx.is_waiting() && self.recall(command, voiced_ms, started).await;
         };
+        // An embedder names it from the sound, any other router from words.
+        let road = match self.asked_router() {
+            Some(router) if router.hears() => Road::Sound,
+            _ => Road::Words,
+        };
         match live.read(command, voiced_ms) {
-            Some(Said::Commands(commands)) => self.act_on(&commands, started).await > 0,
+            Some(Said::Commands(commands)) => self.act_on(&commands, started, road).await > 0,
             _ => false,
         }
     }
@@ -3959,8 +4090,8 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(8);
 #[cfg(test)]
 mod tests {
     use super::{
-        Fate, MOST_WAITING, WordsFirst, doubted_line, heard_line, keep_waiting, spoken_outcome,
-        stops,
+        Fate, MOST_WAITING, Road, WordsFirst, acted_line, doubted_line, heard_line, keep_waiting,
+        sound_may_decide, spoken_outcome, stops,
     };
     use crate::agent::screen_list;
 
@@ -4017,6 +4148,23 @@ mod tests {
             heard_line(1100, Fate::Waiting),
             "heard 1.1 s: waiting behind the running request"
         );
+        assert_eq!(
+            acted_line(1, Road::Sound, 120),
+            "1 live command(s) by sound, 120 ms after it was said"
+        );
+        assert_eq!(
+            acted_line(2, Road::Words, 356),
+            "2 live command(s) by words, 356 ms after it was said"
+        );
+    }
+
+    #[test]
+    fn a_command_is_not_taken_by_its_sound_where_its_words_are_checked() {
+        assert!(sound_may_decide(false, false));
+        // A yes or a no is in the words.
+        assert!(!sound_may_decide(true, false));
+        // The computer may be saying it.
+        assert!(!sound_may_decide(false, true));
     }
 
     #[test]
