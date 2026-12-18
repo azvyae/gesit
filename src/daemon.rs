@@ -2373,7 +2373,7 @@ impl Daemon {
         mut read: impl tokio::io::AsyncBufRead + Unpin,
         mut write: impl AsyncWriteExt + Unpin,
     ) {
-        let (_connected, mut calls) = self.ctx.companions.connect(browser);
+        let (connected, mut calls) = self.ctx.companions.connect(browser);
         log!("a browser is connected");
         self.write_device();
         let sending = async {
@@ -2392,7 +2392,7 @@ impl Daemon {
                 if !matches!(got, Ok(length) if length > 0 && line.ends_with('\n')) {
                     return;
                 }
-                self.ctx.companions.heard(&line);
+                connected.heard(&line);
             }
         };
         tokio::select! {
