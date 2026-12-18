@@ -257,6 +257,28 @@ impl Timeline {
         self.age = 0.0;
     }
 
+    /// The same, and everything is where the scene has it in the very next
+    /// frame: the bar open at its final size, the text all there, nothing
+    /// sliding or fading in. For a word that goes with something happening
+    /// on the screen at that moment.
+    pub fn show_at_once(&mut self, scene: Scene, caption: Option<((f32, f32), usize)>) {
+        self.show(scene, caption);
+        let scene = self.scene;
+        let shown = scene != Scene::Hidden;
+        let is = |yes: bool| if yes { 1.0 } else { 0.0 };
+        (self.width, self.height) = self.target();
+        self.opacity = is(shown);
+        self.shift = if shown || self.calm { 0.0 } else { Self::AWAY };
+        self.text = is(scene.open() && shown);
+        self.dim = is(matches!(scene, Scene::Unheeded | Scene::Hint));
+        self.check = is(scene == Scene::Done);
+        self.busy = is(scene.busy());
+        self.line = is(scene == Scene::Transcribing);
+        self.fade = is(scene == Scene::Unheeded);
+        self.choices = is(scene == Scene::Confirm);
+        self.palette = scene.palette();
+    }
+
     /// Ends a question that is still on show: the task behind it goes on.
     pub fn unask(&mut self) {
         if self.scene == Scene::Confirm {
@@ -456,6 +478,8 @@ impl Timeline {
 
 enum Message {
     Show(Scene, Option<Caption>),
+    /// The same with nothing easing in ([`Timeline::show_at_once`]).
+    AtOnce(Scene, Caption),
     Level(f32),
     /// The question on show, if there still is one, is no longer open.
     Unask,
@@ -546,6 +570,13 @@ impl Overlay {
     /// Shows a scene with its caption.
     pub fn say(&self, scene: Scene, caption: Caption) -> bool {
         self.send(Message::Show(scene, Some(caption)))
+    }
+
+    /// Shows a scene with its caption fully there in the next frame, the bar
+    /// already open at its size: for the word of a live command, which is on
+    /// the bar at the moment its action happens.
+    pub fn say_at_once(&self, scene: Scene, caption: Caption) -> bool {
+        self.send(Message::AtOnce(scene, caption))
     }
 
     pub fn hide(&self) -> bool {
@@ -715,7 +746,7 @@ fn run(
         // display; so the first time, the answer is waited for a moment.
         if messages
             .iter()
-            .any(|message| matches!(message, Message::Show(..)))
+            .any(|message| matches!(message, Message::Show(..) | Message::AtOnce(..)))
         {
             if !bar.scale_known() && !waited_for_scale && born.elapsed() < SCALE_GRACE {
                 waited_for_scale = true;
@@ -734,19 +765,36 @@ fn run(
             }
         }
         for message in messages {
-            match message {
-                Message::Level(level) => timeline.hear(level),
-                Message::Unask => timeline.unask(),
-                Message::Rest => timeline.rest(),
-                Message::Show(scene, None) => timeline.show(scene, None),
-                Message::Show(scene, Some(said)) => {
-                    let letters = said.main.chars().count() + said.note.chars().count();
-                    caption = type_.draw(&said, TEXT_MAX, bar.scale);
-                    timeline.show(scene, Some((room_for(&caption, bar.scale), letters)));
-                    words = said;
-                    on_show = None;
+            let (scene, said, at_once) = match message {
+                Message::Level(level) => {
+                    timeline.hear(level);
+                    continue;
                 }
+                Message::Unask => {
+                    timeline.unask();
+                    continue;
+                }
+                Message::Rest => {
+                    timeline.rest();
+                    continue;
+                }
+                Message::Show(scene, None) => {
+                    timeline.show(scene, None);
+                    continue;
+                }
+                Message::Show(scene, Some(said)) => (scene, said, false),
+                Message::AtOnce(scene, said) => (scene, said, true),
+            };
+            let letters = said.main.chars().count() + said.note.chars().count();
+            caption = type_.draw(&said, TEXT_MAX, bar.scale);
+            let room = Some((room_for(&caption, bar.scale), letters));
+            if at_once {
+                timeline.show_at_once(scene, room);
+            } else {
+                timeline.show(scene, room);
             }
+            words = said;
+            on_show = None;
         }
         // The pointer, which only ever reaches the buttons of a question.
         let events = bar.pointer()?;
@@ -1296,6 +1344,34 @@ mod tests {
         let look = timeline.look();
         assert!(look.opacity > 0.99 && look.shift.abs() < 0.2);
         assert_eq!((look.width, look.height), (BAR, BAR));
+    }
+
+    #[test]
+    fn a_word_shown_at_once_is_all_there_in_the_first_frame() {
+        let full = TEXT_LEFT + 200.0 + TEXT_RIGHT;
+        // From nothing on show, and from a bar that is listening.
+        for before in [None, Some(Scene::Listening)] {
+            let mut timeline = Timeline::new(true, false);
+            if let Some(scene) = before {
+                timeline.show(scene, None);
+                run_for(&mut timeline, 0.5);
+            }
+            timeline.show_at_once(Scene::Hint, CAPTION);
+            timeline.advance(0.016);
+            let look = timeline.look();
+            assert!((look.width - full).abs() < 0.01, "{}", look.width);
+            assert!(look.opacity > 0.999 && look.text > 0.999 && look.shift.abs() < 0.001);
+            assert_ne!(timeline.pace(), Pace::Moving, "nothing is left to ease in");
+            // It goes away as any word does.
+            run_for(&mut timeline, 4.0);
+            assert_eq!(timeline.scene(), Scene::Hidden);
+        }
+        // The usual way still opens with its motion.
+        let mut timeline = Timeline::new(true, false);
+        timeline.show(Scene::Hint, CAPTION);
+        timeline.advance(0.016);
+        assert_eq!(timeline.pace(), Pace::Moving);
+        assert!(timeline.look().text < 0.5);
     }
 
     #[test]
