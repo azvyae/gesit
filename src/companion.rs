@@ -516,8 +516,8 @@ struct Open {
     id: u64,
     browser: String,
     calls: mpsc::UnboundedSender<String>,
-    /// What it said last of the window in front. None from a companion of
-    /// before 0.6.3, which does not say.
+    /// What it said last of the window in front. None from an older companion,
+    /// which does not say.
     focus: Option<Focus>,
 }
 
