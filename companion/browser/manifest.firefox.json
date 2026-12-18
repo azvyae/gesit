@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gesit companion",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Lets Gesit, the assistant on your computer, read and work the pages you give it.",
   "icons": {
     "16": "icons/16.png",

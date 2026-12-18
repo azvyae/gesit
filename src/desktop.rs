@@ -68,6 +68,13 @@ fn button_code(button: Button) -> i32 {
     }
 }
 
+/// Whether a failed start is tried once more with the desktop asking the
+/// user: only when it was started from what the desktop remembered, since a
+/// start that asked and was refused has the user's answer already.
+fn asks_again(remembered: bool) -> bool {
+    remembered
+}
+
 fn token_path() -> std::path::PathBuf {
     state_dir().join("portal-token")
 }
@@ -77,6 +84,22 @@ impl Desktop {
     /// first time, the desktop shows a dialog asking the user to share the
     /// screen and allow control.
     pub async fn connect(config: &Config, hub: Arc<FrameHub>) -> Result<Arc<Self>> {
+        let remembered = std::fs::metadata(token_path()).is_ok();
+        match Self::open(config, hub.clone()).await {
+            Err(error) if asks_again(remembered) => {
+                // What the desktop remembered no longer gives a screen (the
+                // displays changed, or it forgot): without the token it asks
+                // the user, where it would otherwise fail the same way at
+                // every start.
+                crate::log!("the remembered screen sharing failed ({error:#}): asking again");
+                Self::forget_screens()?;
+                Self::open(config, hub).await
+            }
+            other => other,
+        }
+    }
+
+    async fn open(config: &Config, hub: Arc<FrameHub>) -> Result<Arc<Self>> {
         let portal = RemoteDesktop::new()
             .await
             .context("the desktop portal is not available")?;
