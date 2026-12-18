@@ -25,7 +25,11 @@ function connect() {
   const opened = chrome.runtime.connectNative(HOST);
   port = opened;
   opened.onMessage.addListener((message) => {
-    if (message.type === "ready") setLink({ state: "connected", version: message.version });
+    if (message.type === "ready") {
+      setLink({ state: "connected", version: message.version });
+      told = "";
+      tellFront();
+    }
     else if (message.type === "gone") setLink({ state: "closed" });
     else if (message.type === "tool") answer(opened, message);
   });
@@ -34,8 +38,37 @@ function connect() {
     port = null;
     setLink({ state: "missing", error });
   });
-  opened.postMessage({ type: "hello", browser: rules.browserName(navigator.userAgentData?.brands, navigator.userAgent) });
+  opened.postMessage({ type: "hello", browser: rules.browserName(navigator.userAgentData?.brands, navigator.userAgent), version: chrome.runtime.getManifest().version });
 }
+
+// ---------- what is in front ----------
+
+// Gesit is told whether a window of this browser has the keys, and whether
+// the tab in front of it is one the companion may work: while it is, Gesit
+// sends every click and key for it here instead of to the screen. Only that,
+// never the address.
+let told = "";
+
+async function tellFront() {
+  if (!port) return;
+  const window = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+  const [tab] = window ? await chrome.tabs.query({ active: true, windowId: window.id }) : [];
+  const front = {
+    type: "front",
+    focused: !!window?.focused,
+    page: !!tab && rules.workable(tab.url || tab.pendingUrl),
+    own: !!tab && (await isOwn(tab)),
+  };
+  const now = JSON.stringify(front);
+  if (now === told || !port) return;
+  told = now;
+  port.postMessage(front);
+}
+
+chrome.windows.onFocusChanged.addListener(() => tellFront());
+chrome.tabs.onActivated.addListener(() => tellFront());
+chrome.tabs.onUpdated.addListener((_, info, tab) => tab.active && (info.url || info.groupId !== undefined) && tellFront());
+chrome.tabGroups?.onUpdated?.addListener(() => tellFront());
 
 // The browser puts this script to sleep once the connection is gone, and a
 // timer with it; an alarm wakes it.
@@ -73,6 +106,26 @@ async function ownTabs() {
   return ownWindow === undefined ? [] : chrome.tabs.query({ windowId: ownWindow }).catch(() => []);
 }
 
+/** Whether a tab is one the companion may use. Asks about that tab alone,
+ * which is quicker than listing every tab of a browser that has hundreds. */
+async function isOwn(tab) {
+  if (hasGroups) {
+    if (tab.groupId === undefined || tab.groupId < 0) return false;
+    return (await chrome.tabGroups.get(tab.groupId).catch(() => null))?.title === GROUP;
+  }
+  const { ownWindow } = await chrome.storage.session.get("ownWindow");
+  return ownWindow !== undefined && tab.windowId === ownWindow;
+}
+
+/** The tab in front of the window last used. */
+async function frontTab() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab) throw new Error("No tab is in front.");
+  return tab;
+}
+
+const OUTSIDE = `The tab in front is the user's own, outside the tab group "${GROUP}", so Gesit leaves it alone. Open the page in a tab of your own with tab_open, or ask the user to drag this tab into the group "${GROUP}".`;
+
 async function openTab(url) {
   if (!hasGroups) {
     const [known] = await ownTabs();
@@ -92,35 +145,93 @@ async function openTab(url) {
   return tab;
 }
 
-const setCurrent = (currentTab) => chrome.storage.session.set({ currentTab });
-const current = async () => (await chrome.storage.session.get("currentTab")).currentTab;
+// Kept here as well while the worker is awake: the storage is for after it
+// slept.
+let currentTab;
+async function setCurrent(tabId) {
+  if (tabId === currentTab) return;
+  currentTab = tabId;
+  await chrome.storage.session.set({ currentTab: tabId });
+}
+async function current() {
+  currentTab ??= (await chrome.storage.session.get("currentTab")).currentTab;
+  return currentTab;
+}
 
-/** The tab a tool is for. Refuses every other tab of the browser. */
-async function findTab(tabId) {
-  const tabs = await ownTabs();
-  if (tabId === undefined || tabId === null) {
+const NO_TABS = `There are no tabs you may use yet. Use tab_open${hasGroups ? `, or ask the user to put the page in the tab group "${GROUP}"` : ""}.`;
+
+/** The tab a tool is for: the one given, the one in front (`front`), or the
+ * last one used. Refuses every other tab of the browser. */
+async function findTab(tabId, front) {
+  let tab;
+  if (front) {
+    tab = await frontTab();
+    if (!(await isOwn(tab))) throw new Error(OUTSIDE);
+  } else if (tabId === undefined || tabId === null) {
     const last = await current();
-    tabId = tabs.some((tab) => tab.id === last) ? last : tabs[0]?.id;
-    if (tabId === undefined) throw new Error(`There are no tabs you may use yet. Use browser_tab_open${hasGroups ? `, or ask the user to put the page in the tab group "${GROUP}"` : ""}.`);
+    tab = last === undefined ? null : await chrome.tabs.get(last).catch(() => null);
+    if (!tab || !(await isOwn(tab))) tab = (await ownTabs())[0];
+    if (!tab) throw new Error(NO_TABS);
+  } else {
+    tab = await chrome.tabs.get(Number(tabId)).catch(() => null);
+    if (!tab || !(await isOwn(tab))) throw new Error(`Tab ${tabId} is not one you may use. tabs_list says which are.`);
   }
-  const tab = tabs.find((tab) => tab.id === Number(tabId));
-  if (!tab) throw new Error(`Tab ${tabId} is not one you may use. browser_tabs_list says which are.`);
   await setCurrent(tab.id);
   return tab;
 }
 
-function loaded(tabId, patience = 15_000) {
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      chrome.tabs.onUpdated.removeListener(listener);
-      resolve();
-    };
-    const listener = (id, info) => id === tabId && info.status === "complete" && done();
-    const timer = setTimeout(done, patience);
-    chrome.tabs.onUpdated.addListener(listener);
-    chrome.tabs.get(tabId).then((tab) => tab.status === "complete" && done(), done);
-  });
+/** Follows a tab's loading from now on. A page that began to load is waited
+ * for until it has, or until `patience` ran out; one that never began is not
+ * waited for at all. */
+function watchLoading(tabId) {
+  let began = false;
+  let finish;
+  const finished = new Promise((done) => (finish = done));
+  const listener = (id, info) => {
+    if (id !== tabId) return;
+    if (info.status === "loading") began = true;
+    else if (info.status === "complete" && began) finish();
+  };
+  const gone = (id) => id === tabId && finish();
+  chrome.tabs.onUpdated.addListener(listener);
+  chrome.tabs.onRemoved.addListener(gone);
+  const stop = () => {
+    chrome.tabs.onUpdated.removeListener(listener);
+    chrome.tabs.onRemoved.removeListener(gone);
+  };
+  return {
+    stop,
+    /** Waits for the page, if one began to load. */
+    async settled(patience) {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (began || tab?.status === "loading") {
+        began = true;
+        const timer = setTimeout(finish, patience);
+        await finished;
+        clearTimeout(timer);
+      }
+      stop();
+    },
+  };
+}
+
+/** Waits until a tab that is loading has loaded. */
+async function loaded(tabId, patience = 15_000) {
+  await watchLoading(tabId).settled(patience);
+}
+
+/** Starts something that may load a page in the tab, and waits for that page.
+ * A navigation the browser starts itself (an address, back, reload) is
+ * loading by the time the browser says it began. */
+async function loading(tabId, start, patience = 15_000) {
+  const watch = watchLoading(tabId);
+  try {
+    await start();
+  } catch (e) {
+    watch.stop();
+    throw e;
+  }
+  await watch.settled(patience);
 }
 
 // ---------- inside a page ----------
@@ -131,24 +242,67 @@ async function inPage(tabId, name, ...args) {
 }
 
 async function inFrames(target, name, args = []) {
-  await chrome.scripting.executeScript({ target, files: ["rules.js", "page.js"] });
-  const results = await chrome.scripting.executeScript({
-    target,
-    // An error is handed over as a value: browsers differ in what they do
-    // with one that is thrown.
-    func: (name, args) => {
-      try {
-        return { value: globalThis.GesitPage[name](...args) };
-      } catch (e) {
-        return { error: e.message };
-      }
-    },
-    args: [name, args],
-  });
+  // A page on its way is read once it is there.
+  if ((await chrome.tabs.get(target.tabId)).status === "loading") await loaded(target.tabId);
+  const run = () =>
+    chrome.scripting.executeScript({
+      target,
+      // An error is handed over as a value: browsers differ in what they do
+      // with one that is thrown.
+      func: (name, args) => {
+        if (!globalThis.GesitPage) return { missing: true };
+        try {
+          return { value: globalThis.GesitPage[name](...args) };
+        } catch (e) {
+          return { error: e.message };
+        }
+      },
+      args: [name, args],
+    });
+  let results;
+  try {
+    results = await run();
+  } catch (e) {
+    // The page went while it was asked: once more, on the new one.
+    if (!/removed|closed|navigat|No frame/i.test(e.message)) throw e;
+    await loaded(target.tabId);
+    results = await run();
+  }
+  // The scripts are put into a page once, the first time it is used.
+  if (results.some(({ result }) => result?.missing)) {
+    await chrome.scripting.executeScript({ target, files: ["rules.js", "page.js"] });
+    results = await run();
+  }
   return results.map(({ result }) => {
     if (result?.error) throw new Error(result.error);
     return result?.value;
   });
+}
+
+/** Waits until the page has handled what was just done to it: one turn of
+ * its own work, after the events that came before. */
+async function handled(tabId) {
+  await chrome.scripting
+    .executeScript({
+      target: { tabId },
+      func: () =>
+        new Promise((done) => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = () => done(true);
+          channel.port2.postMessage(0);
+        }),
+    })
+    .catch(() => {}); // The page went: what follows waits for the next one.
+}
+
+/** Waits until a tab that was just brought to the front has been painted. */
+async function painted(tabId) {
+  await chrome.scripting
+    .executeScript({
+      target: { tabId },
+      func: () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))),
+    })
+    .catch(() => {});
 }
 
 /** Refuses to type where only the user types. */
@@ -182,9 +336,9 @@ if (hasDebugger) {
   chrome.debugger.onDetach.addListener(({ tabId }) => attached.delete(tabId));
   chrome.tabs.onRemoved.addListener((tabId) => attached.delete(tabId));
   // A tab that the user takes away is let go of at once.
-  chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
     if (info.groupId === undefined) return;
-    if (!(await ownTabs()).some((tab) => tab.id === tabId)) letGo(tabId);
+    if (!(await isOwn(tab))) letGo(tabId);
   });
 }
 
@@ -215,8 +369,26 @@ async function click(tabId, x, y, button, count) {
 
 /** A picture whose pixels are the page's own, so that a place on it can be
  * clicked by its x and y on every screen. */
+// Chrome takes at most two pictures in a second (its
+// MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND) and refuses a third: the oldest of
+// the last two has to be a second old.
+const captures = [0, 0];
+
+async function capture(windowId) {
+  const gap = captures[0] + 1000 - Date.now();
+  if (gap > 0) await sleep(gap);
+  captures.shift();
+  captures.push(Date.now());
+  return chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 80 });
+}
+
 async function picture(tab) {
-  const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
+  const url = await capture(tab.windowId).catch(async (e) => {
+    if (!/MAX_CAPTURE/.test(e.message)) throw e;
+    // Its second is counted otherwise than here: once more, a second later.
+    captures.fill(Date.now());
+    return capture(tab.windowId);
+  });
   // The browser takes whatever is in front, and the user may have moved on.
   if (!(await chrome.tabs.get(tab.id)).active) throw new Error("The user went to another tab meanwhile. Try again.");
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
@@ -265,27 +437,41 @@ async function runTool(name, args) {
 
   if (name === "tabs_list") {
     const [tabs, last] = [await ownTabs(), await current()];
-    if (!tabs.length) return `There are no tabs you may use yet. Use browser_tab_open${hasGroups ? `, or ask the user to put the page in the tab group "${GROUP}"` : ""}.`;
+    if (!tabs.length) return NO_TABS;
     return tabs.map((tab) => `${tab.id}${tab.id === last ? " (current)" : ""}  ${tab.title}\n    ${tab.url}`).join("\n");
   }
   if (name === "tab_open") {
-    const tab = await openTab(rules.webAddress(args.url));
+    // Without an address: an empty tab, as the browser makes one.
+    const url = args.url === undefined || args.url === null || args.url === "" ? undefined : rules.webAddress(args.url);
+    const tab = await openTab(url);
     await setCurrent(tab.id);
-    await loaded(tab.id);
+    if (url) await loaded(tab.id);
     return `Opened tab ${tab.id}: ${await where(tab.id)}`;
   }
+  if (name === "tab_switch") {
+    const own = (await ownTabs()).sort((a, b) => a.windowId - b.windowId || a.index - b.index);
+    const front = await frontTab().catch(() => null);
+    const id = rules.otherTab(own.map((tab) => tab.id), front?.id, args.to ?? "next");
+    await chrome.tabs.update(id, { active: true });
+    await setCurrent(id);
+    return `Now on tab ${id}: ${await where(id)}`;
+  }
 
-  const tab = await findTab(args.tabId ?? args.args?.tabId);
+  const of = args.args ?? {};
+  const tab = await findTab(args.tabId ?? of.tabId, args.front ?? of.front);
   switch (name) {
     case "tab_close":
       await chrome.tabs.remove(tab.id);
       return `Closed tab ${tab.id}.`;
     case "navigate":
-      if (args.url === "back") await chrome.tabs.goBack(tab.id);
-      else if (args.url === "forward") await chrome.tabs.goForward(tab.id);
-      else await chrome.tabs.update(tab.id, { url: rules.webAddress(args.url) });
-      await sleep(300);
-      await loaded(tab.id);
+      await loading(tab.id, () => {
+        if (args.url === "back") return chrome.tabs.goBack(tab.id);
+        if (args.url === "forward") return chrome.tabs.goForward(tab.id);
+        return chrome.tabs.update(tab.id, { url: rules.webAddress(args.url) });
+      });
+      return where(tab.id);
+    case "reload":
+      await loading(tab.id, () => chrome.tabs.reload(tab.id));
       return where(tab.id);
     case "read_page":
       return inPage(tab.id, "outline", args.filter === "all", most(20_000));
@@ -304,9 +490,10 @@ async function runTool(name, args) {
       checkPlace("click", args);
       const { x, y } = await aim(tab.id, "click", args);
       const button = ["right", "middle"].includes(args.button) ? args.button : "left";
+      const watch = watchLoading(tab.id);
       await click(tab.id, x, y, button, Math.round(rules.within(args.clickCount, 1, 3, 1)));
-      await sleep(400);
-      await loaded(tab.id, 8000);
+      await handled(tab.id);
+      await watch.settled(8000);
       return `Clicked ${args.ref ?? `at ${Math.round(x)}, ${Math.round(y)}`}. The page: ${await where(tab.id).catch(() => "closed")}`;
     }
     case "type": {
@@ -320,9 +507,10 @@ async function runTool(name, args) {
       else if (hasDebugger) await command(tab.id, "Input.insertText", { text });
       else await inPage(tab.id, "insert", text);
       if (args.submit) {
+        const watch = watchLoading(tab.id);
         await pressKey(tab.id, "Enter");
-        await sleep(400);
-        await loaded(tab.id, 8000);
+        await handled(tab.id);
+        await watch.settled(8000);
       }
       return `Typed ${text.length} characters${args.submit ? " and pressed Enter" : ""}.`;
     }
@@ -330,13 +518,21 @@ async function runTool(name, args) {
       const key = String(args.key);
       rules.key(key);
       if (args.mark !== undefined) await aim(tab.id, "press_key", { mark: args.mark });
+      // Only these press what is in focus, which may load another page.
+      if (key !== "Enter" && key !== "Space") {
+        await pressKey(tab.id, key);
+        return `Pressed ${key}.`;
+      }
+      const watch = watchLoading(tab.id);
       await pressKey(tab.id, key);
+      await handled(tab.id);
+      await watch.settled(8000);
       return `Pressed ${key}.`;
     }
     case "screenshot":
       if (!tab.active) {
         await chrome.tabs.update(tab.id, { active: true });
-        await sleep(300);
+        await painted(tab.id);
       }
       return picture(tab);
     case "javascript": {
