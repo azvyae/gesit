@@ -88,7 +88,7 @@ ${([1, 2, 3] as const).map((n) => `<li>${inline(c[`apps_safe_${n}`])}</li>`).joi
 
 /** The joke bar under the hero. src/js/joke.js lets the logos run past when they don't fit on one line. That nobody sponsors Gesit is in the terms. */
 export const joke = (c: Copy) => `<aside class="joke">
-<h2 class="wrap">${escapeHtml(c.joke_h2)}</h2>
+<h2 class="wrap"><span class="soon">${escapeHtml(c.joke_soon)}</span> ${escapeHtml(c.joke_h2)}</h2>
 <div class="strip" data-strip data-pause="${escapeHtml(c.demo_pause)}">
 <ul>
 ${sponsors.map(({ logo, name }) => `<li>${icon(logo)}${name}</li>`).join("\n")}

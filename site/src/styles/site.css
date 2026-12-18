@@ -1184,6 +1184,13 @@ footer .mark g {
     font-size: clamp(1.25rem, 2vw, 1.5rem);
     letter-spacing: -0.01em;
 }
+.joke .soon {
+    color: var(--court);
+    font-size: max(12px, 0.68em);
+    font-stretch: 100%;
+    font-weight: 500;
+    letter-spacing: 0;
+}
 .joke .strip {
     margin-top: 22px;
     overflow: hidden;
