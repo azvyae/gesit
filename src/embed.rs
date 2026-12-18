@@ -643,6 +643,31 @@ pub struct Scores {
     pub limits: Limits,
 }
 
+/// Asks the server at `base` (without `/v1`) for `wanted` vectors.
+async fn post(
+    http: &reqwest::Client,
+    base: &str,
+    body: Value,
+    wanted: usize,
+) -> Result<Vec<Vec<f32>>> {
+    let response = http
+        .post(format!("{base}/v1/embeddings"))
+        .json(&body)
+        .send()
+        .await
+        .context("its server could not be reached")?;
+    // What else a server says may repeat what was asked: not for the log.
+    let status = response.status();
+    if !status.is_success() {
+        bail!("its server answered {status}");
+    }
+    let reply: Value = response
+        .json()
+        .await
+        .context("its answer was not readable")?;
+    vectors(&reply, wanted).context("its answer had no usable vectors")
+}
+
 /// An embedding model on this computer.
 pub struct Embed {
     http: reqwest::Client,
@@ -651,8 +676,11 @@ pub struct Embed {
     embedder: Embedder,
     /// Where llama.cpp's server wants the recording in a prompt.
     marker: String,
-    /// The vector of each command sentence asked for so far.
-    anchors: Mutex<HashMap<String, Arc<Vec<f32>>>>,
+    /// The vector of each command sentence asked for so far. Shared with the
+    /// request that makes them, which is finished also when the question it
+    /// was for ran out of time: else a slow first question would be asked
+    /// again, and run out of time again, every time.
+    anchors: Arc<Mutex<HashMap<String, Arc<Vec<f32>>>>>,
     /// Stops with this.
     _server: Option<Server>,
 }
@@ -692,7 +720,7 @@ impl Embed {
             base,
             embedder,
             marker: String::new(),
-            anchors: Mutex::new(HashMap::new()),
+            anchors: Arc::default(),
             _server: Some(server),
         };
         tokio::time::timeout(WARM_UP, embed.warm_up())
@@ -745,23 +773,7 @@ impl Embed {
     }
 
     async fn post(&self, body: Value, wanted: usize) -> Result<Vec<Vec<f32>>> {
-        let response = self
-            .http
-            .post(format!("{}/v1/embeddings", self.base))
-            .json(&body)
-            .send()
-            .await
-            .context("its server could not be reached")?;
-        // What else a server says may repeat what was asked: not for the log.
-        let status = response.status();
-        if !status.is_success() {
-            bail!("its server answered {status}");
-        }
-        let reply: Value = response
-            .json()
-            .await
-            .context("its answer was not readable")?;
-        vectors(&reply, wanted).context("its answer had no usable vectors")
+        post(&self.http, &self.base, body, wanted).await
     }
 
     /// The vectors of these commands' sentences: those asked for before, and
@@ -782,14 +794,22 @@ impl Embed {
             missing
         };
         if !missing.is_empty() {
-            let made = self.post(self.text_body(&missing), missing.len()).await?;
-            let mut known = self.anchors.lock().unwrap();
-            if known.len() + missing.len() > MOST_ANCHORS {
-                known.clear();
-            }
-            for (sentence, vector) in missing.into_iter().zip(made) {
-                known.insert(sentence, Arc::new(vector));
-            }
+            let (http, base) = (self.http.clone(), self.base.clone());
+            let (body, known) = (self.text_body(&missing), self.anchors.clone());
+            let making = tokio::spawn(async move {
+                let made = post(&http, &base, body, missing.len()).await?;
+                let mut known = known.lock().unwrap();
+                if known.len() + missing.len() > MOST_ANCHORS {
+                    known.clear();
+                }
+                for (sentence, vector) in missing.into_iter().zip(made) {
+                    known.insert(sentence, Arc::new(vector));
+                }
+                anyhow::Ok(())
+            });
+            making
+                .await
+                .context("the command vectors were not made")??;
         }
         let known = self.anchors.lock().unwrap();
         sentences
@@ -1143,7 +1163,7 @@ mod tests {
             base,
             embedder,
             marker: "<__media__>".into(),
-            anchors: Mutex::new(HashMap::new()),
+            anchors: Arc::default(),
             _server: None,
         }
     }
@@ -1234,6 +1254,30 @@ mod tests {
             let (decision, _) = asked(answers, pause).await;
             assert_eq!(decision.route, Route::Think, "{shown}");
         }
+    }
+
+    #[tokio::test]
+    async fn command_vectors_that_came_too_late_are_kept_for_the_next_time() {
+        let (base, mut seen) = fake::slow_server(
+            vec![answer(&[&[1.0, 0.0], &[0.0, 1.0]]), answer(&[&[0.1, 1.0]])],
+            Duration::from_millis(150),
+        )
+        .await;
+        let embed = embed(base, Embedder::Clap2Xs);
+        let config = Routing {
+            timeout_ms: 50,
+            ..Routing::default()
+        };
+        let state = heard(&["new tab", "close tab"]);
+        let first = crate::route::decide(&embed, &state, &config).await;
+        assert_eq!(first.route, Route::Think, "too slow the first time");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The vectors were made all the same: only the recording is asked.
+        let second = embed.ask(&state).await.unwrap();
+        assert_eq!(second.route, Route::Direct("close tab".into()));
+        let anchors = seen.recv().await.unwrap();
+        assert!(anchors.contains("close tab"), "{anchors}");
+        assert!(seen.recv().await.unwrap().contains("input_audio"));
     }
 
     #[tokio::test]
