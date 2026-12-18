@@ -229,6 +229,8 @@ Four engines turn speech into text, and a speech server of your own can too; cho
 
 Parakeet is downloaded by itself, at `gesit setup` or the first time Gesit listens. The others are larger and are downloaded when you press Download on the Voice page.
 
+**Larger models.** On a computer with an NVIDIA graphics card of 12 GB or more, or a Mac with an M3 chip or newer and 18 GB of memory or more, the Voice page also offers *Larger models*, run in the same llama.cpp server as Qwen3-ASR: [VibeVoice-ASR](https://huggingface.co/ggml-org/VibeVoice-ASR-GGUF) by Microsoft (8.3B, MIT, 8.9 GB), and with a 24 GB card or a 36 GB Mac also [Qwen3-Omni 30B-A3B Instruct](https://huggingface.co/ggml-org/Qwen3-Omni-30B-A3B-Instruct-GGUF) by Alibaba's Qwen team (Apache 2.0, 19.9 GB). Elsewhere they are not shown, and `gesit setup --vibevoice-asr` or `--qwen3-omni` says why it will not fetch one. What each needs was worked out from its files, not measured, and neither has been tried by Gesit yet; the word error rates their makers publish are theirs. `gesit doctor` says what it found of this computer and which of them fit. No larger embedder is on offer: none we found runs in a runner Gesit has under a licence that allows it.
+
 Earlier versions had Whisper and Cohere Transcribe. Settings that name one of them still work: Gesit listens with Parakeet instead and says so once. Whisper models that were downloaded stay where they are, in `~/.local/share/gesit/models`; nothing uses them, so you can delete them.
 
 Linux has no speech recognition built into the system for applications to call (GNOME, the desktop portals and Speech Dispatcher offer none), so there is no "system" engine there.
@@ -243,8 +245,9 @@ The same settings, in `~/.config/gesit/config.toml` under `[voice]`:
 | --- | --- | --- |
 | `listen_on_start` | `true` | Listen from the moment Gesit starts |
 | `wake_word` | `""` | A word every request must open with, such as `"computer"`. Empty: everything said is a request |
-| `engine` | unset | `"parakeet"`, `"qwen"`, `"fun-asr"`, `"system"` (Windows and macOS) or `"endpoint"`. Unset: the endpoint when `stt_base_url` is set, Parakeet otherwise |
+| `engine` | unset | `"parakeet"`, `"qwen"`, `"fun-asr"`, `"large"` (where it fits), `"system"` (Windows and macOS) or `"endpoint"`. Unset: the endpoint when `stt_base_url` is set, Parakeet otherwise |
 | `qwen_model` | `"0.6b"` | The size of Qwen3-ASR: `"0.6b"`, or `"1.7b"` for the larger and slower one |
+| `large_model` | `"vibevoice-asr"` | For `engine = "large"`: `"vibevoice-asr"` or `"qwen3-omni-30b"`. On a computer they do not fit, Parakeet listens instead and Gesit says so once |
 | `language` | `""` | The languages you speak: `"en"`, or several as `"en,id"`. They limit what Qwen3-ASR and Fun-ASR may write; empty allows any |
 | `gpu` | `false` | Run the speech model on the graphics card, where the engine can |
 | `gpu_device` | `0` | Which graphics card, counted from 0, when there are several (Parakeet and Fun-ASR; Qwen3-ASR's server chooses for itself) |
@@ -284,6 +287,8 @@ Settings written for Gesit Cloud, which has ended, still load: `kind = "remote"`
 The local model is not part of Gesit. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB), and llama.cpp's server if it is not here yet. The model is under the [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE): free to use, except commercially by organisations with a yearly revenue of 10 million US dollars or more. Its makers do not list Indonesian among its languages. Any other instruction-following model in a `.gguf` file works too; it is then asked for a short JSON answer.
 
 On 120 sentences, 80 written ones and 40 that were read aloud, it ran 9 of the 43 commands by itself, 7 of the 16 in English, and none that nobody asked for. The limits were set on those same sentences. An answer took about 0.2 seconds on an Intel Iris Xe graphics card and 0.3 on the processor of the same laptop. The larger d1-3B, named by its file as `model`, ran 14 of the 43 and took about 1.3 seconds, so it needs `timeout_ms = 2000`.
+
+On a computer with an NVIDIA graphics card, or a Mac with an M3 chip or newer, with enough memory (4 GB of card memory or 8 GB on a Mac for d1-Omni-2B, 6 GB or 8 GB for d1-3B), the Model page and `gesit setup --router d1-omni-2b` or `--router d1-3b` also offer [d1-Omni-2B](https://huggingface.co/LiquidAI/d1-Omni-2B-GGUF) (1.8 GB) and [d1-3B](https://huggingface.co/LiquidAI/d1-3B-GGUF) (2.9 GB), under the same licence. Elsewhere they are not offered and a settings file that names one uses d1-omni-600M, saying so once. d1-Omni-2B has not been tried by Gesit; it needs llama.cpp b13377 or newer.
 
 Try it before you turn it on, since nothing is done: `gesit route "go left" --commands left,right` prints what it would do, how sure it is and how long it took. A slow processor may need a higher `timeout_ms`, or the graphics card.
 
@@ -339,9 +344,11 @@ gesit setup --parakeet         # download Parakeet (English only) and make it th
 gesit setup --qwen             # the same for Qwen3-ASR 0.6B (1 GB)
 gesit setup --qwen-1.7b        # the same for the larger Qwen3-ASR 1.7B (2.5 GB)
 gesit setup --fun-asr          # the same for Fun-ASR (31 languages, 1.3 GB)
+gesit setup --vibevoice-asr    # the same for VibeVoice-ASR (8.9 GB), only where it fits
+gesit setup --qwen3-omni       # the same for Qwen3-Omni 30B-A3B (19.9 GB), only where it fits
 gesit setup --mcp              # say how to register Gesit in your AI app
 gesit setup --browser chrome   # what the Connect page does for a browser, and how to load the companion
-gesit setup --router           # download the experimental local router's model; turns nothing on
+gesit setup --router [name]    # download the experimental local router's model (or a larger one that fits); turns nothing on
 gesit setup --embedder         # download the experimental embedder of the settings (or name one); turns nothing on
 gesit update                   # look whether there is a newer Gesit; installs nothing
 ```
@@ -593,6 +600,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Settings window: Assist and Memory pages, decision model on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the choice of decision model pictured with the one on this computer in use; the Assist page as it is now not yet pictured. Not yet clicked through |
 | Settings window of 0.6: Home with its orb, the grouped sidebar, the Connect page, the motion of its controls | Every page pictured in both themes without a running Gesit; Home also as if Gesit listened and as if it asked, and Connect with made-up browsers and a row's steps open. Pictures show single frames: **the motion has not been watched on a desktop**, and nothing was clicked through |
 | Decision by sound (`kind = "embed"`) | CLAP2 XXS, XS and Small through clap.cpp and EmbeddingGemma 2 through llama.cpp's server asked about 40 recordings outside Gesit, on the processor of one Linux laptop, and EmbeddingGemma 2 also on Intel Iris Xe graphics; `gesit setup --embedder` and `gesit route --sound` run there. Live commands by sound beside the speech engine (`gesit transcribe --words ... --sound`, CLAP2 XXS and Parakeet on the graphics card, 2026-12-18): on the owner's 40 recordings with 16 commands, and the same with up, down, left and right, no command was started that was not said; at a pause the sound started none of them (a pause inside the command, a sound after it, or the first answer, slow while the command vectors were made), and the words did as before. On three commands said on their own the sound started them about 230 ms after the voice ended, against about 300 ms for the words. Unit tests of which of the two acts. **Not yet run:** inside Gesit with a person speaking, a game played by sound, CLAP2 Medium through clap.cpp, the settings part pictured, any other graphics card, Windows and macOS |
+| Larger models (VibeVoice-ASR, Qwen3-Omni 30B-A3B, d1-Omni-2B, d1-3B) and reading the computer | Unit tests of the fit rule, of reading the machine from saved output of Linux (`/proc`, sysfs, `nvidia-smi`), macOS (`sysctl`) and Windows (PowerShell, `nvidia-smi`), of a settings file naming a model that does not fit, and of reading VibeVoice-ASR's answer. On 2026-12-18 `gesit doctor` read this Linux laptop (Intel processor and graphics, 13 GB) and offered none; `gesit setup --qwen3-omni`, `--router` and `--router d1-omni-2b` refused with the reason and wrote nothing. Both settings parts pictured on a made-up machine with a 24 GB NVIDIA card. **Not yet run:** any of the models in Gesit, the memory each needs (worked out from its files), the readers on a real NVIDIA card, a Mac or Windows. The word error rates named are their makers' |
 | Settings written for Gesit Cloud, which has ended | Unit tests: such a file loads with the router off, is put in order once and keeps its comments. `gesit doctor` and `gesit cloud status` run with one. **Not yet run:** Gesit opened from the menu with such a file, so the notification and the settings window's notice are not yet seen |
 | Local decision model and prompt-cache order | The model itself was asked about 120 sentences outside Gesit. **Not yet run:** a person speaking to Gesit with it on, and how much of a request real providers take from their cache |
 | macOS and Windows | Unit tests run on both. The release workflow installs the `.exe` on Windows Server 2025 and the `.dmg` on macOS 15, runs `gesit setup` and starts the background process, which answers. **Not yet run:** the settings window, seeing the screen, the microphone, pointer and keyboard, and any request |
