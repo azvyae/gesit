@@ -1,5 +1,5 @@
 /** Writes the whole site into ./build: `bun run build`. */
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { renderGuide } from "../src/guide";
 import { guides } from "../src/guides";
@@ -14,6 +14,7 @@ import {
     locales,
     moved,
     origin,
+    productHuntBadge,
 } from "../src/site";
 import { scenes } from "../video/src/script";
 import { svelte, writer } from "./svelte";
@@ -127,6 +128,23 @@ export const build = async (out = join(root, "build")) => {
 
     // Files with a fixed address: icons and the share images.
     await cp(join(src, "public"), out, { recursive: true });
+    // The Product Hunt badge shows the votes. It is served from here, so a
+    // visitor's browser asks Product Hunt nothing; each build takes a new copy
+    // and keeps the one in `src/public` when Product Hunt does not answer.
+    try {
+        const answer = await fetch(productHuntBadge, {
+            signal: AbortSignal.timeout(5000),
+        });
+        const badge = await answer.text();
+        if (
+            answer.ok &&
+            badge.startsWith("<svg") &&
+            !/<script|href=/i.test(badge)
+        )
+            await writeFile(join(out, "producthunt.svg"), badge);
+    } catch {
+        // the copy that was just laid out stays
+    }
 
     const writeDownloads = await writer<HeroDownloads>("Downloads");
     const pages: Record<string, string> = {

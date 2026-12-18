@@ -183,6 +183,7 @@
     "hero_dl_mine": "Download for {os}",
     "hero_dl_other": "Download for other platforms",
     "hero_dl_phone": "Gesit runs on laptops and desktops. Open this page there to download it.",
+    "ph_alt": "Upvote Gesit on Product Hunt",
     "hero_code": "See the code on GitHub",
     "apps_h2": "Install it once, use it from the AI app you have open",
     "apps_p": "Your AI app thinks with its own model, and Gesit does the seeing, clicking and typing. Claude Code, Codex, OpenCode, Antigravity CLI, T3 Code and Amp can use it, and so can any other app that works with MCP.",

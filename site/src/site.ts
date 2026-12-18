@@ -5,6 +5,10 @@ export const origin = "https://gesit.azvya.dev";
 export const email = "hi@azvya.dev";
 export const repo = "https://github.com/azvyae/gesit";
 export const kofi = "https://ko-fi.com/azvyae";
+/** Gesit on Product Hunt, and the badge with its votes that each build copies. */
+export const productHunt = "https://www.producthunt.com/posts/gesit";
+export const productHuntBadge =
+    "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1365343&theme=dark";
 
 /** The feedback form on PingPolls. */
 export const feedbackForm = "XyREJ9";

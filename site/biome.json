@@ -6,6 +6,7 @@
             "!build",
             "!**/node_modules",
             "!video/out",
+            "!src/public/producthunt.svg",
             "!.impeccable",
             "!.wrangler"
         ]
