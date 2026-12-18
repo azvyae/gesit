@@ -1,4 +1,5 @@
-//! Speech engines, and the optional router's model (`route.rs`), that run as
+//! Speech engines, and the optional router's model (`route.rs`) and
+//! embedder (`embed.rs`), that run as
 //! their own program beside Gesit: downloaded
 //! once as the release build their makers publish, started on a port of the
 //! loopback interface, and spoken to like any OpenAI-compatible speech
@@ -275,12 +276,32 @@ pub fn reap_at(path: &Path) -> bool {
     ran
 }
 
-async fn healthy(http: &reqwest::Client, port: u16) -> bool {
-    let health = format!("http://127.0.0.1:{port}/health");
-    let asked = http.get(&health).timeout(Duration::from_secs(2)).send();
-    asked
-        .await
-        .is_ok_and(|response| response.status().is_success())
+/// How a server shows that its model is loaded.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ready {
+    /// `/health` answers with success, as llama.cpp's and CrispASR's do.
+    Health,
+    /// It turns a word into a vector. clap.cpp has no `/health`.
+    Embeds,
+}
+
+impl Ready {
+    async fn holds(self, http: &reqwest::Client, port: u16) -> bool {
+        let asked = match self {
+            Ready::Health => http
+                .get(format!("http://127.0.0.1:{port}/health"))
+                .timeout(Duration::from_secs(2)),
+            Ready::Embeds => http
+                .post(format!("http://127.0.0.1:{port}/v1/embeddings"))
+                .json(&serde_json::json!({"input": ["ready"], "encoding_format": "float"}))
+                // The first one is the slow one.
+                .timeout(Duration::from_secs(10)),
+        };
+        asked
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success())
+    }
 }
 
 /// A running speech server. It stops when this is dropped, unless it was
@@ -371,14 +392,30 @@ impl Server {
         http: &reqwest::Client,
         program: &Path,
         args: impl Fn(u16) -> Vec<String>,
+        names: (&str, &'static str),
+        files: &Path,
+        record: Option<PathBuf>,
+    ) -> Result<Self> {
+        Self::launch_until(http, program, args, names, files, record, Ready::Health).await
+    }
+
+    /// `launch`, for a server that shows in another way that it is ready.
+    pub async fn launch_until(
+        http: &reqwest::Client,
+        program: &Path,
+        args: impl Fn(u16) -> Vec<String>,
         (name, model): (&str, &'static str),
         files: &Path,
         record: Option<PathBuf>,
+        ready: Ready,
     ) -> Result<Self> {
         if let Some(path) = &record
             && let Some(known) = Record::load(path)
         {
-            if known.serves(program, &args(0)) && known.runs() && healthy(http, known.port).await {
+            if known.serves(program, &args(0))
+                && known.runs()
+                && ready.holds(http, known.port).await
+            {
                 crate::log!("the {name} server was running already: using it");
                 return Ok(Self {
                     child: None,
@@ -455,7 +492,7 @@ impl Server {
                     files.display()
                 );
             }
-            if healthy(http, port).await {
+            if ready.holds(http, port).await {
                 break;
             }
             if Instant::now() > deadline {

@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use crate::config::{self, Config, Engine, ProviderConfig};
 use crate::edit::{self, Change};
 use crate::stt::{self, Download};
-use crate::{route, system_stt};
+use crate::{embed, route, system_stt};
 
 /// The application icon, written out by `gesit setup`. Linux only: the
 /// other systems want their own picture formats, which Gesit has none of
@@ -673,6 +673,56 @@ pub fn fetch_router() -> Result<()> {
     Ok(())
 }
 
+/// `gesit setup --embedder`: downloads an embedder, the one in the
+/// settings where none is named, and what runs it. Turns nothing on.
+pub fn fetch_embedder(wanted: Option<embed::Embedder>) -> Result<()> {
+    let router = Config::load()?.router;
+    let embedder = match wanted {
+        Some(embedder) => embedder,
+        None => embed::Embedder::named(&router.embedder)?,
+    };
+    let gpu = router.gpu;
+    let title = embedder.title();
+    println!("{title}, {}:", embedder.licence());
+    println!("  {}", embedder.licence_url());
+    let runner = if embedder.is_clap() {
+        embed::RUNNER_TITLE
+    } else {
+        "llama.cpp's server, the one Qwen3-ASR uses"
+    };
+    println!("  run by {runner}");
+    let bytes = embed::missing_bytes(embedder, gpu);
+    if bytes == 0 {
+        println!("{title} is already here.");
+    } else {
+        println!("Downloading {title} ({} MB), once...", bytes / 1_000_000);
+        let http = crate::providers::http_client()?;
+        let mut last = 0;
+        let report = |done: u64, total: u64| {
+            let tenth = (done * 10).checked_div(total).unwrap_or(0);
+            if tenth > last {
+                last = tenth;
+                println!("  {}%", tenth * 10);
+            }
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(embed::install(&http, embedder, gpu, report))?;
+    }
+    let name = embedder.name();
+    let also = if router.embedder.trim().eq_ignore_ascii_case(name) {
+        String::new()
+    } else {
+        format!(" and embedder = \"{name}\"")
+    };
+    println!(
+        "Try it with `gesit route --sound <file.wav> --commands \"new tab,close tab\"`. To use it, choose \"By sound, on this computer\" under Decision model on the Model page of the settings, or write kind = \"embed\"{also} under [router] in {} and open Gesit again.",
+        config::config_path().display()
+    );
+    Ok(())
+}
+
 /// Fetches the speech engine Gesit starts with now, so the first launch
 /// starts listening at once. Not fatal: Gesit fetches it itself the first
 /// time it listens. Another engine in the config is larger and waits for the
@@ -1000,6 +1050,25 @@ fn router_check(config: &Config) -> Option<Check> {
             false,
             "Gesit Cloud's quick decisions: this computer is linked",
             "connect it on the Model page of the settings, or run `gesit cloud connect`",
+        ));
+    }
+    if router.kind == config::RouterKind::Embed {
+        let Ok(embedder) = embed::Embedder::named(&router.embedder) else {
+            return None;
+        };
+        let (model, runner) = (embed::has_model(embedder), embed::has_runner(embedder));
+        let here = |yes: bool| if yes { "here" } else { "not here" };
+        let what = format!(
+            "decision by sound (experimental): {}, model {}, runner {}",
+            embedder.title(),
+            here(model),
+            here(runner)
+        );
+        return Some(check(
+            model && runner,
+            false,
+            &what,
+            "download it on the Model page of the settings or with `gesit setup --embedder`",
         ));
     }
     (router.kind == config::RouterKind::Local).then(|| {

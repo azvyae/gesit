@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gesit companion",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Lets Gesit, the assistant on your computer, read and work the pages you give it.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtcw4a5jyDaFiWCIObVJItOvpEmah21FgLERZ948f/Ht9OnjfPl9KbJ218/XjRoO0bQu5RZFY2dRcrmJE0y8RymiH2lYRRER/VqR4ohAkDmcvdDk/HssAJ345P8RBd+Bq2vlZK8iQSSWhHFVUxs8h5ROW+kwB5LqIclrMBMXpZj95BTiqiOmsfsogVuYVkeJBE1ifh6dCqFRVmCFhoeDgvRrEGqCDL1Z4sGn6/IXna7gYXVd7vpJAgOsl4MINoGVBOh0kvktmuWEKssZ91hgPawsmHt8VEExyioUWeTg6v3ftkB4/zbm+Gxa7qxzIYMusjHSSdbPJCIO7HeJqEYBeZQIDAQAB",
   "minimum_chrome_version": "116",

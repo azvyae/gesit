@@ -19,6 +19,10 @@
 //! screen where the user allows that, so it is asked while the speech engine
 //! still makes out the words; `crossing.rs` is where both results meet. The
 //! local one gets the words and nothing else.
+//!
+//! The embedder (`embed.rs`) hears the recording too, on this computer: it
+//! names a command whose sound is close to what was said, and leaves
+//! everything else to the model.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -81,10 +85,14 @@ impl Attached {
         Self(Arc::new(data))
     }
 
-    fn sent_as(&self, content_type: &str) -> Value {
+    /// What it holds, as base64 text for a request.
+    pub(crate) fn base64(&self) -> String {
         use base64::Engine as _;
-        let data = base64::engine::general_purpose::STANDARD.encode(self.0.as_slice());
-        json!({"content_type": content_type, "data": data})
+        base64::engine::general_purpose::STANDARD.encode(self.0.as_slice())
+    }
+
+    fn sent_as(&self, content_type: &str) -> Value {
+        json!({"content_type": content_type, "data": self.base64()})
     }
 }
 
@@ -190,6 +198,11 @@ pub trait Router: Send + Sync {
     fn rests(&self) -> bool {
         false
     }
+
+    /// How long it may take before the model decides instead.
+    fn time_limit(&self, config: &Routing) -> Duration {
+        Duration::from_millis(config.timeout_ms)
+    }
 }
 
 /// The router the settings ask for, ready to be asked. None when it is off.
@@ -218,6 +231,10 @@ pub async fn open(
             remote.prewarm().await;
             Ok(Some(remote))
         }
+        RouterKind::Embed => {
+            let embed = crate::embed::Embed::open(config, http, Some(crate::embed::record_path()));
+            Ok(Some(Arc::new(embed.await?)))
+        }
     }
 }
 
@@ -225,12 +242,12 @@ pub async fn open(
 /// comes out as [`Route::Think`].
 pub async fn decide(router: &dyn Router, state: &RouteState, config: &Routing) -> Decision {
     let started = Instant::now();
-    let (limit, threshold) = if router.is_sure() {
-        (config.cloud_timeout_ms, 0.0)
+    let threshold = if router.is_sure() {
+        0.0
     } else {
-        (config.timeout_ms, config.threshold)
+        config.threshold
     };
-    let limit = Duration::from_millis(limit);
+    let limit = router.time_limit(config);
     let (decision, why) = match tokio::time::timeout(limit, router.decide(state)).await {
         Ok(Ok(decision)) => settle(decision, threshold, &state.commands),
         Ok(Err(e)) => (Decision::think(0.0), Some(format!("it failed: {e:#}"))),
@@ -248,7 +265,11 @@ pub async fn decide(router: &dyn Router, state: &RouteState, config: &Routing) -
 
 /// Holds an answer against the settings and what is possible. Returns why it
 /// was not taken as it came.
-fn settle(decision: Decision, threshold: f32, commands: &[String]) -> (Decision, Option<String>) {
+pub(crate) fn settle(
+    decision: Decision,
+    threshold: f32,
+    commands: &[String],
+) -> (Decision, Option<String>) {
     let Decision { route, confidence } = decision;
     if !(0.0..=1.0).contains(&confidence) {
         return (Decision::think(0.0), Some("no usable confidence".into()));
@@ -291,7 +312,7 @@ fn plain(text: &str, room: usize) -> String {
 }
 
 /// The commands as they are offered: plain words, each once.
-fn offered(state: &RouteState) -> Vec<String> {
+pub(crate) fn offered(state: &RouteState) -> Vec<String> {
     let mut commands: Vec<String> = Vec::new();
     for command in &state.commands {
         let command = normalize(command);
