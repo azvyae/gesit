@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::config::{self, Config, Engine, ProviderConfig};
 use crate::edit::{self, Change};
@@ -623,11 +623,27 @@ fn download(wanted: Download, gpu: bool) -> Result<()> {
         .block_on(wanted.install(&http, gpu, report))
 }
 
+/// Refuses a larger model this computer cannot run, with the reason.
+pub fn may_fetch(wanted: Download) -> Result<()> {
+    match wanted.fits(crate::hardware::Machine::here()) {
+        crate::hardware::Fit::Yes => Ok(()),
+        crate::hardware::Fit::No(why) => {
+            bail!("{why} Gesit offers it only on a computer that can run it.")
+        }
+    }
+}
+
 /// Downloads an engine where it is not here yet, and makes it the speech
 /// engine.
 pub fn fetch_engine(wanted: Download) -> Result<()> {
+    may_fetch(wanted)?;
     let gpu = Config::load()?.voice.gpu;
     let name = wanted.title();
+    if let Download::Large(model) = wanted {
+        println!("{name}, {}:", crate::large::licence(model));
+        println!("  {}", crate::large::licence_url(model));
+        println!("  {}", crate::large::note(model));
+    }
     if wanted.ready(gpu) {
         println!("{name} is already here.");
     } else {
@@ -635,21 +651,51 @@ pub fn fetch_engine(wanted: Download) -> Result<()> {
     }
     let config = edit::save(&wanted.choice())?;
     println!("Speech to text: {name}, on this computer. Quit Gesit and open it again to use it.");
-    if let Some(gap) = stt::gap(wanted.engine(), &config.voice.languages()) {
+    if let Some(gap) = wanted.gap(&config.voice.languages()) {
         println!("{gap}");
+    }
+    if let Download::Large(_) = wanted
+        && !config.voice.gpu
+    {
+        println!(
+            "It is meant for the graphics card: turn that on in the settings, under Voice, or write gpu = true under [voice]."
+        );
     }
     Ok(())
 }
 
-/// Downloads the local router's model and the server that runs it. Turns
-/// nothing on: that is a line in the config.
-pub fn fetch_router() -> Result<()> {
-    let gpu = Config::load()?.router.gpu;
-    let title = route::MODEL_TITLE;
+/// Downloads a decision model for the local router, the one in the settings
+/// where none is named, and the server that runs it. Turns nothing on: that
+/// is a line in the config. A larger one this computer cannot run is refused.
+pub fn fetch_router(wanted: Option<route::Decider>) -> Result<()> {
+    let config = Config::load()?;
+    let decider = match wanted {
+        Some(decider) => decider,
+        None => {
+            if let Some(why) = &config.unfit.router {
+                bail!("{why} Gesit offers it only on a computer that can run it.");
+            }
+            match route::Decider::named(&config.router.model) {
+                Some(decider) => decider,
+                None => bail!(
+                    "router.model is a file of your own ({}): there is nothing to download",
+                    config.router.model
+                ),
+            }
+        }
+    };
+    if let crate::hardware::Fit::No(why) = decider.fits(crate::hardware::Machine::here()) {
+        bail!("{why} Gesit offers it only on a computer that can run it.");
+    }
+    let gpu = config.router.gpu;
+    let title = decider.title();
     println!("{title}, under the {}:", route::LICENCE);
-    println!("  {}", route::LICENCE_URL);
+    println!("  {}", decider.licence_url());
     println!("  {}", route::LICENCE_LIMIT);
-    let bytes = route::missing_bytes(gpu);
+    if decider.is_large() {
+        println!("  {}", decider.note());
+    }
+    let bytes = route::missing_bytes(decider, gpu);
     if bytes == 0 {
         println!("{title} is already here.");
     } else {
@@ -666,10 +712,16 @@ pub fn fetch_router() -> Result<()> {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(route::install(&http, gpu, report))?;
+            .block_on(route::install(&http, decider, gpu, report))?;
     }
+    let name = decider.name();
+    let also = if config.router.model.trim().eq_ignore_ascii_case(name) {
+        String::new()
+    } else {
+        format!(" and model = \"{name}\"")
+    };
     println!(
-        "Try it with `gesit route \"go left\" --commands left,right`. To use it, choose it under Decision model on the Model page of the settings, or write kind = \"local\" under [router] in {} and open Gesit again.",
+        "Try it with `gesit route \"go left\" --commands left,right`. To use it, choose it under Decision model on the Model page of the settings, or write kind = \"local\"{also} under [router] in {} and open Gesit again.",
         config::config_path().display()
     );
     Ok(())
@@ -979,7 +1031,7 @@ fn gpu_check(config: &Config) -> Option<Check> {
 fn language_check(config: &Config) -> Option<Check> {
     let voice = &config.voice;
     let wanted = Download::of(voice)?;
-    let gap = stt::gap(wanted.engine(), &voice.languages())?;
+    let gap = wanted.gap(&voice.languages())?;
     Some(check(
         false,
         false,
@@ -1061,6 +1113,59 @@ fn ended_note(config: &Config) -> Option<Check> {
             "",
         )
     })
+}
+
+/// What this computer is, and which larger models it is offered. None of
+/// them has been tried by Gesit.
+fn machine_note(machine: &crate::hardware::Machine) -> Check {
+    let speech = crate::large::fitting(machine)
+        .into_iter()
+        .map(crate::large::title);
+    let deciders = route::Decider::ALL
+        .into_iter()
+        .filter(|one| one.is_large() && one.fits(machine).yes())
+        .map(route::Decider::title);
+    let larger: Vec<&str> = speech.chain(deciders).collect();
+    let what = if larger.is_empty() {
+        format!(
+            "this computer: {}; no larger models for it (they need an NVIDIA graphics card with 4 GB of memory or more, or a Mac with an M3 chip or newer)",
+            machine.summary()
+        )
+    } else {
+        format!(
+            "this computer: {}; larger models it can run: {} (not tried by Gesit yet)",
+            machine.summary(),
+            larger.join(", ")
+        )
+    };
+    check(true, false, &what, "")
+}
+
+/// A larger model the settings name that this computer cannot run: the
+/// default of its kind is used instead.
+fn unfit_notes(config: &Config) -> Vec<Check> {
+    let unfit = &config.unfit;
+    let voice = unfit.voice.as_ref().map(|why| {
+        check(
+            false,
+            false,
+            "voice: the speech model in the settings runs on this computer",
+            &format!("{why} Parakeet listens instead; choose another engine in the settings window, under Voice"),
+        )
+    });
+    let router = unfit
+        .router
+        .as_ref()
+        .filter(|_| config.router.kind == config::RouterKind::Local)
+        .map(|why| {
+            check(
+                false,
+                false,
+                "local router: the decision model in the settings runs on this computer",
+                &format!("{why} d1-omni-600M decides instead"),
+            )
+        });
+    voice.into_iter().chain(router).collect()
 }
 
 /// Whether what decides before the model can run, where it is asked for.
@@ -1209,9 +1314,11 @@ pub fn checks() -> Vec<Check> {
             checks.extend(old_models_note());
             checks.extend(router_check(config));
             checks.extend(ended_note(config));
+            checks.extend(unfit_notes(config));
         }
         Err(e) => checks.push(check(false, true, "config is valid", &format!("{e:#}"))),
     }
+    checks.push(machine_note(crate::hardware::Machine::here()));
     system_checks(&mut checks);
     checks.push(check(
         in_menu(),

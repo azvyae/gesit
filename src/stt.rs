@@ -1,6 +1,7 @@
 //! Speech to text. The engines that run on this machine are programs beside
 //! Gesit, downloaded once: Parakeet (`parakeet.rs`), which Gesit starts with,
-//! Qwen3-ASR (`qwen.rs`) and Fun-ASR (`funasr.rs`). `voice.engine` picks one
+//! Qwen3-ASR (`qwen.rs`), Fun-ASR (`funasr.rs`) and, on a computer that can
+//! run them, the larger models of `large.rs`. `voice.engine` picks one
 //! of them, the recognizer of the system (`system_stt.rs`, Windows and macOS)
 //! or any OpenAI-compatible speech-to-text endpoint.
 
@@ -8,9 +9,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{self, Engine, QwenSize, Voice};
+use crate::config::{self, Engine, LargeAsr, QwenSize, Voice};
 use crate::edit::Change;
-use crate::{crisp, funasr, parakeet, qwen, sidecar, system_stt};
+use crate::{crisp, funasr, large, parakeet, qwen, sidecar, system_stt};
 
 /// An engine that Gesit downloads and runs beside itself.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -18,6 +19,8 @@ pub enum Download {
     Parakeet,
     Qwen(QwenSize),
     FunAsr,
+    /// Only where it fits (`large::fits`).
+    Large(LargeAsr),
 }
 
 impl Download {
@@ -27,6 +30,7 @@ impl Download {
             Engine::Parakeet => Some(Download::Parakeet),
             Engine::Qwen => Some(Download::Qwen(voice.qwen_model)),
             Engine::FunAsr => Some(Download::FunAsr),
+            Engine::Large => Some(Download::Large(voice.large_model)),
             Engine::System | Engine::Endpoint => None,
         }
     }
@@ -36,6 +40,7 @@ impl Download {
             Download::Parakeet => Engine::Parakeet,
             Download::Qwen(_) => Engine::Qwen,
             Download::FunAsr => Engine::FunAsr,
+            Download::Large(_) => Engine::Large,
         }
     }
 
@@ -44,7 +49,7 @@ impl Download {
         match self {
             Download::Parakeet => Some(&parakeet::MODEL),
             Download::FunAsr => Some(&funasr::MODEL),
-            Download::Qwen(_) => None,
+            Download::Qwen(_) | Download::Large(_) => None,
         }
     }
 
@@ -53,6 +58,7 @@ impl Download {
             Download::Parakeet => parakeet::MODEL.name,
             Download::FunAsr => funasr::MODEL.name,
             Download::Qwen(size) => qwen::title(size),
+            Download::Large(model) => large::title(model),
         }
     }
 
@@ -63,6 +69,8 @@ impl Download {
             Download::Qwen(QwenSize::Small) => "--qwen",
             Download::Qwen(QwenSize::Large) => "--qwen-1.7b",
             Download::FunAsr => "--fun-asr",
+            Download::Large(LargeAsr::VibeVoice) => "--vibevoice-asr",
+            Download::Large(LargeAsr::QwenOmni) => "--qwen3-omni",
         }
     }
 
@@ -71,6 +79,7 @@ impl Download {
     pub fn ready(self, gpu: bool) -> bool {
         match self {
             Download::Qwen(size) => qwen::ready(size, gpu),
+            Download::Large(model) => large::ready(model, gpu),
             _ => self.model().is_some_and(|model| model.ready(gpu)),
         }
     }
@@ -84,6 +93,7 @@ impl Download {
     pub fn missing_bytes(self, gpu: bool) -> u64 {
         match self {
             Download::Qwen(size) => qwen::missing_bytes(size, gpu),
+            Download::Large(model) => large::missing_bytes(model, gpu),
             _ => self.model().map_or(0, |model| model.missing_bytes(gpu)),
         }
     }
@@ -100,6 +110,7 @@ impl Download {
             Download::Qwen(size) => qwen::install(http, size, gpu, progress).await,
             Download::Parakeet => parakeet::MODEL.install(http, gpu, progress).await,
             Download::FunAsr => funasr::MODEL.install(http, gpu, progress).await,
+            Download::Large(model) => large::install(http, model, gpu, progress).await,
         }
     }
 
@@ -108,10 +119,33 @@ impl Download {
         let engine = Change::Text(self.engine().key().into());
         let mut changes: Vec<(&'static [&'static str], Change)> =
             vec![(&["voice", "engine"], engine)];
-        if let Download::Qwen(size) = self {
-            changes.push((&["voice", "qwen_model"], Change::Text(size.key().into())));
+        match self {
+            Download::Qwen(size) => {
+                changes.push((&["voice", "qwen_model"], Change::Text(size.key().into())));
+            }
+            Download::Large(model) => {
+                changes.push((&["voice", "large_model"], Change::Text(model.key().into())));
+            }
+            _ => {}
         }
         changes
+    }
+
+    /// Whether this computer can run it: the larger models only where they
+    /// fit, the others everywhere.
+    pub fn fits(self, machine: &crate::hardware::Machine) -> crate::hardware::Fit {
+        match self {
+            Download::Large(model) => large::fits(model, machine),
+            _ => crate::hardware::Fit::Yes,
+        }
+    }
+
+    /// Which of the languages the user speaks it does not know, in words.
+    pub fn gap(self, spoken: &[String]) -> Option<String> {
+        match self {
+            Download::Large(model) => missing(large::languages(model), spoken),
+            _ => gap(self.engine(), spoken),
+        }
     }
 }
 
@@ -122,8 +156,14 @@ pub fn gap(engine: Engine, spoken: &[String]) -> Option<String> {
     let known: &[&str] = match engine {
         Engine::Parakeet => &parakeet::LANGUAGES,
         Engine::FunAsr => &funasr::LANGUAGES,
-        Engine::Qwen | Engine::System | Engine::Endpoint => return None,
+        // Each of its models has its own: see `Download::gap`.
+        Engine::Large | Engine::Qwen | Engine::System | Engine::Endpoint => return None,
     };
+    missing(known, spoken)
+}
+
+/// The languages of `spoken` that are not `known`, in words.
+fn missing(known: &[&str], spoken: &[String]) -> Option<String> {
     let missing: Vec<&str> = spoken
         .iter()
         .filter(|code| !known.contains(&code.as_str()))
@@ -542,6 +582,14 @@ pub enum Stt {
     /// told before it listens: the languages to keep to, the names to
     /// expect.
     Qwen(Box<sidecar::Server>, reqwest::Client, String, qwen::Speech),
+    /// A larger model in llama.cpp's server, the same way.
+    Large(
+        Box<sidecar::Server>,
+        reqwest::Client,
+        String,
+        LargeAsr,
+        qwen::Speech,
+    ),
     /// The recognizer of Windows or macOS.
     System(std::sync::Arc<system_stt::Recognizer>),
 }
@@ -665,6 +713,16 @@ impl Stt {
                 .await?;
                 return Ok(Stt::Qwen(server, http.clone(), label, speech));
             }
+            Engine::Large => {
+                let model = voice.large_model;
+                let speech = large::speech(&voice.languages(), &hint);
+                let have = large::ready(model, true);
+                let (server, label) = start_beside(large::title(model), voice.gpu, have, |gpu| {
+                    large::start(http, model, gpu, lasting)
+                })
+                .await?;
+                return Ok(Stt::Large(server, http.clone(), label, model, speech));
+            }
             engine => engine,
         };
         // The two that run in CrispASR's server.
@@ -687,7 +745,7 @@ impl Stt {
     /// Keeps an engine's server running after this is dropped: for a Gesit
     /// that starts over, whose next process then hears at once.
     pub fn leave(&self) {
-        if let Stt::Beside(server, ..) | Stt::Qwen(server, ..) = self {
+        if let Stt::Beside(server, ..) | Stt::Qwen(server, ..) | Stt::Large(server, ..) = self {
             server.leave();
         }
     }
@@ -701,7 +759,9 @@ impl Stt {
     pub fn label(&self) -> String {
         match self {
             Stt::Remote(..) => "speech-to-text endpoint".into(),
-            Stt::Beside(_, _, label, _) | Stt::Qwen(_, _, label, _) => label.clone(),
+            Stt::Beside(_, _, label, _)
+            | Stt::Qwen(_, _, label, _)
+            | Stt::Large(_, _, label, ..) => label.clone(),
             Stt::System(recognizer) => recognizer.label(),
         }
     }
@@ -732,6 +792,13 @@ impl Stt {
                 }
                 None => qwen::transcribe(server, http, &samples, speech).await?,
             },
+            Stt::Large(server, http, _, model, speech) => {
+                let speech = match words {
+                    Some(words) => speech.expecting(words),
+                    None => speech.clone(),
+                };
+                large::transcribe(server, http, *model, &samples, &speech).await?
+            }
             Stt::System(recognizer) => {
                 let recognizer = recognizer.clone();
                 tokio::task::spawn_blocking(move || recognizer.transcribe(&samples))
@@ -873,6 +940,8 @@ mod tests {
             Download::Qwen(QwenSize::Small),
             Download::Qwen(QwenSize::Large),
             Download::FunAsr,
+            Download::Large(LargeAsr::VibeVoice),
+            Download::Large(LargeAsr::QwenOmni),
         ];
         for (at, one) in all.iter().enumerate() {
             let mut text = config::EXAMPLE.to_string();
