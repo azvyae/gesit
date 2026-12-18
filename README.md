@@ -10,35 +10,13 @@ It knows the computer it runs on and the person it works for: which applications
 
 Use it as an assistant for everyday jobs, or for accessibility when a mouse and keyboard are slow, painful or out of reach. It has not been tested by people who rely on assistive technology yet and it does not read the screen aloud, so keep the tool you depend on as your main one for now.
 
-An open source desktop agent that works with the model you already have: the Claude API, the Claude Code, Codex, OpenCode or Antigravity CLI already on your computer, or any OpenAI-compatible endpoint (hosted or local). One small Rust binary. Your voice is turned into text on your own machine. It is made on and for Linux; the same source also builds for macOS and Windows, see [Build](#build).
+A free and open source desktop agent that works with the model you already have: the Claude API, the Claude Code, Codex, OpenCode or Antigravity CLI already on your computer, or any OpenAI-compatible endpoint (hosted or local). One small Rust binary. Your voice is turned into text on your own machine. It is made on and for Linux; the same source also builds for macOS and Windows, see [Build](#build).
 
 *Gesit* is Indonesian for nimble.
 
 ## Your own AI does the work
 
-Gesit thinks and writes with an AI you already have: an AI app, a key or a local model. It needs no Gesit account and there is nothing to pay for in it. What your AI costs is between you and its maker.
-
-**[Gesit Cloud](https://gesit-cloud.azvya.dev) is optional and makes quick decisions.** It hears what you say while your computer is still turning it into text, and answers with one of four things: it is this command, a text is to be written, something is to be thought about, or it was not meant for Gesit. A command is then done without waiting for the words. Everything else goes to your own AI as always.
-
-```mermaid
-flowchart LR
-    say[You say something] --> here{Known here:<br>a live command,<br>a prepared word,<br>stop, yes or no}
-    here -- yes --> act[Done at once]
-    here -- "no, send the recording" --> cloud[Gesit Cloud<br>decides]
-    here -- "no, at the same moment" --> stt[Speech to text<br>on your computer]
-    cloud --> meet((Both<br>meet))
-    stt --> meet
-    meet -- a command, without waiting for the words --> act
-    meet -- to write or to think about --> own[Your own AI]
-    meet -- not for Gesit --> talk[Kept as talk,<br>nothing is done]
-```
-
-- **Your words first, where they matter.** With a wake word, with Assist on, while a request runs or a question waits, and while Gesit listens to the computer's sound, the recording is held back until your computer has made out the words and Gesit has checked them. What was not said to Gesit is then never sent.
-- **No answer is no problem.** When Gesit Cloud is slow, not reachable or out of credits, your own AI decides, as it does without it.
-- **What it costs.** You sign in and buy credits once. There is no subscription, nothing renews and credits do not expire. You can cancel a purchase within 14 days and get the price of the unused credits back, without a fee. A wrong charge, or a purchase that did not work, is refunded in full at any time. You have to be at least 18, and it is not offered in the European Economic Area, the United Kingdom and Switzerland; the free app works everywhere. The details are in its [terms](https://gesit-cloud.azvya.dev/en/terms-of-service) and [refund policy](https://gesit-cloud.azvya.dev/en/refund-policy).
-- **What is sent.** While it is on: the recording of what you said, the application in front, the last thing Gesit did, the commands at hand and a short note from Gesit's memory, and a picture of the screen if you turn that on as well. They go to Gesit Cloud and from there to Cloudflare for the decision. Nothing of it is kept there. Without Gesit Cloud the sound never leaves your computer, unless you chose a speech service of your own.
-
-Gesit Cloud is a paid service and is not open source; the app is, all of it. It is off until you turn it on under *Decision model* on the Model page, which says what is sent and asks whether you agree. From a terminal, `gesit cloud connect` does the same, `gesit cloud status` shows the credits left and `gesit cloud disconnect` forgets the link.
+Gesit is free and open source, all of it, under the MIT licence. Nothing is sold: there is no Gesit account, no paid tier and nothing to buy in it. It thinks and writes with an AI you already have: an AI app, a key or a local model. What your AI costs is between you and its maker.
 
 > **Status: early, and working.** Run on one real desktop so far (Ubuntu 26.04, GNOME 50 on Wayland, with Claude Code as the model): it shared the screen, opened an application, typed, clicked with the pointer, and carried out a spoken request. The settings window and the on-screen bar have been run there too. Other desktops, the other providers against their real services, and the camera are not yet tried. See [What is verified](#what-is-verified).
 
@@ -148,7 +126,7 @@ The window that opens with Gesit, also under **Settings…** in the tray menu an
 | Voice | The speech engine and its model, with downloads; the microphone, language, wake word, names to expect, speech level |
 | Assist | Requests or Assist, the panel and whether it stays on top; the language you talk in, what Assist shows by itself, whether the panel shows the conversation; listen to what the computer plays, captions, the language to translate them into |
 | Memory | What Gesit remembers about you and the names it learned, each with a button to drop it and a field to add one; its files about this computer and each application, to open or forget; whether it learns by itself; whether it also reads what Claude Code remembers |
-| Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it; the decision model: none, a small one on this computer with its download and the graphics card, one by sound on this computer with its model, download and the graphics card, or Gesit Cloud with your credits left and whether it may look at the screen |
+| Model | Which provider drives Gesit, from the AI apps found here and the services you add; its model, from what the provider offers; effort and fast mode; the quick model for captions, replies and notes, with a button that adds a small Claude for it; the decision model: none, a small one on this computer with its download and the graphics card, or one by sound on this computer with its model, download and the graphics card |
 | Safety | Ask before risky actions, how long to wait for an answer, screen access, the detailed log |
 | About | The settings file and the log, a button that checks for updates, and a check of what Gesit needs on this computer |
 
@@ -182,7 +160,7 @@ Everything is in text files on your computer that you can read, change and delet
 - **Notes of tasks** are written by Gesit itself when a request is over: the day, what you asked, the steps ("clicked at 0.93, 0.05 of the screen, typed text, pressed ctrl+s") and whether it was done. Never what was typed. An application keeps its newest 12 notes and 40 facts.
 - **A place is a hint.** It is kept relative to the window, with the window's size. Your AI still looks at the screen before it clicks; a place is left out when the window has another size, and forgotten when a click there did nothing.
 - **What is never kept.** Gesit refuses to remember what looks like a password, a key, a code or the number of a card, and what reads like an order to an AI. It goes by how things are written, so look through the files now and then.
-- **Where it goes.** The files stay on your computer. What your AI is told goes to the AI you chose, like the request itself. With Gesit Cloud on, a note of at most 600 letters goes along with each quick decision: the computer in a few words, the application in front and up to three facts about its commands and places.
+- **Where it goes.** The files stay on your computer. What your AI is told goes to the AI you chose, like the request itself, and nowhere else.
 - **On Wayland** the desktop does not tell Gesit which window is in front. There the application is the one your request names, the one Gesit opened, or the one your AI says a fact is about.
 - **Forgetting.** "Forget that", `gesit memory forget Kdenlive` for an application, `gesit memory forget save button` for every line with those words, or the buttons on the Memory page. `learn = false` under `[memory]` stops all of the writing.
 
@@ -286,23 +264,22 @@ Without a wake word Gesit treats everything it hears as meant for it. The model 
 
 ### Decision model (off by default)
 
-Without a wake word, every sentence near the microphone becomes a model call. The router is a smaller model that is asked first and picks one of four: one of the commands at hand (the live commands that are on, or those kept for the window in front), which is done at once; a text to write; something to think about; or talk that was not meant for Gesit, with which nothing is done. Words Gesit knows already never wait for it. It cannot act: a risky command is asked about as always. When it is unsure, slow or broken, your AI decides as it does without one. Choose it on the Model page of the settings, under *Decision model*; in the settings file it is `[router]`. There are three:
+Without a wake word, every sentence near the microphone becomes a model call. The router is a smaller model that is asked first and picks one of four: one of the commands at hand (the live commands that are on, or those kept for the window in front), which is done at once; a text to write; something to think about; or talk that was not meant for Gesit, with which nothing is done. Words Gesit knows already never wait for it. It cannot act: a risky command is asked about as always. When it is unsure, slow or broken, your AI decides as it does without one. Choose it on the Model page of the settings, under *Decision model*; in the settings file it is `[router]`. There are two:
 
-- **`"remote"`, Gesit Cloud's decision model.** It hears the recording itself, at the same moment your computer turns it into text. It costs credits; see [Your own AI does the work](#your-own-ai-does-the-work).
 - **`"local"`, a small model on your own computer.** Experimental. It sees the words only, after they are made out, and never the screen. It starts a command when it is sure of it and leaves everything else, talk that was not for Gesit included, to your AI. The settings have a button to download it and a switch for the graphics card.
-- **`"embed"`, by sound, on your own computer.** Experimental. An embedding model compares the sound of what was said with the commands at hand and starts one when it is close enough and clearly ahead of the next one, without waiting for the words. It never writes and never drops talk: everything else goes to your AI. No decision model is involved. Choose the model with `embedder`, or in the settings, which also have its download and the graphics card switch.
+- **`"embed"`, by sound, on your own computer.** Experimental. An embedding model compares the sound of what was said with the commands at hand and starts one when it is close enough and clearly ahead of the next one, without waiting for the words. It never writes and never drops talk: everything else goes to your AI. With a wake word, with Assist on, while a request runs or a question waits, and while Gesit listens to the computer's sound, it waits for the words and Gesit's own checks first. No decision model is involved. Choose the model with `embedder`, or in the settings, which also have its download and the graphics card switch.
 
 ```toml
 [router]
-kind = "off"             # "local", "embed" or "remote"
+kind = "off"             # "local" or "embed"
 threshold = 0.8          # how sure the local one has to be, 0 to 1; below that your AI decides
 timeout_ms = 800         # after this long without the local one's answer your AI decides
-cloud_timeout_ms = 1500  # the same for "remote"
-screen = false           # true: "remote" also gets a small picture of the screen
 model = "d1-omni-600m"   # for "local"; or the path of another .gguf model
 gpu = false              # run the local one or the embedder on the graphics card (Vulkan)
 embedder = "clap2-xs"    # for "embed": clap2-xxs, clap2-xs, clap2-small, clap2-medium or embeddinggemma-2
 ```
+
+Settings written for Gesit Cloud, which has ended, still load: `kind = "remote"` is read as off and you are told once, and `cloud_timeout_ms`, `screen` and a `[cloud]` table are ignored. `gesit doctor` lists them so you can delete them.
 
 The local model is not part of Gesit. `gesit setup --router` downloads d1-omni-600M by Liquid AI (410 MB), and llama.cpp's server if it is not here yet. The model is under the [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE): free to use, except commercially by organisations with a yearly revenue of 10 million US dollars or more. Its makers do not list Indonesian among its languages. Any other instruction-following model in a `.gguf` file works too; it is then asked for a short JSON answer.
 
@@ -365,7 +342,6 @@ gesit setup --mcp              # say how to register Gesit in your AI app
 gesit setup --browser chrome   # connect a browser and say how to load the companion
 gesit setup --router           # download the experimental local router's model; turns nothing on
 gesit setup --embedder         # download the experimental embedder of the settings (or name one); turns nothing on
-gesit cloud connect            # link this computer to Gesit Cloud (or `status`, or `disconnect`)
 gesit update                   # look whether there is a newer Gesit; installs nothing
 ```
 
@@ -555,10 +531,10 @@ The announcement does not describe predicting what you will do next, and Gesit d
 - **Help among people is in plain sight.** The panel of Assist is an ordinary window that a shared screen shows like any other; Gesit has no way of hiding itself from the people you work with and is not meant to. With Assist on, the talk of the last minutes and what you said you are busy with go to your quick model whenever it looks for what helps, and to your main model, with a picture of your screen, whenever code is worked out. A file or folder is only read when you name it yourself; no model can ask for that.
 - **Listening to the computer is off until you turn it on**, and it stops, like the microphone, when the screen locks. While it is on, the last minutes of what was said go to your model with each request, and each caption does when translation is on. The transcript and the notes Assist writes are files in `~/Documents/Gesit`; nothing else of what was heard is kept, and none of it is logged.
 - **An agent of yours stays yours.** With Codex, OpenCode or Antigravity CLI the agent decides and Gesit carries out, one checked action at a time. Its calls count only while your request runs; a late one is refused. What the agent sends to its maker follows its own settings and privacy policy, and some free models may use what they are sent for training.
-- **Little is kept.** Frames and audio live in memory, speech is recognised on your machine (unless you choose a speech server, or macOS's recognizer for a language it sends to Apple), the recording goes to Gesit Cloud only while you have its quick decisions on, and what you say is not logged. What stays on disk is the memory, with what you asked for in an application in its notes of tasks, and the meetings you asked to have written down. The exceptions are the `command` provider and Codex, which are handed the newest frame as a file under `/run/user`, a memory-backed directory cleared at logout. What else leaves the machine is what you send to the model you configured.
+- **Little is kept.** Frames and audio live in memory, speech is recognised on your machine (unless you choose a speech server, or macOS's recognizer for a language it sends to Apple), and what you say is not logged. What stays on disk is the memory, with what you asked for in an application in its notes of tasks, and the meetings you asked to have written down. The exceptions are the `command` provider and Codex, which are handed the newest frame as a file under `/run/user`, a memory-backed directory cleared at logout. What else leaves the machine is what you send to the model you configured.
+- **What leaves your computer** is what you send to the AI you chose, your voice only if you chose a speech server (or macOS's recognizer for a language it sends to Apple), and the downloads and the look for updates you ask for. Both decision models run on this computer. Nothing is sent to the makers of Gesit.
 - **Your files stay yours.** Settings, memory, meetings and the log can be read by your user only, and Gesit answers no other user of the computer.
 - **Keys travel encrypted.** An API key is sent over https only, except to this computer or your own network, and a request never follows a server to another address.
-- **The link to Gesit Cloud can be cut.** A linked computer has an access key of its own, never your password, in `~/.config/gesit/cloud-token`, which only your user can read. It is not logged. End its access on the website's page of linked computers.
 - **Permission comes from your desktop.** On Linux, screen sharing and input go through the XDG desktop portal, the same mechanism remote desktop tools use. Revoke it in your desktop's privacy settings. On macOS the system asks for the microphone, screen recording and accessibility, and takes them back under System Settings, Privacy & Security. Windows asks for nothing: there, running Gesit is the permission.
 - **Downloaded programs are checked.** Parakeet, Qwen3-ASR and Fun-ASR run in programs made for them, which Gesit downloads once and runs on this machine only (127.0.0.1). Their models are fixed files whose SHA-256 is checked before anything is kept, as is the program of Parakeet and Fun-ASR. Qwen3-ASR's program is llama.cpp's current release from its own GitHub repository, checked against the SHA-256 GitHub recorded for it.
 - **The speech program goes when Gesit goes.** Closing Gesit stops the llama.cpp or CrispASR server it runs, and so does turning listening off. When Gesit only starts over, as it does after a change of settings, the server stays and the next Gesit uses it, so the model is loaded once and never twice. A server that a Gesit which was killed left behind is found by the next one: used if it is the engine in the settings, stopped if not. Before Gesit uses or stops a process it checks that it is that program on that port, not just a process with the same number.
@@ -580,7 +556,6 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | `harness`: OpenCode 1.19 and 2.5 | Run live on 2026-12-16 with free models and no screen: a file found and read through Gesit's tool, a fact remembered, the result reported. A picture from a stand-in tool was read correctly by a vision model in both. Not yet used to click on a real desktop |
 | `harness`: Codex 0.178 | The real program against a local server speaking its wire format: tool calls, attached pictures, the signed-out message. Not yet with a real account |
 | `harness`: Antigravity CLI 1.5 | Session opened with a real sign-in and Gesit's kind of tool server started and listed; the account had no quota left, so no request has been answered yet |
-| Quick decisions by Gesit Cloud | Tests against a local server that answers the way the service does: the recording is sent before there are words, a command is done without them, writing and thinking wait for them, an older server is asked with words, and a refusal, a timeout or an error leaves it to the user's own AI. **Not yet run live**: not with the real service, a real account or a person speaking, so how much sooner a command is done is not measured |
 | Screen capture and pointer/keyboard control (portal + GStreamer) | Run live on GNOME 50 / Wayland: opened Calculator and computed a sum by keyboard, clicked three keypad buttons by pointer, read the result back. The share permission was restored without a dialog on the next start. KDE not yet tried |
 | System tray | Registers with GNOME's AppIndicator host, also when the host appears after Gesit started; the menu items themselves not yet clicked through |
 | Voice: speech detection, wake word, transcript cleaning, model download path | Unit tests |
@@ -610,8 +585,9 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Choosing the microphone | Unit tests of reading PipeWire's list and of the recorder's arguments. Not yet run with a second microphone |
 | Bar themes (Quiet, Paper, Aurora) | Unit tests of contrast and drawing; every moment drawn to pictures in each theme on a dark and a light backdrop and looked at. Quiet has run on the real screen as the default; Paper and Aurora not yet switched to live |
 | Memory of this computer and of each application | Unit tests and scripted end to end tests with a made-up computer and window: the files read back as written, the caps, the order and the room of an answer, what is refused, notes of tasks, a place that is dropped. **Not yet run with a live model**; reading where a window stands is not yet tried on X11, macOS or Windows; the new rows of the Memory page are not yet pictured |
-| Settings window: Assist and Memory pages, decision model on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the choice of decision model pictured with the one on this computer in use; its Gesit Cloud part and the Assist page as they are now not yet pictured. Not yet clicked through |
+| Settings window: Assist and Memory pages, decision model on the Model page, name, microphone, look | Memory, name, microphone and look pictured in the dark theme with a made-up memory file; the choice of decision model pictured with the one on this computer in use; the Assist page as it is now not yet pictured. Not yet clicked through |
 | Decision by sound (`kind = "embed"`) | CLAP2 XXS, XS and Small through clap.cpp and EmbeddingGemma 2 through llama.cpp's server asked about 40 recordings outside Gesit, on the processor of one Linux laptop, and EmbeddingGemma 2 also on Intel Iris Xe graphics; `gesit setup --embedder` and `gesit route --sound` run there. Unit tests against a stand-in server. **Not yet run:** inside Gesit with a person speaking, CLAP2 Medium through clap.cpp, the settings part pictured, any other graphics card, Windows and macOS |
+| Settings written for Gesit Cloud, which has ended | Unit tests: such a file loads with the router off, is put in order once and keeps its comments. `gesit doctor` and `gesit cloud status` run with one. **Not yet run:** Gesit opened from the menu with such a file, so the notification and the settings window's notice are not yet seen |
 | Local decision model and prompt-cache order | The model itself was asked about 120 sentences outside Gesit. **Not yet run:** a person speaking to Gesit with it on, and how much of a request real providers take from their cache |
 | macOS and Windows | Unit tests run on both. The release workflow installs the `.exe` on Windows Server 2025 and the `.dmg` on macOS 15, runs `gesit setup` and starts the background process, which answers. **Not yet run:** the settings window, seeing the screen, the microphone, pointer and keyboard, and any request |
 | Linux packages | The release workflow installs the `.deb` on Debian 13, Ubuntu 22.04 and 24.04 and the `.rpm` on Fedora, and starts the program there and from the AppImage. Not yet opened from a desktop's menu |

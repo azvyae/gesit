@@ -32,11 +32,10 @@ use crate::ipc::{ListenMode, Reply, Request, State};
 use crate::memory::device::Device;
 use crate::memory::{Keep, Memory, Store};
 use crate::overlay::{Badge, Mood};
-use crate::providers::cloud::{Cloud, Me};
 use crate::providers::{catalog, harness};
 use crate::stt::{self, Download};
 use crate::wishes::{Control, Mode};
-use crate::{link, pipe, route, setup, system_stt, update};
+use crate::{pipe, route, setup, system_stt, update};
 use theme::Theme;
 use widgets::{Entry, Group, Kind, Tone};
 
@@ -87,7 +86,7 @@ const ENGINES: [(Engine, &str, &str); 5] = [
 ];
 
 /// What can decide before the user's own AI is asked.
-const DECIDERS: [(RouterKind, &str, &str); 4] = [
+const DECIDERS: [(RouterKind, &str, &str); 3] = [
     (
         RouterKind::Off,
         "None",
@@ -102,11 +101,6 @@ const DECIDERS: [(RouterKind, &str, &str); 4] = [
         RouterKind::Embed,
         "By sound, on this computer",
         "Experimental and free. Compares the sound of what you said with the commands at hand and starts one when it is close enough, without waiting for the words. Everything else goes to your own AI.",
-    ),
-    (
-        RouterKind::Remote,
-        "Gesit Cloud",
-        "It hears what you say while your computer still turns it into text, and names a command you can say or passes it on. The thinking and the writing stay with your own AI above. It uses credits.",
     ),
 ];
 
@@ -259,25 +253,6 @@ struct Fetching {
     outcome: Option<Result<(), String>>,
 }
 
-/// What Gesit Cloud says about the account.
-#[derive(Debug, Clone, PartialEq)]
-enum Account {
-    Asking,
-    Known(Me),
-    Failed(String),
-}
-
-/// A link to Gesit Cloud that is being made in the browser.
-#[derive(Debug, Clone, Default)]
-struct Linking {
-    /// What the page has to show too, and where the page is. Empty until the
-    /// service has answered.
-    code: String,
-    page: String,
-    /// Set when it is over: whether this computer is linked, and what to say.
-    outcome: Option<(bool, String)>,
-}
-
 /// What the background threads know, read by the window every frame.
 #[derive(Debug, Clone, Default)]
 struct Shared {
@@ -296,8 +271,6 @@ struct Shared {
     /// What the last look for updates found, and whether one is under way.
     news: Option<Arc<update::News>>,
     looking: bool,
-    account: Option<Account>,
-    linking: Option<Linking>,
 }
 
 enum Job {
@@ -311,15 +284,6 @@ enum Job {
     Models(String, ProviderConfig),
     /// Look for newer versions. Sent only when the user presses for it.
     Updates,
-    /// Ask Gesit Cloud what the account has left.
-    Account(String),
-    /// Link this computer to Gesit Cloud. Sent only after the user agreed to
-    /// what is sent; the flag calls it off.
-    Link {
-        url: String,
-        language: &'static str,
-        stop: Arc<AtomicBool>,
-    },
 }
 
 /// Sends one request to the Gesit in the tray. Unlike the command line,
@@ -366,37 +330,6 @@ fn look_for_updates() -> Result<update::News> {
     let http = crate::providers::http_client()?;
     let config = Config::load().ok();
     Ok(runtime()?.block_on(update::look(&http, config.as_ref())))
-}
-
-/// Asks Gesit Cloud what the account has left.
-fn ask_account(url: &str) -> Result<Me> {
-    let http = crate::providers::http_client()?;
-    runtime()?.block_on(Cloud::new(http, url, link::token_path()).me())
-}
-
-/// Links this computer to Gesit Cloud: opens the page and waits for the
-/// answer given there.
-fn make_link(
-    url: &str,
-    language: &str,
-    stop: &AtomicBool,
-    shared: &Mutex<Shared>,
-    ctx: &egui::Context,
-) -> Result<link::Outcome> {
-    let http = crate::providers::http_client()?;
-    let file = link::token_path();
-    runtime()?.block_on(link::link(&http, url, language, &file, stop, |waiting| {
-        if stop.load(Ordering::Relaxed) {
-            return;
-        }
-        // Where no browser opens, the button in the window tries again.
-        let _ = crate::os::open(Path::new(&waiting.verify_url));
-        if let Some(linking) = &mut shared.lock().unwrap().linking {
-            linking.code = waiting.user_code.clone();
-            linking.page = waiting.verify_url.clone();
-        }
-        ctx.request_repaint();
-    }))
 }
 
 /// Downloads one thing, reporting how far it is.
@@ -495,39 +428,6 @@ fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
                     shared.news = Some(Arc::new(news));
                     shared.looking = false;
                     drop(shared);
-                    ctx.request_repaint();
-                });
-            }
-            Ok(Job::Account(url)) => {
-                let (shared, ctx) = (shared.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    let account = match ask_account(&url) {
-                        Ok(me) => Account::Known(me),
-                        Err(e) => Account::Failed(format!("{e:#}")),
-                    };
-                    shared.lock().unwrap().account = Some(account);
-                    ctx.request_repaint();
-                });
-            }
-            Ok(Job::Link {
-                url,
-                language,
-                stop,
-            }) => {
-                let (shared, ctx) = (shared.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    let outcome = match make_link(&url, language, &stop, &shared, &ctx) {
-                        Ok(outcome) => {
-                            (outcome == link::Outcome::Linked, outcome.said().to_string())
-                        }
-                        Err(e) => (false, sentence(&format!("{e:#}"))),
-                    };
-                    // One that was called off may have made way for another.
-                    if !stop.load(Ordering::Relaxed)
-                        && let Some(linking) = &mut shared.lock().unwrap().linking
-                    {
-                        linking.outcome = Some(outcome);
-                    }
                     ctx.request_repaint();
                 });
             }
@@ -731,8 +631,6 @@ fn describe(provider: &ProviderConfig) -> String {
         ProviderConfig::Openai {
             base_url, model, ..
         } => format!("An OpenAI-compatible service at {base_url}, with {model}."),
-        // Read from an old config and gone again before anybody sees it.
-        ProviderConfig::GesitCloud {} => String::new(),
         ProviderConfig::Command { command } => format!(
             "Runs {} for every step, which is the slowest way.",
             command.first().map_or("a command", String::as_str)
@@ -1048,21 +946,7 @@ fn model_of(provider: &ProviderConfig) -> (&str, bool) {
         ProviderConfig::ClaudeCode { model, .. } | ProviderConfig::Harness { model, .. } => {
             (model.as_deref().unwrap_or_default(), true)
         }
-        ProviderConfig::GesitCloud {} | ProviderConfig::Command { .. } => ("", true),
-    }
-}
-
-/// What Gesit Cloud did since Gesit started. Credits are left out while it
-/// does not say what a decision cost.
-fn used_in_words(asked: u64, used: u64) -> String {
-    let decisions = match asked {
-        1 => "1 decision".to_string(),
-        _ => format!("{} decisions", link::grouped(asked)),
-    };
-    match used {
-        0 => decisions,
-        1 => format!("{decisions}, 1 credit"),
-        _ => format!("{decisions}, {} credits", link::grouped(used)),
+        ProviderConfig::Command { .. } => ("", true),
     }
 }
 
@@ -1158,11 +1042,11 @@ fn load_config() -> Result<Config, String> {
     Config::load().map_err(|e| format!("{e:#}"))
 }
 
-/// The same, and what the user is to know of a config that had Gesit Cloud
-/// think, which is put in order on the way.
+/// The same, and what the user is to know of a config that used Gesit Cloud,
+/// which has ended. It is put in order on the way.
 fn load_settled() -> (Result<Config, String>, Option<String>) {
     let config = load_config();
-    let told = config.as_ref().ok().map(setup::settle_hosted);
+    let told = config.as_ref().ok().map(setup::settle_ended);
     match told {
         Some(Ok(Some(text))) => (load_config(), Some(text)),
         Some(Err(e)) => (config, Some(sentence(&format!("{e:#}")))),
@@ -1232,17 +1116,8 @@ struct Window {
     asked_checks: bool,
     /// The apps were looked at since the Model page was opened.
     asked_apps: bool,
-    /// The same for what is left at Gesit Cloud.
-    asked_account: bool,
-    /// Gesit Cloud was switched on, and this computer has to be linked first
-    /// or the user has to agree.
+    /// A decision model was chosen that needs a download first.
     decider: Option<RouterKind>,
-    /// This computer has a token for it.
-    linked: bool,
-    /// The user agreed to what is sent, as it is now.
-    agreed: bool,
-    /// Calls off the link that is being made.
-    stop_linking: Arc<AtomicBool>,
     /// For each [`Slot`].
     typing: [Typing; 2],
     /// The command that was copied last, to say so.
@@ -1326,11 +1201,7 @@ impl Window {
             focused: false,
             asked_checks: false,
             asked_apps: false,
-            asked_account: false,
             decider: None,
-            linked: link::is_linked(),
-            agreed: link::has_agreed(),
-            stop_linking: Default::default(),
             typing: [Typing::No; 2],
             copied: None,
             calm: crate::overlay::wants_calm(),
@@ -1421,10 +1292,6 @@ impl Window {
         self.autostart = setup::autostart_on();
         self.microphones = crate::mic::sources();
         self.reread_memory();
-        // Credits may have been bought in the browser meanwhile.
-        self.linked = link::is_linked();
-        self.agreed = link::has_agreed();
-        self.asked_account = false;
         // What could not be read may work now: a key was added, or an app
         // signed in. And an app may have been installed meanwhile.
         let config = self.config.as_ref().ok();
@@ -2798,25 +2665,10 @@ impl Window {
     }
 
     /// What decides before the user's own AI is asked: nothing, a small model
-    /// on this computer, or Gesit Cloud; and what the chosen one needs.
+    /// on this computer, or the embedder on this computer; and what the
+    /// chosen one needs.
     fn decision_model(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
         let theme = self.theme.clone();
-        // The browser has answered.
-        let answered = shared
-            .linking
-            .as_ref()
-            .and_then(|linking| linking.outcome.clone());
-        if let Some((linked, said)) = answered {
-            self.shared.lock().unwrap().linking = None;
-            self.linked = link::is_linked();
-            self.agreed = link::has_agreed();
-            self.asked_account = false;
-            if linked {
-                self.decide_with(RouterKind::Remote);
-            }
-            self.notice = (!linked).then_some(said);
-            return;
-        }
         widgets::section(ui, &theme, "Decision model");
         let in_use = config.router.kind;
         let shown = self.decider.unwrap_or(in_use);
@@ -2843,24 +2695,16 @@ impl Window {
                 ui.add_space(12.0);
                 self.embed_decider(ui, config, shared);
             }
-            RouterKind::Remote => {
-                ui.add_space(12.0);
-                self.cloud(ui, config, shared);
-            }
         }
     }
 
     /// Choosing one shows what it needs; it is put to use at once when it can
     /// work as it is. The one in use goes on until then.
     fn pick_decider(&mut self, kind: RouterKind, config: &Config) {
-        if kind != RouterKind::Remote {
-            self.stop_link();
-        }
         let ready = match kind {
             RouterKind::Off => true,
             RouterKind::Local => route::ready(&config.router),
             RouterKind::Embed => embed::ready(&config.router),
-            RouterKind::Remote => self.linked && self.agreed,
         };
         if ready && config.router.kind != kind {
             self.decide_with(kind);
@@ -3029,197 +2873,9 @@ impl Window {
         }
     }
 
-    fn stop_link(&mut self) {
-        self.stop_linking.store(true, Ordering::Relaxed);
-        self.shared.lock().unwrap().linking = None;
-    }
-
     fn open_page(&mut self, address: &str) {
         if let Err(e) = open_path(Path::new(address)) {
             self.notice = Some(sentence(&format!("{e:#}")));
-        }
-    }
-
-    /// Gesit Cloud: linking this computer, and what is left once it is.
-    fn cloud(&mut self, ui: &mut Ui, config: &Config, shared: &Shared) {
-        let theme = self.theme.clone();
-        if !self.linked || !self.agreed {
-            match &shared.linking {
-                Some(linking) => self.waiting_for_browser(ui, linking),
-                None => self.before_linking(ui, config),
-            }
-            return;
-        }
-        if !self.asked_account {
-            self.asked_account = true;
-            let mut known = self.shared.lock().unwrap();
-            // What was known stays on show until the answer comes.
-            if !matches!(known.account, Some(Account::Known(_))) {
-                known.account = Some(Account::Asking);
-            }
-            drop(known);
-            self.send(Job::Account(config.cloud.url.clone()));
-        }
-        let state = shared.state.as_ref();
-        let (left, note) = match &shared.account {
-            Some(Account::Known(me)) if me.paused => (
-                link::grouped(me.credits),
-                "Gesit Cloud is paused for the moment.".to_string(),
-            ),
-            Some(Account::Known(me)) => (link::grouped(me.credits), link::requests_left(me)),
-            Some(Account::Failed(e)) => ("?".to_string(), sentence(e)),
-            Some(Account::Asking) | None => ("\u{2026}".to_string(), "Asking.".to_string()),
-        };
-        let empty = state.is_some_and(|state| state.cloud_out)
-            || matches!(&shared.account, Some(Account::Known(me)) if me.credits == 0);
-        if empty {
-            widgets::callout(
-                ui,
-                &theme,
-                Tone::Warn,
-                "Your credits have run out",
-                "Your own AI decides now, so nothing stops. Buy credits below to have quick decisions again.",
-            );
-            ui.add_space(12.0);
-        }
-        let (mut buy, mut forget) = (false, false);
-        let mut looks = None;
-        widgets::group(ui, &theme, |g| {
-            g.row(
-                "Let it look at the screen",
-                "Sends a small picture of the screen along with what you say, so it can tell what you mean by \u{201c}this\u{201d}. Off, it only knows the title of the window in front.",
-                |ui| {
-                    let mut on = config.router.screen;
-                    if widgets::toggle(ui, &theme, &mut on, "Let it look at the screen").changed()
-                    {
-                        looks = Some(on);
-                    }
-                },
-            );
-            g.row("Credits left", &note, |ui| {
-                widgets::remark(ui, theme.text, &left);
-            });
-            g.row("Used this session", "Since Gesit was started.", |ui| {
-                let (asked, used) =
-                    state.map_or((0, 0), |state| (state.cloud_asked, state.cloud_used));
-                widgets::remark(ui, theme.text, &used_in_words(asked, used));
-            });
-            g.row(
-                "Buy credits",
-                "Opens the website. You pay once, nothing renews and credits do not expire. Within 14 days you can cancel and get the price of unused credits back. Not offered in the European Economic Area, the United Kingdom and Switzerland.",
-                |ui| {
-                    let kind = if empty { Kind::Primary } else { Kind::Plain };
-                    buy = widgets::button(ui, &theme, kind, "Buy credits").clicked();
-                },
-            );
-            g.row(
-                "This computer",
-                "Linked to your account. Disconnecting forgets the link here, and your own AI decides alone. To end its access for good, remove it on the website too.",
-                |ui| {
-                    forget = widgets::button(ui, &theme, Kind::Plain, "Disconnect").clicked();
-                },
-            );
-        });
-        if let Some(on) = looks {
-            self.set(&["router", "screen"], Change::Flag(on));
-        }
-        if buy {
-            self.open_page(&link::pricing_url(config));
-        }
-        if forget {
-            match link::disconnect() {
-                Ok(_) => {
-                    (self.linked, self.agreed) = (false, false);
-                    self.shared.lock().unwrap().account = None;
-                    self.decide_with(RouterKind::Off);
-                }
-                Err(e) => self.notice = Some(sentence(&format!("{e:#}"))),
-            }
-        }
-    }
-
-    /// What is sent, said before anything is, and the question whether the
-    /// user agrees.
-    fn before_linking(&mut self, ui: &mut Ui, config: &Config) {
-        let theme = self.theme.clone();
-        widgets::callout(
-            ui,
-            &theme,
-            Tone::Info,
-            "What leaves this computer",
-            link::NOTICE,
-        );
-        ui.add_space(12.0);
-        if self.linked {
-            // Linked under an older notice: there is nothing left to do but
-            // to agree again.
-            if widgets::button(ui, &theme, Kind::Primary, "Agree").clicked() {
-                match link::agree() {
-                    Ok(()) => {
-                        self.agreed = true;
-                        self.decide_with(RouterKind::Remote);
-                    }
-                    Err(e) => self.notice = Some(sentence(&format!("{e:#}"))),
-                }
-            }
-            return;
-        }
-        widgets::callout(
-            ui,
-            &theme,
-            Tone::Info,
-            "Who can use Gesit Cloud",
-            link::OFFERED,
-        );
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            let agree = widgets::button(ui, &theme, Kind::Primary, "Agree and connect");
-            if agree.clicked() {
-                if let Err(e) = link::agree() {
-                    self.notice = Some(sentence(&format!("{e:#}")));
-                    return;
-                }
-                self.notice = None;
-                self.stop_linking = Default::default();
-                self.shared.lock().unwrap().linking = Some(Linking::default());
-                self.send(Job::Link {
-                    url: config.cloud.url.clone(),
-                    language: link::language(config),
-                    stop: self.stop_linking.clone(),
-                });
-            }
-            if self.decider.is_some()
-                && widgets::button(ui, &theme, Kind::Plain, "Not now").clicked()
-            {
-                self.decider = None;
-            }
-        });
-    }
-
-    fn waiting_for_browser(&mut self, ui: &mut Ui, linking: &Linking) {
-        let theme = self.theme.clone();
-        let note = if linking.code.is_empty() {
-            "Asking Gesit Cloud for a code.".to_string()
-        } else {
-            format!(
-                "Sign in on the page that opened. Check that it shows the code {}, then approve it there.",
-                linking.code
-            )
-        };
-        let (mut again, mut cancel) = (false, false);
-        widgets::group(ui, &theme, |g| {
-            g.row("Waiting for your browser", &note, |ui| {
-                cancel = widgets::button(ui, &theme, Kind::Plain, "Cancel").clicked();
-                if !linking.page.is_empty() {
-                    again = widgets::button(ui, &theme, Kind::Plain, "Open it again").clicked();
-                }
-            });
-        });
-        if again {
-            self.open_page(&linking.page);
-        }
-        if cancel {
-            self.stop_link();
         }
     }
 
@@ -4111,7 +3767,7 @@ mod tests {
     }
 
     #[test]
-    fn gesit_cloud_is_no_way_to_think_any_more() {
+    fn a_provider_of_gesit_cloud_is_not_offered_any_more() {
         let hosted = "[providers.gesit-cloud]\nkind = \"gesit-cloud\"\n";
         for text in [
             format!("{CLAUDE}{hosted}"),
@@ -4123,13 +3779,6 @@ mod tests {
             assert!(!entries.iter().any(|(choice, _)| *choice == cloud));
             assert!(entries.iter().any(|(_, entry)| entry.selected));
         }
-    }
-
-    #[test]
-    fn what_was_used_says_no_credits_where_they_are_not_known() {
-        assert_eq!(used_in_words(0, 0), "0 decisions");
-        assert_eq!(used_in_words(1, 1), "1 decision, 1 credit");
-        assert_eq!(used_in_words(1200, 0), "1,200 decisions");
     }
 
     #[test]

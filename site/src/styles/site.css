@@ -896,206 +896,12 @@ footer .mark g {
     margin-top: 2px;
 }
 
-/* Four sentences and what each one is. Sky goes on to the user's own AI. */
-.sorted {
-    grid-template-rows: auto;
-}
-.sorted ul {
-    align-self: center;
-    display: grid;
-    gap: 22px;
-    width: 100%;
-}
-.sorted li {
-    align-items: center;
-    display: grid;
-    gap: 8px 16px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-.sorted b {
-    background: var(--sky);
-    border-radius: var(--corner);
-    color: var(--ink);
-    line-height: 1.25;
-    padding: 11px 14px;
-}
-.sorted .r1 {
-    background: var(--mint);
-}
-.sorted .r4 {
-    background: none;
-    border: 3px solid var(--line);
-    color: var(--line);
-}
-
-.pain {
-    background: var(--ink);
-    padding-block: var(--gap);
-}
-.pain p {
-    font: 800 clamp(1.625rem, 3.7vw, 3rem) / 1.18 var(--display);
-    font-stretch: 108%;
-    letter-spacing: -0.02em;
-    max-width: 24em;
-}
-.pain p + p {
-    color: var(--held);
-    margin-top: 1em;
-}
-
-.film {
-    --focus: var(--court);
-    background: url("../img/grain.webp") var(--line);
-    color: var(--ink);
-    padding-block: var(--gap);
-}
-.film-head {
-    align-items: end;
-    display: grid;
-    gap: 16px 56px;
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-}
-.player {
-    margin-top: 40px;
-    position: relative;
-}
-/* The whole picture is the button; nothing is drawn over the film. */
-.player > button:first-of-type {
-    aspect-ratio: 16 / 9;
-    background: none;
-    border: 0;
-    cursor: pointer;
-    inset: 0 0 auto;
-    position: absolute;
-    width: 100%;
-}
-.player .spoken {
-    font-size: clamp(1.125rem, 1.8vw, 1.5rem);
-    font-weight: 600;
-    min-height: 3.2em;
-    padding-top: 18px;
-    text-align: center;
-}
-.player .hint {
-    align-items: baseline;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 24px;
-}
-@media (scripting: enabled) {
-    .player video::-webkit-media-controls {
-        display: none;
-    }
-}
-.film video {
-    object-fit: cover;
-    aspect-ratio: 16 / 9;
-    background: var(--ink);
-    border: var(--stroke) solid var(--ink);
-    border-radius: var(--corner);
-    display: block;
-    height: auto;
-    width: 100%;
-}
-
-.feature {
-    padding-block: var(--gap);
-}
-.feature + .feature {
-    border-top: var(--stroke) solid var(--line);
-}
-.feature > .wrap {
-    align-items: center;
-    display: grid;
-    gap: 44px 72px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-.tell > .actions {
-    margin-top: 28px;
-}
-.tell > p {
-    margin-top: 20px;
-    max-width: 60ch;
-}
-.way {
-    border: var(--stroke) solid currentcolor;
-    border-radius: var(--corner);
-    margin-top: 32px;
-    padding: 22px 24px 24px;
-}
-.way h3 {
-    font-size: 1.375rem;
-}
-.way p {
-    margin-top: 12px;
-}
-.f2 {
-    --focus: var(--ink);
-    background: url("../img/grain.webp") var(--held);
-    color: var(--ink);
-}
-.f2 .tell,
-.f4 .tell {
-    order: 1;
-}
-.f2 .desk {
-    border-color: var(--ink);
-}
-.f2 .real {
-    order: 2;
-}
-.f2 .controls {
-    align-self: start;
-    border: 0;
-    grid-template-columns: minmax(0, 1fr);
-    margin: 0;
-    order: 2;
-    padding: 0;
-}
-.f2 .controls li {
-    border-top: 3px solid var(--ink);
-    padding-top: 16px;
-}
-
-.more-to-see {
-    border-top: var(--stroke) solid var(--line);
-    padding-block: var(--gap);
-}
-.pair {
-    display: grid;
-    gap: 0 56px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    margin-top: 48px;
-}
-.pair h3 {
-    font-size: clamp(1.375rem, 2.2vw, 1.875rem);
-}
-/* Heading, text and picture start on the same lines in both columns. */
-.pair > div {
-    display: grid;
-    gap: 0;
-    grid-row: span 3;
-    grid-template-rows: subgrid;
-}
 .pair > div > p {
     margin-top: 12px;
     max-width: 60ch;
 }
 .pair > div > .demo {
     margin-top: 28px;
-}
-/* Text beside a picture, when only one of the two has a picture. */
-.pricing .pair > div {
-    align-content: center;
-    display: block;
-    grid-row: auto;
-}
-.pricing .pair > div > p + p {
-    margin-top: 16px;
-}
-.pair > div > .demo:only-child {
-    grid-row: 1 / -1;
-    margin-top: 0;
 }
 
 .pricing {
@@ -1109,20 +915,14 @@ footer .mark g {
 .plans {
     border-block: var(--stroke) solid var(--line);
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     margin-top: 44px;
+    max-width: 40em;
 }
 .plans > div {
     display: flex;
     flex-direction: column;
     padding: 32px 0 36px;
-}
-.plans > div + div {
-    border-left: var(--stroke) solid var(--line);
-    padding-left: clamp(24px, 4vw, 56px);
-}
-.plans > div:first-child {
-    padding-right: clamp(24px, 4vw, 56px);
 }
 .plans h3 {
     font-size: 1.375rem;
@@ -1134,39 +934,11 @@ footer .mark g {
     gap: 10px 28px;
     margin-top: 16px;
 }
-.plans small {
-    background: var(--held);
-    border-radius: var(--corner);
-    color: var(--ink);
-    font: 700 1rem / 1.2 var(--text);
-    margin-left: 8px;
-    padding: 5px 10px;
-    white-space: nowrap;
-}
-.plans .packs {
-    display: grid;
-    gap: 14px 28px;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-}
-.plans .packs b {
-    display: block;
-    font: 850 clamp(1.5rem, 2.6vw, 2.25rem) / 1.1 var(--display);
-}
-.plans .packs span {
-    display: block;
-    font-size: 1rem;
-    line-height: 1.4;
-    margin-top: 8px;
-}
 .plans ul:not(.price) {
     margin-top: 22px;
 }
 .plans ul:not(.price) li {
     margin-top: 10px;
-}
-.plans .where {
-    font-size: 1rem;
-    margin-top: 22px;
 }
 .plans .actions {
     margin-top: auto;
@@ -1174,9 +946,6 @@ footer .mark g {
 }
 .pricing > .wrap > .note {
     margin-top: 24px;
-}
-.pricing .answers-list {
-    margin-top: 64px;
 }
 
 .apps {
@@ -2161,14 +1930,6 @@ footer li a:hover {
     .columns {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .plans > div:first-child {
-        padding-right: 0;
-    }
-    .plans > div + div {
-        border-left: 0;
-        border-top: var(--stroke) solid var(--line);
-        padding-left: 0;
-    }
     .pair > div + div {
         margin-top: 48px;
     }
@@ -2182,7 +1943,6 @@ footer li a:hover {
     .apps-list,
     .apps-how,
     .pair,
-    .plans,
     .controls,
     .halves,
     .needs dl div,

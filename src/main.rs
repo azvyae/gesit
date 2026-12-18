@@ -66,7 +66,6 @@ mod hands;
 mod hearing;
 mod ipc;
 mod keys;
-mod link;
 mod live;
 mod mcp;
 mod media;
@@ -188,12 +187,6 @@ Usage:
                             computer through Gesit
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
                             the desktop ask again which ones to share
-  gesit cloud connect       link this computer to Gesit Cloud, which makes quick
-                            decisions from your voice for credits; your own AI
-                            does the thinking. Says what will be sent, asks
-                            whether you agree and opens your browser
-  gesit cloud status        your credits left
-  gesit cloud disconnect    forget the link
   gesit memory              what Gesit remembers: how much about you, what this
                             computer is, and the applications it has notes of
   gesit memory show <app>   the notes of one application, and their file
@@ -266,8 +259,9 @@ enum Command {
         about: String,
         path: String,
     },
-    /// Links this computer to Gesit Cloud, or says how that stands.
-    Cloud(link::Wanted),
+    /// `gesit cloud ...`, from when there was a Gesit Cloud: says that it has
+    /// ended, for whoever still types it.
+    CloudEnded,
     /// Writes pictures of the on-screen bar, to look at its design.
     OverlayPreview {
         dir: String,
@@ -467,12 +461,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
             }
             Ok(Command::Setup { autostart, engine })
         }
-        "cloud" => match rest {
-            [wanted] if wanted == "connect" => Ok(Command::Cloud(link::Wanted::Connect)),
-            [wanted] if wanted == "status" => Ok(Command::Cloud(link::Wanted::Status)),
-            [wanted] if wanted == "disconnect" => Ok(Command::Cloud(link::Wanted::Disconnect)),
-            _ => bail!("cloud takes connect, status or disconnect"),
-        },
+        "cloud" => Ok(Command::CloudEnded),
         "doctor" => Ok(Command::Doctor),
         "memory" => {
             let what = rest.get(1..).unwrap_or_default().join(" ");
@@ -891,7 +880,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::BrowserHost => browser_host::serve()?,
         Command::Route(state) => route::command(&state)?,
         Command::RouteSound { file, state } => embed::command(std::path::Path::new(&file), state)?,
-        Command::Cloud(wanted) => link::command(wanted)?,
+        Command::CloudEnded => println!("Gesit Cloud has ended: Gesit is free, with your own AI."),
         Command::Launch { background } => launch(background)?,
         Command::Settings { pictures } => {
             let pictures = match pictures {
@@ -1285,16 +1274,15 @@ mod tests {
     }
 
     #[test]
-    fn gesit_cloud_is_linked_asked_about_and_forgotten() {
-        for (line, wanted) in [
-            ("cloud connect", link::Wanted::Connect),
-            ("cloud status", link::Wanted::Status),
-            ("cloud disconnect", link::Wanted::Disconnect),
+    fn gesit_cloud_has_ended_whatever_is_asked_of_it() {
+        for line in [
+            "cloud",
+            "cloud connect",
+            "cloud status",
+            "cloud disconnect now",
         ] {
-            assert_eq!(parse_args(&args(line)).unwrap(), Command::Cloud(wanted));
+            assert_eq!(parse_args(&args(line)).unwrap(), Command::CloudEnded);
         }
-        assert!(parse_args(&args("cloud")).is_err());
-        assert!(parse_args(&args("cloud connect now")).is_err());
     }
 
     #[test]

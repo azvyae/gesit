@@ -243,26 +243,6 @@ const scenes = {
         show(one(desk, "reply"), ">0.8");
     },
 
-    decide(timeline, desk) {
-        for (const row of all(desk, "row"))
-            timeline
-                .from(
-                    row.querySelectorAll("q span"),
-                    { duration: 0.12, opacity: 0.18, stagger: 0.14 },
-                    ">0.45",
-                )
-                .from(
-                    one(row, "end"),
-                    {
-                        duration: 0.35,
-                        ease: "back.out(2)",
-                        opacity: 0,
-                        scale: 0.9,
-                    },
-                    ">0.15",
-                );
-    },
-
     fast(timeline, desk) {
         const road = (name) => desk.querySelector(`[data-road="${name}"]`);
         const unlit = { backgroundColor: "#06261b", color: "#f3fff9" };

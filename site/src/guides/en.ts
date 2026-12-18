@@ -1,4 +1,3 @@
-import { cloud } from "../site";
 import type { Guide } from "./types";
 
 const voiceAccess = {
@@ -552,7 +551,7 @@ export const en: readonly Guide[] = [
                 p: [
                     "Most people worry about the microphone. With an agent that can see, the picture of your screen says far more. Close what you would not show to the provider of your model, or use a model that runs locally.",
                     "You can also send a request without the screen. Gesit then answers from the text alone and touches nothing.",
-                    "Three things send the recording out, and all of them are your choice. Gesit Cloud, an optional paid extra that is not for sale yet, hears what you said to make a quick decision and keeps none of it. A speech server gets the sound if you set one. The Mac's own recognizer uses Apple's servers for some languages.",
+                    "Two things send the recording out, and both are your choice. A speech server gets the sound if you set one. The Mac's own recognizer uses Apple's servers for some languages.",
                 ],
             },
             {
@@ -576,7 +575,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Do I need an account?",
-                a: "Not for the free app. A hosted AI model has its own sign-in with its provider, and so does Gesit Cloud, the optional paid extra for quick decisions.",
+                a: "Not for Gesit. A hosted AI model has its own sign-in with its provider.",
             },
             {
                 q: "Can I check these claims?",
@@ -668,7 +667,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Does Gesit take a cut?",
-                a: "No. You pay the provider directly, and the app itself is free. Gesit Cloud is a separate paid extra for quick decisions. It does not replace your model, and it is not for sale yet.",
+                a: "No. You pay the provider directly, and Gesit itself is free. Nothing in it is sold.",
             },
         ],
         next: [
@@ -801,23 +800,6 @@ export const en: readonly Guide[] = [
                 ],
             },
             {
-                h2: "What Gesit Cloud adds",
-                p: [
-                    "Gesit Cloud is an optional extra and is not for sale yet. It makes quick decisions and nothing else. It hears what you said and settles whether that was a command to run now, something to write, something to think about, or not meant for Gesit. Thinking and writing stay with your own AI.",
-                    "It will come in packs of $5 and $10, each a single payment without a subscription, and the credits do not expire. You can cancel within 14 days and get the price of unused credits back. Gesit Cloud is for people aged 18 and over, and it is not offered in the European Economic Area, the United Kingdom and Switzerland. The free app works there too.",
-                ],
-                links: [
-                    {
-                        name: "Gesit Cloud terms of service",
-                        url: cloud.en.terms,
-                    },
-                    {
-                        name: "Gesit Cloud refund policy",
-                        url: cloud.en.refund,
-                    },
-                ],
-            },
-            {
                 h2: "Is free a catch?",
                 p: [
                     "There are no ads and no data sales, and the code is public so you can check. Gesit is made by one developer in Indonesia and can be supported with a tip on Ko-fi. The real price is that it is early software without a support desk.",
@@ -830,8 +812,8 @@ export const en: readonly Guide[] = [
                 a: "Yes, for private and commercial use, under the MIT license.",
             },
             {
-                q: "Will there be a paid version?",
-                a: "The app stays free and nothing in it is locked. Gesit Cloud, a separate extra for quick decisions, will cost money. You do not need it.",
+                q: "Is there a paid version?",
+                a: "No. All of Gesit is free and open source, and nothing in it is sold or locked.",
             },
             {
                 q: "Are the built-in assistants free?",
