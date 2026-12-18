@@ -212,7 +212,7 @@ fn settle_ended_in(path: &Path, config: &Config) -> Result<Option<String>> {
     edit::save_to(path, &changes)?;
     Ok(Some(match &ended.provider {
         Some(provider) => format!(
-            "{CLOUD_ENDED} It is \u{201c}{provider}\u{201d} now, on the Model page of the settings."
+            "{CLOUD_ENDED} It is \u{201c}{provider}\u{201d} now, on the Models page of the settings."
         ),
         None => CLOUD_ENDED.to_string(),
     }))
@@ -703,7 +703,7 @@ pub fn fetch_embedder(wanted: Option<embed::Embedder>) -> Result<()> {
         String::new()
     } else {
         format!(
-            " To use it, choose it on the Model page of the settings, or write embedder = \"{name}\" under [router] in {} and open Gesit again.",
+            " To use it, choose it on the Models page of the settings, or write embedder = \"{name}\" under [router] in {} and open Gesit again.",
             config::config_path().display()
         )
     };

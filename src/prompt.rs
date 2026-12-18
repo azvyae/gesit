@@ -28,7 +28,7 @@ macro_rules! craft {
 {"do":"read","path":"~/notes.md"}  read a text file, list a folder, or read a skill. Ends your turn; the text comes back.
 {"do":"remember","text":"...","words":"...","app":"Kdenlive"}  keep for later: "text" a fact in one sentence, "words" names as they are spelled. "app" is the application or site the fact is about; with it "about", once, says what that is, and "x","y" where the thing is.
 {"do":"forget","text":"..."}     drop what you remember that has these words in it.
-{"do":"set","what":"name","to":"Jarvis"}  change one of your own settings because the user asked: name, wake_word, theme (quiet, paper, aurora), bar (top, bottom), microphone (part of its name, or "default"), hear_computer, captions (on, off), translate (a language, or "off"), mode (assistant, assist), replies (suggest, translate, off: the help that Assist shows by itself), transcript (on, off: the conversation in the panel), meeting_language (the language a meeting is held in).
+{"do":"set","what":"name","to":"Jarvis"}  change one of your own settings because the user asked: name, theme (quiet, paper, aurora), bar (top, bottom), microphone (part of its name, or "default"), hear_computer (on, off), mode (assistant, assist).
 {"do":"live","for":"2048","prepared":true,"words":{"up, atas":"up","fire":{"do":"click","x":640,"y":360}}}  words the user will say from now on, each done the moment it is heard, without you. "for" is a short name of the application or game, as its window title has it. "prepared":true says that the user did not ask for them. "words":{} ends it.
 
 Coordinates are pixels in the most recent screenshot, origin at the top left.

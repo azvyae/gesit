@@ -1,5 +1,5 @@
-//! Settings the user changes by saying so: "call yourself Jarvis", "only
-//! wake up when I say computer", "show captions". The model turns the wish
+//! Settings the user changes by saying so: "call yourself Jarvis", "put
+//! the bar at the top", "listen to the computer too". The model turns the wish
 //! into a `set` action; this turns the action into a change of the config
 //! file, so that what was said holds after a restart and shows in the
 //! settings window like any other setting.
@@ -108,7 +108,7 @@ pub struct Wish {
 }
 
 /// The settings that can be asked for, as the model is told them.
-pub const KEYS: &str = "name, wake_word, theme, bar, microphone, hear_computer, captions, translate, meeting, mode, replies, transcript, meeting_language";
+pub const KEYS: &str = "name, theme, bar, microphone, hear_computer, meeting, mode";
 
 fn switch(to: &str) -> Result<bool> {
     match crate::agent::normalize(to).as_str() {
@@ -168,14 +168,6 @@ pub fn wish(what: &str, to: &str, microphones: &[Source]) -> Result<Wish> {
             }
             text(&["app", "name"], to.to_string())
         }
-        "wake_word" | "wakeword" => {
-            if to.chars().count() > 40 || to.contains(['\n', '"']) {
-                bail!("a wake word is a word or two");
-            }
-            let word = if nothing(to) { "" } else { to };
-            text(&["voice", "wake_word"], word.to_string())
-        }
-
         "theme" => {
             let wanted = crate::agent::normalize(to);
             let Some(theme) = Theme::ALL.iter().find(|theme| theme.key() == wanted) else {
@@ -202,32 +194,6 @@ pub fn wish(what: &str, to: &str, microphones: &[Source]) -> Result<Wish> {
                 effect: Effect::Now(Control::HearComputer(on)),
             }
         }
-        "captions" => {
-            let on = switch(to)?;
-            let mut changes: Vec<(&'static [&'static str], Change)> =
-                vec![(&["hearing", "captions"], Change::Flag(on))];
-            if !on {
-                // A translation is a caption too: off means none of either.
-                changes.push((&["hearing", "translate"], Change::Text(String::new())));
-            }
-            Wish {
-                changes,
-                effect: Effect::Now(Control::Captions(on)),
-            }
-        }
-        "translate" => {
-            if to.chars().count() > 40 || to.contains(['\n', '"']) {
-                bail!("name one language to translate into");
-            }
-            let language = if nothing(to) { "" } else { to };
-            Wish {
-                changes: vec![(
-                    &["hearing", "translate"],
-                    Change::Text(language.to_string()),
-                )],
-                effect: Effect::Now(Control::Translate(language.to_string())),
-            }
-        }
         "meeting" => Wish {
             changes: Vec::new(),
             effect: Effect::Now(Control::Meeting(switch(to)?)),
@@ -241,42 +207,6 @@ pub fn wish(what: &str, to: &str, microphones: &[Source]) -> Result<Wish> {
                 effect: Effect::Now(Control::Mode(mode)),
             }
         }
-        "replies" | "reply" => {
-            let wanted = crate::agent::normalize(to);
-            let Some(replies) = Replies::ALL.iter().find(|kind| kind.key() == wanted) else {
-                bail!(
-                    "replies are one of: {}",
-                    Replies::ALL.map(Replies::key).join(", ")
-                );
-            };
-            Wish {
-                changes: vec![(
-                    &["hearing", "reply"],
-                    Change::Text(replies.key().to_string()),
-                )],
-                effect: Effect::Now(Control::Replies(*replies)),
-            }
-        }
-        "transcript" => {
-            let on = switch(to)?;
-            Wish {
-                changes: vec![(&["hearing", "transcript"], Change::Flag(on))],
-                effect: Effect::Now(Control::Transcript(on)),
-            }
-        }
-        "meeting_language" => {
-            if nothing(to) || to.chars().count() > 40 || to.contains(['\n', '"']) {
-                bail!("name the one language the meeting is held in");
-            }
-            Wish {
-                changes: vec![(
-                    &["hearing", "meeting_language"],
-                    Change::Text(to.to_string()),
-                )],
-                effect: Effect::Now(Control::MeetingLanguage(to.to_string())),
-            }
-        }
-
         other => bail!("\"{other}\" cannot be set by asking; what can: {KEYS}"),
     })
 }
@@ -303,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_and_a_wake_word_go_into_the_config() {
+    fn a_name_goes_into_the_config() {
         assert_eq!(
             written("name", " Jarvis "),
             (vec!["app", "name"], Change::Text("Jarvis".into()))
@@ -311,16 +241,6 @@ mod tests {
         assert_eq!(set("name", "Jarvis").unwrap().effect, Effect::Restart);
         assert!(set("name", "").is_err());
         assert!(set("name", &"x".repeat(31)).is_err());
-        assert_eq!(
-            written("wake word", "hey jarvis"),
-            (
-                vec!["voice", "wake_word"],
-                Change::Text("hey jarvis".into())
-            )
-        );
-        // Saying there should be none takes it away.
-        assert_eq!(written("wake_word", "none").1, Change::Text(String::new()));
-        assert_eq!(written("Wake_Word", "off").1, Change::Text(String::new()));
     }
 
     #[test]
@@ -365,36 +285,13 @@ mod tests {
     }
 
     #[test]
-    fn what_is_heard_changes_at_once_and_is_kept() {
-        let wish = set("captions", "on").unwrap();
-        assert_eq!(wish.effect, Effect::Now(Control::Captions(true)));
+    fn hearing_the_computer_changes_at_once_and_is_kept() {
+        let wish = set("hear_computer", "mati").unwrap();
+        assert_eq!(wish.effect, Effect::Now(Control::HearComputer(false)));
         assert_eq!(
             wish.changes,
-            vec![(&["hearing", "captions"][..], Change::Flag(true))]
+            vec![(&["hearing", "computer"][..], Change::Flag(false))]
         );
-        // Off takes the translation with it, or captions would come back.
-        let off = set("captions", "off").unwrap();
-        assert_eq!(off.effect, Effect::Now(Control::Captions(false)));
-        assert_eq!(
-            off.changes,
-            vec![
-                (&["hearing", "captions"][..], Change::Flag(false)),
-                (&["hearing", "translate"][..], Change::Text(String::new())),
-            ]
-        );
-        assert_eq!(
-            set("hear_computer", "mati").unwrap().effect,
-            Effect::Now(Control::HearComputer(false))
-        );
-        assert_eq!(
-            set("translate", "English").unwrap().effect,
-            Effect::Now(Control::Translate("English".into()))
-        );
-        assert_eq!(
-            set("translate", "off").unwrap().effect,
-            Effect::Now(Control::Translate(String::new()))
-        );
-        assert!(set("captions", "maybe").is_err());
         // A meeting is on while it lasts and is no setting.
         let meeting = set("meeting", "start").unwrap();
         assert!(meeting.changes.is_empty());
@@ -410,6 +307,13 @@ mod tests {
             "debug",
             "model",
             "api_key_env",
+            // Settings that have no place in the window any more.
+            "wake_word",
+            "captions",
+            "translate",
+            "replies",
+            "transcript",
+            "meeting_language",
         ] {
             let refused = set(key, "auto").unwrap_err().to_string();
             assert!(
@@ -445,30 +349,5 @@ mod tests {
         for old in ["\"meeting\"", "\"coding\"", "\"assist\""] {
             assert_eq!(serde_json::from_str::<Mode>(old).unwrap(), Mode::Assist);
         }
-    }
-
-    #[test]
-    fn how_a_meeting_is_helped_can_be_asked_for() {
-        assert_eq!(
-            written("replies", "translate"),
-            (vec!["hearing", "reply"], Change::Text("translate".into()))
-        );
-        assert_eq!(
-            set("replies", "off").unwrap().effect,
-            Effect::Now(Control::Replies(Replies::Off))
-        );
-        assert!(set("replies", "loudly").is_err());
-        assert_eq!(
-            written("transcript", "off"),
-            (vec!["hearing", "transcript"], Change::Flag(false))
-        );
-        assert_eq!(
-            written("meeting language", "Japanese"),
-            (
-                vec!["hearing", "meeting_language"],
-                Change::Text("Japanese".into())
-            )
-        );
-        assert!(set("meeting language", "").is_err());
     }
 }
