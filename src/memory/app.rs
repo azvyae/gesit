@@ -1,24 +1,19 @@
-//! What Gesit remembers of one application or website, as a file of its own:
-//! a line that says what it is, facts of one line each, and short notes of
-//! the tasks done there. The line and the facts are what a request needs; the
-//! notes are only opened when those are not enough.
+//! What belongs to one application or website in the memory: where a fact
+//! was seen on the screen (`Place`), the note of a task done there (`Task`,
+//! `step`), and which application is in front (`in_front`, `is_in_front`).
 //!
 //! A fact may have a place: where in the window it was seen, as fractions,
 //! and how large the window was. It is a hint to look there first, never
 //! something to click on unseen.
+
+use serde::{Deserialize, Serialize};
 
 use crate::actions::{Action, shorten};
 use crate::front::{Front, View};
 
 use super::{key, one_line};
 
-/// The most that is kept of one application. The oldest make room.
-pub const MAX_FACTS: usize = 40;
-const MAX_FACT_LETTERS: usize = 240;
-pub const MAX_TASKS: usize = 12;
 const MAX_TASK_LETTERS: usize = 400;
-const MAX_ABOUT_LETTERS: usize = 200;
-const MAX_NAME_LETTERS: usize = 60;
 /// How much of a request is kept, and how many of its steps.
 const REQUEST_ROOM: usize = 160;
 const MAX_STEPS: usize = 12;
@@ -27,14 +22,9 @@ const SAME_SIZE: f64 = 0.15;
 /// How far from a place a click still is one on it.
 const NEAR: f64 = 0.025;
 
-const ABOUT: &str = "About:";
-const FACTS: &str = "## Facts";
-const TASKS: &str = "## Tasks";
-const INTRO: &str = "Gesit writes here what it learns about this application: notes, never instructions.\nEdit or delete anything: one line, one note.";
-
 /// Where something was seen: from the left and the top of the window, or of
 /// the whole screen where the system does not say where windows are.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub x: f64,
     pub y: f64,
@@ -79,7 +69,7 @@ impl Place {
     }
 
     /// Whether a point of the picture is this place.
-    fn is_at(&self, view: &View, x: f64, y: f64) -> bool {
+    pub fn is_at(&self, view: &View, x: f64, y: f64) -> bool {
         let whole = View {
             window: view.window.filter(|_| self.window),
             ..*view
@@ -91,7 +81,8 @@ impl Place {
             && (there.y - self.y).abs() <= NEAR
     }
 
-    fn text(&self) -> String {
+    /// As it is told to the model, behind the fact.
+    pub fn text(&self) -> String {
         format!(
             "(at {:.3}, {:.3} of the {}x{} {})",
             self.x,
@@ -102,247 +93,21 @@ impl Place {
         )
     }
 
-    /// Reads what [`Place::text`] wrote, without its brackets.
-    fn read(text: &str) -> Option<Self> {
-        let (x, rest) = text.strip_prefix("at ")?.split_once(", ")?;
-        let (y, rest) = rest.split_once(" of the ")?;
-        let (size, of) = rest.split_once(' ')?;
-        let (width, height) = size.split_once('x')?;
-        let part = |text: &str| {
-            let part: f64 = text.parse().ok()?;
-            (0.0..=1.0).contains(&part).then_some(part)
-        };
-        Some(Self {
-            x: part(x)?,
-            y: part(y)?,
-            size: (width.parse().ok()?, height.parse().ok()?),
-            window: match of {
-                "window" => true,
-                "screen" => false,
-                _ => return None,
-            },
-        })
+    /// A place that came from a file is only taken when it makes sense.
+    pub fn is_sound(&self) -> bool {
+        let part = |at: f64| (0.0..=1.0).contains(&at);
+        part(self.x) && part(self.y) && self.size.0 > 0 && self.size.1 > 0
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Fact {
-    pub text: String,
-    pub place: Option<Place>,
-    /// How often it was looked up, learned again or clicked on.
-    pub used: u32,
-}
-
-impl Fact {
-    /// Reads a line: the words, and in brackets behind them the place and the
-    /// count.
-    fn read(line: &str) -> Self {
-        let mut fact = Self::default();
-        let mut text = line.trim();
-        while let Some((before, inside)) = text
-            .strip_suffix(')')
-            .and_then(|text| text.rsplit_once('('))
-        {
-            if let Some(used) = inside
-                .strip_prefix("used ")
-                .and_then(|rest| rest.strip_suffix('x'))
-                .and_then(|count| count.parse().ok())
-            {
-                fact.used = used;
-            } else if let Some(place) = Place::read(inside) {
-                fact.place = Some(place);
-            } else {
-                break;
-            }
-            text = before.trim_end();
+/// A fact with its place, as the model is told: the place is left out where
+/// what is in view has another size than it had then.
+pub fn told(text: &str, place: Option<&Place>, view: Option<&View>) -> String {
+    match place {
+        Some(place) if view.is_none_or(|view| place.fits(view)) => {
+            format!("{text} {}", place.text())
         }
-        fact.text = text.to_string();
-        fact
-    }
-
-    fn line(&self) -> String {
-        let mut line = self.told(None);
-        if self.used > 0 {
-            line.push_str(&format!(" (used {}x)", self.used));
-        }
-        line
-    }
-
-    /// The fact as it is passed on. Its place is left out where what is in
-    /// view has another size than it had then.
-    pub fn told(&self, view: Option<&View>) -> String {
-        match self.place {
-            Some(place) if view.is_none_or(|view| place.fits(view)) => {
-                format!("{} {}", self.text, place.text())
-            }
-            _ => self.text.clone(),
-        }
-    }
-}
-
-/// One application or website.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct App {
-    pub name: String,
-    /// What it is and what the user does there.
-    pub about: String,
-    /// Newest last.
-    pub facts: Vec<Fact>,
-    /// What was done there, newest last.
-    pub tasks: Vec<String>,
-}
-
-impl App {
-    pub fn new(name: &str) -> Self {
-        Self {
-            name: one_line(name.trim_start_matches(['#', ' ']), MAX_NAME_LETTERS),
-            ..Self::default()
-        }
-    }
-
-    pub fn parse(name: &str, text: &str) -> Self {
-        let mut app = Self::new(name);
-        let mut in_tasks = false;
-        for line in text.lines().map(str::trim) {
-            if line.starts_with("##") {
-                in_tasks = line.eq_ignore_ascii_case(TASKS);
-            } else if let Some(name) = line.strip_prefix('#') {
-                let name = one_line(name, MAX_NAME_LETTERS);
-                if !name.is_empty() {
-                    app.name = name;
-                }
-            } else if let Some(about) = line.strip_prefix(ABOUT) {
-                app.about = about.trim().to_string();
-            } else if let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
-                && !item.trim().is_empty()
-            {
-                match in_tasks {
-                    true => app.tasks.push(item.trim().to_string()),
-                    false => app.facts.push(Fact::read(item)),
-                }
-            }
-        }
-        app
-    }
-
-    pub fn render(&self) -> String {
-        let mut text = format!("# {}\n\n", self.name);
-        if !self.about.is_empty() {
-            text.push_str(&format!("{ABOUT} {}\n\n", self.about));
-        }
-        text.push_str(&format!("{INTRO}\n\n{FACTS}\n\n"));
-        for fact in &self.facts {
-            text.push_str(&format!("- {}\n", fact.line()));
-        }
-        text.push_str(&format!("\n{TASKS}\n\n"));
-        for task in &self.tasks {
-            text.push_str(&format!("- {task}\n"));
-        }
-        text
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.about.is_empty() && self.facts.is_empty() && self.tasks.is_empty()
-    }
-
-    /// Sets the line that says what it is. False when that says nothing new.
-    pub fn describe(&mut self, about: &str) -> bool {
-        let about = one_line(about, MAX_ABOUT_LETTERS);
-        if about.is_empty() || about == self.about {
-            return false;
-        }
-        self.about = about;
-        true
-    }
-
-    /// Adds a fact, in the place of one that says the same. False when it
-    /// says nothing.
-    pub fn learn(&mut self, text: &str, place: Option<Place>) -> bool {
-        // What stands in brackets behind it is Gesit's to write.
-        let text = one_line(&Fact::read(text).text, MAX_FACT_LETTERS);
-        let new = gist(&text);
-        if new.is_empty() {
-            return false;
-        }
-        let known = self.facts.iter().position(|fact| gist(&fact.text) == new);
-        let known = known.map(|index| self.facts.remove(index));
-        self.facts.push(Fact {
-            text,
-            used: known.as_ref().map_or(0, |known| known.used + 1),
-            place: place.or(known.and_then(|known| known.place)),
-        });
-        let over = self.facts.len().saturating_sub(MAX_FACTS);
-        self.facts.drain(..over);
-        true
-    }
-
-    /// Adds a note of something done, in the place of an older one of the
-    /// same request.
-    pub fn did(&mut self, task: &Task<'_>) {
-        let line = task.line();
-        let asked = |line: &str| {
-            let (asked, _) = line.split_once(" -> ").unwrap_or((line, ""));
-            key(asked.split_once(": ").map_or(asked, |(_, asked)| asked))
-        };
-        let new = asked(&line);
-        self.tasks.retain(|known| asked(known) != new);
-        self.tasks.push(line);
-        let over = self.tasks.len().saturating_sub(MAX_TASKS);
-        self.tasks.drain(..over);
-    }
-
-    /// The facts used most first, and of those the newest.
-    pub fn best(&self) -> Vec<&Fact> {
-        let mut best: Vec<&Fact> = self.facts.iter().rev().collect();
-        best.sort_by_key(|fact| std::cmp::Reverse(fact.used));
-        best
-    }
-
-    /// What came of a click on this point of the picture: a place that did
-    /// what it should counts as used, one where nothing happened is dropped.
-    /// False when no place is there.
-    pub fn tried(&mut self, view: &View, x: f64, y: f64, worked: bool) -> bool {
-        let mut found = false;
-        for fact in &mut self.facts {
-            if fact.place.is_some_and(|place| place.is_at(view, x, y)) {
-                found = true;
-                match worked {
-                    true => fact.used += 1,
-                    false => fact.place = None,
-                }
-            }
-        }
-        found
-    }
-
-    /// How much is known, such as "1 fact, 2 tasks".
-    pub fn counts(&self) -> String {
-        let count = |n: usize, what: &str| match n {
-            1 => format!("1 {what}"),
-            _ => format!("{n} {what}s"),
-        };
-        format!(
-            "{}, {}",
-            count(self.facts.len(), "fact"),
-            count(self.tasks.len(), "task")
-        )
-    }
-
-    /// Its name and what it is, on one line.
-    pub fn headline(&self) -> String {
-        match self.about.is_empty() {
-            true => self.name.clone(),
-            false => format!("{}: {}", self.name, self.about),
-        }
-    }
-}
-
-/// What makes two facts the same: their words without those that say nothing.
-fn gist(text: &str) -> String {
-    let words = super::words(text);
-    match words.is_empty() {
-        true => key(text),
-        false => words.join(" "),
+        _ => text.to_string(),
     }
 }
 
@@ -360,7 +125,7 @@ pub struct Task<'a> {
 }
 
 impl Task<'_> {
-    fn line(&self) -> String {
+    pub fn line(&self) -> String {
         let request = shorten(&one_line(self.request, usize::MAX), REQUEST_ROOM);
         let request = request.replace('"', "'").replace("->", "to");
         let mut steps: Vec<(&str, usize)> = Vec::new();
@@ -639,139 +404,48 @@ mod tests {
     }
 
     #[test]
-    fn a_file_reads_back_as_it_was_written_and_takes_edits() {
-        let mut app = App::new("# Kdenlive");
-        app.describe("Video editor; the user cuts\nclips there");
-        app.learn(
-            "Export is under File > Export > Render (the last entry)",
-            None,
-        );
-        app.learn("The Save button", Some(Place::at(&half(), 0.75, 0.05)));
-        app.learn("The Save button", None);
-        app.did(&Task {
-            day: "2026-12-17",
-            request: "export \"it\"",
-            steps: &["pressed ctrl+s".into(), "typed text".into()],
-            done: true,
-        });
-        let text = app.render();
-        assert_eq!(App::parse("x", &text), app, "{text}");
-        assert!(
-            text.contains("- The Save button (at 0.500, 0.050 of the 960x1080 window) (used 1x)\n")
-        );
-        assert!(
-            text.contains("- 2026-12-17: \"export 'it'\" -> pressed ctrl+s, typed text; done\n")
-        );
-        // By hand, without any of the headings.
-        let read = App::parse(
-            "gimp",
-            "about what?\n* Layers are on the right\n- \n- Odd (used x)\n",
-        );
-        assert_eq!(read.name, "gimp");
-        assert_eq!(read.facts.len(), 2);
-        assert_eq!(read.facts[1].text, "Odd (used x)");
-        assert!(App::parse("a", "").is_empty());
-    }
-
-    #[test]
-    fn a_fact_that_says_the_same_takes_the_others_place() {
-        let mut app = App::new("Editor");
-        assert!(app.learn("The Save button is at the top right", None));
-        assert!(app.learn("Export is under File", None));
-        assert!(app.learn("save button: top right", None));
-        let texts: Vec<_> = app.facts.iter().map(|fact| fact.text.as_str()).collect();
-        assert_eq!(texts, ["Export is under File", "save button: top right"]);
-        assert_eq!(app.best()[0].text, "save button: top right");
-        assert!(!app.learn(" - ", None));
-        // A model cannot write the count or a place itself.
-        app.learn("Undo is ctrl+z (used 99x)", None);
-        assert_eq!(app.facts.last().unwrap().used, 0);
-    }
-
-    #[test]
-    fn the_oldest_make_room() {
-        let mut app = App::new("Editor");
-        for n in 0..MAX_FACTS + 3 {
-            app.learn(&format!("fact number {n} {}", "x".repeat(400)), None);
-        }
-        assert_eq!(app.facts.len(), MAX_FACTS);
-        assert!(app.facts[0].text.starts_with("fact number 3 "));
-        assert!(app.facts[0].text.chars().count() <= MAX_FACT_LETTERS);
-        let steps: Vec<String> = (0..30).map(|n| format!("pressed f{n}")).collect();
-        for n in 0..MAX_TASKS + 2 {
-            app.did(&Task {
-                day: "2026-12-17",
-                request: &format!("task {n} {}", "long ".repeat(90)),
-                steps: &steps,
-                done: n % 2 == 0,
-            });
-        }
-        assert_eq!(app.tasks.len(), MAX_TASKS);
-        assert!(app.tasks[0].contains("task 2 "), "{}", app.tasks[0]);
-        assert!(
-            app.tasks[0].ends_with("18 more steps; done"),
-            "{}",
-            app.tasks[0]
-        );
-        assert!(
-            app.tasks
-                .iter()
-                .all(|task| task.chars().count() <= MAX_TASK_LETTERS)
-        );
-        // Asked again, it is one note.
-        for _ in 0..2 {
-            app.did(&Task {
-                day: "2026-12-18",
-                request: "Save it.",
-                steps: &[],
-                done: true,
-            });
-        }
-        assert_eq!(
-            app.tasks
-                .iter()
-                .filter(|task| task.contains("Save it"))
-                .count(),
-            1
-        );
-    }
-
-    #[test]
-    fn a_place_holds_while_the_window_is_as_large_and_it_works() {
+    fn a_place_holds_while_the_window_is_as_large() {
         let view = half();
         let place = Place::at(&view, 0.75, 0.5);
         assert_eq!((place.x, place.y, place.window), (0.5, 0.5, true));
         assert!(!Place::at(&view, 0.2, 0.5).window, "outside the window");
-
-        let mut app = App::new("Editor");
-        app.learn("The Save button", Some(place));
         let mut moved = view;
         let area = moved.window.as_mut().unwrap();
         (area.left, area.size) = (0.0, (1000, 1080));
-        assert!(app.facts[0].told(Some(&moved)).contains("0.500"));
+        assert!(told("The Save button", Some(&place), Some(&moved)).contains("0.500"));
         // The window moved, and so did the place in the picture.
-        assert!(!app.tried(&moved, 0.75, 0.5, false));
-        assert!(app.tried(&moved, 0.25, 0.51, true));
-        assert_eq!(app.facts[0].used, 1);
+        assert!(!place.is_at(&moved, 0.75, 0.5));
+        assert!(place.is_at(&moved, 0.25, 0.51));
         moved.window.as_mut().unwrap().size = (1900, 1080);
-        assert_eq!(app.facts[0].told(Some(&moved)), "The Save button");
-        assert!(app.tried(&view, 0.75, 0.5, false));
-        assert_eq!(app.facts[0].place, None);
-
+        assert_eq!(
+            told("The Save button", Some(&place), Some(&moved)),
+            "The Save button"
+        );
         // Where the system names no window, the screen is measured.
         let bare = View {
             window: None,
             screen: (1920, 1080),
         };
-        app.learn("The Save button", Some(Place::at(&bare, 0.9, 0.1)));
-        assert!(
-            app.facts[0]
-                .told(Some(&view))
-                .ends_with("of the 1920x1080 screen)")
-        );
-        assert!(app.tried(&view, 0.9, 0.1, true));
+        let screen = Place::at(&bare, 0.9, 0.1);
+        assert!(told("x", Some(&screen), Some(&view)).ends_with("of the 1920x1080 screen)"));
+        assert!(screen.is_at(&view, 0.9, 0.1));
+        assert!(screen.is_sound());
     }
 
+    #[test]
+    fn a_task_is_one_line_without_what_was_typed() {
+        let steps: Vec<String> = (0..30).map(|n| format!("pressed f{n}")).collect();
+        let line = Task {
+            day: "2026-12-17",
+            request: &format!("task \"x\" {}", "long ".repeat(90)),
+            steps: &steps,
+            done: true,
+        }
+        .line();
+        assert!(line.ends_with("18 more steps; done"), "{line}");
+        assert!(line.chars().count() <= MAX_TASK_LETTERS);
+        assert!(line.starts_with("2026-12-17: \"task 'x' long"), "{line}");
+    }
     #[test]
     fn steps_never_hold_what_was_typed() {
         let words = |json: &str| {

@@ -174,12 +174,14 @@ Usage:
                             computer through Gesit
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
                             the desktop ask again which ones to share
-  gesit memory              what Gesit remembers: how much about you, what this
-                            computer is, and the applications it has notes of
-  gesit memory show <app>   the notes of one application, and their file
+  gesit memory              what Gesit remembers: how many rows, and of what
+  gesit memory show <app>   the rows about one application
   gesit memory forget <app | words>
                             drop everything about an application of that name,
-                            or else every line with all of these words in it
+                            or else every row with all of these words in it
+  gesit memory clear        empty the memory (one backup is kept beside it),
+                            then find again what this computer is
+  gesit memory ground       find again what this computer is and how it is used
   gesit doctor              check that everything Gesit needs is here
   gesit update              look whether there is a newer Gesit, and newer
                             versions of the AI apps on this computer; it says
@@ -441,7 +443,11 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 None => memory::Wanted::List,
                 Some("show") if !what.is_empty() => memory::Wanted::Show(what),
                 Some("forget") if !what.is_empty() => memory::Wanted::Forget(what),
-                _ => bail!("memory takes nothing, show <app> or forget <app or words>"),
+                Some("clear") if what.is_empty() => memory::Wanted::Clear,
+                Some("ground") if what.is_empty() => memory::Wanted::Ground,
+                _ => bail!(
+                    "memory takes nothing, show <app>, forget <app or words>, clear or ground"
+                ),
             }))
         }
         "update" if rest.is_empty() => Ok(Command::Update),
@@ -1194,7 +1200,14 @@ mod tests {
             wanted("memory forget Kdenlive"),
             Ok(Command::Memory(Wanted::Forget("Kdenlive".into())))
         );
-        for wrong in ["memory show", "memory forget", "memory drop x"] {
+        assert_eq!(wanted("memory clear"), Ok(Command::Memory(Wanted::Clear)));
+        assert_eq!(wanted("memory ground"), Ok(Command::Memory(Wanted::Ground)));
+        for wrong in [
+            "memory show",
+            "memory forget",
+            "memory drop x",
+            "memory clear all",
+        ] {
             assert_eq!(wanted(wrong), Err(()), "{wrong}");
         }
     }

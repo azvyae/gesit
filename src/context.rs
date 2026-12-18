@@ -764,7 +764,7 @@ impl World {
         match self {
             World::Real => crate::memory::path(),
             #[cfg(test)]
-            World::Made { home, .. } => home.join("memory.md"),
+            World::Made { home, .. } => home.join("memory.jsonl"),
         }
     }
 
@@ -826,12 +826,48 @@ impl World {
         }
     }
 
-    /// Where other assistants keep what they remember.
-    pub fn shared_dirs(&self) -> Vec<PathBuf> {
+    /// The memory files of the harness in use, when they are to be read.
+    pub fn harness_files(&self, config: &config::Config) -> Vec<PathBuf> {
+        crate::memory::harness::files(&crate::memory::harness::in_use(config), &self.home())
+    }
+
+    /// What of the harness's memory the `read` action may open.
+    pub fn harness_readable(&self, config: &config::Config) -> Vec<PathBuf> {
+        let home = self.home();
+        crate::memory::harness::in_use(config)
+            .into_iter()
+            .flat_map(|harness| harness.readable(&home))
+            .collect()
+    }
+
+    /// What grounding finds of this computer, with these screens.
+    pub fn look(&self, screens: Vec<crate::actions::ScreenInfo>) -> crate::memory::ground::Seen {
         match self {
-            World::Real => crate::memory::shared_dirs(),
+            World::Real => {
+                crate::memory::ground::look(&self.home(), &self.apps(), self.system(), screens)
+            }
             #[cfg(test)]
-            World::Made { home, .. } => vec![home.join("shared")],
+            World::Made { home, apps, .. } => {
+                let (system, desktop) = self.system();
+                crate::memory::ground::Seen {
+                    system,
+                    desktop,
+                    screens,
+                    apps: apps.iter().map(|app| app.name.clone()).collect(),
+                    folders: home_folders(home),
+                    ..Default::default()
+                }
+            }
+        }
+    }
+
+    /// The vector of a question for the memory, where the embedder makes
+    /// one in time. A made-up computer has no embedder.
+    pub async fn question_vector(&self, text: &str) -> Option<(String, Vec<f32>)> {
+        match self {
+            World::Real => crate::memory::vectors::question(text).await,
+            #[cfg(test)]
+            World::Made { .. } => None,
         }
     }
 

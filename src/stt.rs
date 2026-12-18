@@ -345,7 +345,7 @@ pub fn entry_name(entry: &str) -> Option<String> {
 /// Reads a few folders, so not for an async thread.
 pub fn hint(voice: &Voice) -> String {
     let mut own: Vec<String> = vec![voice.vocabulary.trim().trim_end_matches('.').to_string()];
-    own.extend(crate::memory::Memory::load().words);
+    own.extend(crate::memory::terms());
     own.retain(|term| !term.is_empty());
     let apps: Vec<String> = crate::context::apps()
         .into_iter()

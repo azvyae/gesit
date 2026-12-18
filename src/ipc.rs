@@ -71,7 +71,21 @@ pub enum Request {
         #[serde(default)]
         arguments: serde_json::Value,
     },
+    /// Empty the memory or ground it again (`crate::memory`).
+    Memory {
+        act: MemoryAct,
+    },
     Quit,
+}
+
+/// What is done to the memory from the settings window or `gesit memory`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryAct {
+    /// Empties it, keeps one backup, and grounds it again.
+    Clear,
+    /// Finds again what this computer is and how it is used.
+    Ground,
 }
 
 /// The help that is asked for.
