@@ -96,7 +96,8 @@ where
                 tokio::select! {
                     frame = frames.recv() => {
                         let Some(frame) = frame else { return Ok(()) };
-                        if frame["type"] == "result" {
+                        // Answers, and what is in front of the browser.
+                        if frame["type"] == "result" || frame["type"] == "front" {
                             open = write.write_all(format!("{frame}\n").as_bytes()).await.is_ok();
                         }
                     }

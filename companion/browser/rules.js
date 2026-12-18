@@ -102,5 +102,29 @@ globalThis.GesitRules = (() => {
     return /Firefox\//.test(agent || "") ? "Firefox" : "Browser";
   }
 
-  return { isSecret, webAddress, key, ref, within, cut, mark, browserName };
+  /** Whether the companion can work a tab with this address: a page of the
+   * web, or an empty new tab, which it can send somewhere. The browser's own
+   * pages (settings, extensions) and files are out of its reach. */
+  function workable(url) {
+    const address = String(url || "");
+    if (/^https?:\/\//i.test(address)) return true;
+    return /^(chrome|edge|brave|vivaldi|opera):\/\/(newtab|new-tab-page)\/?$|^about:(newtab|home|blank)$/i.test(address);
+  }
+
+  /** The tab to go to among `ids` (in the order the browser shows them),
+   * from the one in front: "next", "previous", or a tab's id. A tab in front
+   * that is none of them counts as standing before the first. */
+  function otherTab(ids, front, to) {
+    if (!ids.length) throw new Error("There are no tabs you may use yet. Use tab_open.");
+    if (to !== "next" && to !== "previous") {
+      const wanted = Number(to);
+      if (!ids.includes(wanted)) throw new Error(`Tab ${to} is not one you may use. tabs_list says which are.`);
+      return wanted;
+    }
+    const at = ids.indexOf(front);
+    if (at < 0) return to === "next" ? ids[0] : ids.at(-1);
+    return ids[(at + (to === "next" ? 1 : ids.length - 1)) % ids.length];
+  }
+
+  return { isSecret, webAddress, key, ref, within, cut, mark, browserName, workable, otherTab };
 })();

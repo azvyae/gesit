@@ -45,6 +45,8 @@ function daemon(file) {
   const waiting = new Map();
   let arrived;
   const connected = new Promise((done) => (arrived = done));
+  // What the companion says of the window in front, newest last.
+  const fronts = [];
   const call = (socket) => (name, args = {}) =>
     new Promise((resolve, reject) => {
       const id = nextId++;
@@ -61,12 +63,13 @@ function daemon(file) {
     readline.createInterface({ input: socket }).on("line", (line) => {
       const message = JSON.parse(line);
       if (message.type === "result") return waiting.get(message.id)?.(message);
+      if (message.type === "front") return fronts.push(message);
       socket.write(`${JSON.stringify({ type: "ready", version: "test" })}\n`);
       arrived({ hello: message, call: call(socket) });
     });
     socket.on("error", () => {});
   });
-  return new Promise((done) => server.listen(file, () => done({ connected, close: () => server.close() })));
+  return new Promise((done) => server.listen(file, () => done({ connected, fronts, close: () => server.close() })));
 }
 
 /** Chrome's own control, over a pair of pipes. */
@@ -196,6 +199,29 @@ async function main() {
     assert.equal((await call("javascript", { code: "Promise.resolve(6 * 7)" })).text, "42");
     await refused("a script that fails", "javascript", { code: "nothing.here" }, /nothing is not defined/);
 
+    await timeTools(call, address);
+
+    // What Gesit sends instead of keys while the browser is in front.
+    const front = await call("tab_open", { url: `${address}?front` });
+    const frontId = Number(/tab (\d+)/.exec(front.text)[1]);
+    assert.match((await call("scroll", { direction: "down", front: true })).text, /Scrolled to [1-9]/);
+    assert.match((await call("press_key", { key: "End", front: true })).text, /Pressed End/);
+    assert.match((await call("navigate", { url: `${address}#part`, front: true })).text, /#part/);
+    assert.match((await call("navigate", { url: "back", front: true })).text, /\?front$/m);
+    assert.match((await call("reload", { front: true })).text, /\?front$/m);
+    const empty = Number(/tab (\d+)/.exec((await call("tab_open")).text)[1]);
+    assert.match((await call("tab_switch", { to: "previous" })).text, new RegExp(`tab ${frontId}:`));
+    assert.match((await call("tab_switch", { to: "next" })).text, new RegExp(`tab ${empty}:`));
+    assert.match((await call("tab_close", { front: true })).text, new RegExp(`Closed tab ${empty}`));
+    await call("tab_close", { tabId: frontId });
+    console.log("worked the tab in front: scroll, End, an address, back, reload, new tab, next and previous tab, close");
+    const last = gesitSide.fronts.at(-1);
+    console.log("the window in front, as the companion says:", JSON.stringify(last));
+    assert.ok(last && "focused" in last && "page" in last && "own" in last, "the companion says what is in front");
+    assert.ok(!("url" in last), "and not the address");
+    await send("Target.activateTarget", { targetId: other.targetId });
+    await refused("the user's own tab in front", "scroll", { direction: "down", front: true }, /user's own/);
+
     await call("navigate", { url: address });
     await call("navigate", { url: "back" });
     await call("tab_close", { tabId });
@@ -221,6 +247,42 @@ async function main() {
     pages.close();
     gesitSide.close();
   }
+}
+
+/** How long each tool takes from Gesit's side, through the real host: the
+ * middle of ten rounds, and the slowest. */
+async function timeTools(call, address) {
+  const times = {};
+  const timed = async (label, name, args = {}) => {
+    const start = performance.now();
+    const answer = await call(name, args);
+    (times[label] ??= []).push(performance.now() - start);
+    return answer;
+  };
+  for (let round = 0; round < 10; round++) {
+    await timed("wait 0 (the way there and back)", "wait", { ms: 0 });
+    await timed("tabs_list", "tabs_list");
+    const page = (await timed("read_page", "read_page")).text;
+    const next = /\[(r\d+)\][^\n]*"Next"/.exec(page)[1];
+    await timed("find", "find", { query: "Next" });
+    await timed("describe (before a click)", "describe", { tool: "click", args: { ref: next } });
+    await timed("click", "click", { ref: next });
+    await timed("press_key ArrowDown", "press_key", { key: "ArrowDown" });
+    await timed("scroll", "scroll", { direction: "down" });
+    await timed("get_text", "get_text");
+    // Chrome takes two pictures a second at most: the time of one is
+    // measured where the quota does not count.
+    await sleep(1000);
+    await timed("screenshot", "screenshot");
+    await timed("navigate", "navigate", { url: `${address}?round=${round}` });
+    const opened = (await timed("tab_open", "tab_open", { url: `${address}?other=${round}` })).text;
+    await timed("tab_close", "tab_close", { tabId: Number(/tab (\d+)/.exec(opened)[1]) });
+  }
+  const rows = Object.entries(times).map(([label, all]) => {
+    const sorted = [...all].sort((a, b) => a - b);
+    return `${label.padEnd(34)} ${sorted[sorted.length >> 1].toFixed(1).padStart(8)} ms  (slowest ${sorted.at(-1).toFixed(1)})`;
+  });
+  console.log(`\nTimes, the middle of ${times.tabs_list.length} rounds:\n${rows.join("\n")}\n`);
 }
 
 /** Where the frame is in the page. */

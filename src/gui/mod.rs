@@ -316,6 +316,13 @@ struct Shared {
     connected: Vec<String>,
     /// A page that shows them is open: they are asked for every two seconds.
     watch: bool,
+    /// Whether Gesit is registered in each AI app that has a command for
+    /// it, by its key. None until they were asked.
+    registered: Option<Arc<BTreeMap<&'static str, connect::Registered>>>,
+    /// The app Gesit is being registered in.
+    registering: Option<&'static str>,
+    /// Why registering failed.
+    register_error: Option<String>,
 }
 
 enum Job {
@@ -331,6 +338,10 @@ enum Job {
     Updates,
     /// Look which browsers are here and which were set up.
     Browsers,
+    /// Ask the AI apps whether Gesit is registered in them.
+    Registered,
+    /// Register Gesit in this AI app, with its own command.
+    Register(&'static str),
 }
 
 /// Sends one request to the Gesit in the tray. Unlike the command line,
@@ -358,6 +369,35 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?)
+}
+
+/// Asks the AI apps that have a command for it, or the one named, whether
+/// Gesit is registered in them, all at once.
+fn ask_registered(only: Option<&str>) -> Result<BTreeMap<&'static str, connect::Registered>> {
+    let apps: Vec<connect::App> = connect::known_apps()
+        .into_iter()
+        .filter(|app| app.register.is_some() && only.is_none_or(|key| key == app.key))
+        .collect();
+    runtime()?.block_on(async {
+        let mut asking = tokio::task::JoinSet::new();
+        for app in apps {
+            asking.spawn(async move { (app.key, connect::registered(&app).await) });
+        }
+        let mut found = BTreeMap::new();
+        while let Some(Ok((key, registered))) = asking.join_next().await {
+            found.insert(key, registered);
+        }
+        Ok(found)
+    })
+}
+
+/// Registers Gesit in one AI app, with the app's own command.
+fn register_in(key: &str) -> Result<()> {
+    let app = connect::known_apps()
+        .into_iter()
+        .find(|app| app.key == key)
+        .ok_or_else(|| anyhow!("Gesit does not know {key}"))?;
+    runtime()?.block_on(connect::register(&app))
 }
 
 /// Looks at the AI apps on this computer.
@@ -485,6 +525,29 @@ fn work(shared: Arc<Mutex<Shared>>, jobs: Receiver<Job>, ctx: egui::Context) {
                 std::thread::spawn(move || {
                     let found = connect::browsers_here();
                     shared.lock().unwrap().browsers = Some(Arc::new(found));
+                    ctx.request_repaint();
+                });
+            }
+            Ok(Job::Registered) => {
+                let (shared, ctx) = (shared.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let found = ask_registered(None).unwrap_or_default();
+                    shared.lock().unwrap().registered = Some(Arc::new(found));
+                    ctx.request_repaint();
+                });
+            }
+            Ok(Job::Register(key)) => {
+                let (shared, ctx) = (shared.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let done = register_in(key);
+                    let found = ask_registered(Some(key)).unwrap_or_default();
+                    let mut shared = shared.lock().unwrap();
+                    let mut all = shared.registered.as_deref().cloned().unwrap_or_default();
+                    all.extend(found);
+                    shared.registered = Some(Arc::new(all));
+                    shared.registering = None;
+                    shared.register_error = done.err().map(|e| format!("{e:#}"));
+                    drop(shared);
                     ctx.request_repaint();
                 });
             }
@@ -3049,9 +3112,10 @@ impl Window {
         if !self.asked_browsers {
             self.asked_browsers = true;
             self.send(Job::Browsers);
+            self.send(Job::Registered);
         }
         self.browsers(ui, shared);
-        self.other_apps(ui);
+        self.other_apps(ui, shared);
     }
 
     fn browsers(&mut self, ui: &mut Ui, shared: &Shared) {
@@ -3224,18 +3288,58 @@ impl Window {
         }
     }
 
-    /// How an AI app of the user's own gets to work through Gesit.
-    fn other_apps(&mut self, ui: &mut Ui) {
+    /// How an AI app of the user's own gets to work through Gesit: a button
+    /// that registers it with the app's own command where the app has one
+    /// and is here, the steps otherwise.
+    fn other_apps(&mut self, ui: &mut Ui, shared: &Shared) {
         let theme = self.theme.clone();
         widgets::section(ui, &theme, "AI apps");
         let mut copy = None;
+        let mut register = None;
+        let busy = shared.registering;
         widgets::group(ui, &theme, |g| {
             g.fact(
                 "Your AI app thinks, Gesit works the computer",
-                "Register Gesit in the app you already use. It can then see the screen, use your applications and ask you things. Gesit still asks you before anything risky, and has to be open.",
+                "Register Gesit in the app you already use. It can then see the screen, use your applications and ask you things, and work your browser once it is connected above. Gesit still asks you before anything risky, and has to be open.",
                 |_| {},
             );
+            if let Some(error) = &shared.register_error {
+                g.fact("Gesit could not be registered", &sentence(error), |_| {});
+            }
             for app in crate::connect::known_apps() {
+                let known = shared.registered.as_ref().and_then(|all| all.get(app.key));
+                let state = match known {
+                    Some(connect::Registered::Missing) | None => None,
+                    Some(state) => Some(state),
+                };
+                if let (Some(state), Some(_)) = (state, &app.register) {
+                    let note = match state {
+                        connect::Registered::Yes => {
+                            "Gesit is registered here, for all your projects.".to_string()
+                        }
+                        connect::Registered::Unknown(why) if !why.is_empty() => {
+                            format!("Not connected, as far as it says: {}", sentence(why))
+                        }
+                        _ => "Not connected. The button runs the app's own command for it."
+                            .to_string(),
+                    };
+                    g.row(app.name, &note, |ui| match state {
+                        connect::Registered::Yes => {
+                            widgets::status(ui, &theme, theme.accent, "Connected")
+                        }
+                        _ if busy == Some(app.key) => {
+                            widgets::status(ui, &theme, theme.quiet, "Connecting")
+                        }
+                        _ => {
+                            if widgets::button(ui, &theme, Kind::Primary, "Connect").clicked()
+                                && busy.is_none()
+                            {
+                                register = Some(app.key);
+                            }
+                        }
+                    });
+                    continue;
+                }
                 g.command(app.name, app.about, &app.copy, |ui| {
                     let label = if self.copied.as_deref() == Some(app.key) {
                         "Copied"
@@ -3251,6 +3355,13 @@ impl Window {
         if let Some((key, text)) = copy {
             ui.ctx().copy_text(text);
             self.copied = Some(key.to_string());
+        }
+        if let Some(key) = register {
+            let mut shared = self.shared.lock().unwrap();
+            shared.registering = Some(key);
+            shared.register_error = None;
+            drop(shared);
+            self.send(Job::Register(key));
         }
     }
 

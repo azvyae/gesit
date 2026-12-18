@@ -1,5 +1,6 @@
 //! Connecting Gesit to what the user has: how `gesit mcp` is registered in an
-//! AI app (said, never done), and the browser companion (its files are laid
+//! AI app (printed by `gesit setup --mcp`; done by the Connect page's button,
+//! with the app's own command), and the browser companion (its files are laid
 //! out, and the browser told which program to start for it), from the
 //! Connect page or `gesit setup --browser`; which browsers are here, and
 //! the companion's files renewed when the daemon starts after an update.
@@ -32,6 +33,157 @@ pub struct App {
     pub about: &'static str,
     /// What to copy.
     pub copy: String,
+    /// The app's own command that registers Gesit, the program first, as
+    /// its documentation gives it. None: it is set up inside the app.
+    pub register: Option<Vec<String>>,
+    /// How to tell whether Gesit is registered there.
+    pub check: Option<Check>,
+}
+
+/// How an app says whether Gesit is registered in it, without a session.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Check {
+    /// This command of the app succeeds only when it is.
+    Succeeds(Vec<String>),
+    /// This command of the app lists its servers, one a line.
+    Lists(Vec<String>),
+    /// This settings file, in the home folder, has the servers under these
+    /// keys, as the app documents it.
+    Settings(&'static str, &'static [&'static str]),
+}
+
+/// Whether Gesit is registered in an app.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Registered {
+    /// The app's program is not on this computer.
+    Missing,
+    No,
+    Yes,
+    /// The app could not say: what it said.
+    Unknown(String),
+}
+
+/// The name Gesit is registered by in every app.
+pub const SERVER: &str = "gesit";
+
+/// Whether a list of servers, as an app prints it, has `name` on a line of
+/// its own: as the first word, after any mark such as a tick or a dot.
+pub fn listed(printed: &str, name: &str) -> bool {
+    printed.lines().any(|line| {
+        line.split_whitespace()
+            .map(|word| word.trim_matches(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_')))
+            .find(|word| !word.is_empty())
+            == Some(name)
+    })
+}
+
+/// Whether a settings file in JSON has `name` under `keys`. None when the
+/// file is no JSON.
+pub fn in_settings(text: &str, keys: &[&str], name: &str) -> Option<bool> {
+    // Comments, which these files may have, are left out first.
+    let plain: String = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let settings: serde_json::Value = serde_json::from_str(&plain).ok()?;
+    let servers = keys
+        .iter()
+        .try_fold(&settings, |value, key| value.get(*key));
+    Some(servers.is_some_and(|servers| servers.get(name).is_some()))
+}
+
+/// Where an app's command runs: a folder of Gesit's own, which no app takes
+/// for a project.
+fn neutral_folder() -> PathBuf {
+    let folder = config::state_dir();
+    let _ = std::fs::create_dir_all(&folder);
+    folder
+}
+
+/// Runs one of an app's own commands, as a program with its arguments.
+async fn run_app(argv: &[String]) -> Result<std::process::Output> {
+    let (program, args) = argv.split_first().context("no command")?;
+    let mut command = crate::os::program(program);
+    command
+        .args(args)
+        .current_dir(neutral_folder())
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    match tokio::time::timeout(APP_PATIENCE, command.output()).await {
+        Ok(output) => Ok(output.with_context(|| format!("{program} could not be started"))?),
+        Err(_) => bail!("{program} did not answer in {} s", APP_PATIENCE.as_secs()),
+    }
+}
+
+/// How long an app's command may take: some check that their servers start.
+const APP_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether Gesit is registered in an app, as the app says.
+pub async fn registered(app: &App) -> Registered {
+    let Some(program) = app.register.as_ref().and_then(|argv| argv.first()) else {
+        return Registered::Unknown(String::new());
+    };
+    if crate::setup::find_program(program).is_none() {
+        return Registered::Missing;
+    }
+    let told = |output: Result<std::process::Output>| match output {
+        Ok(output) => Ok(output),
+        Err(e) => Err(Registered::Unknown(format!("{e:#}"))),
+    };
+    match &app.check {
+        None => Registered::Unknown(String::new()),
+        Some(Check::Succeeds(argv)) => match told(run_app(argv).await) {
+            Ok(output) if output.status.success() => Registered::Yes,
+            Ok(_) => Registered::No,
+            Err(unknown) => unknown,
+        },
+        Some(Check::Lists(argv)) => match told(run_app(argv).await) {
+            Ok(output) if output.status.success() => {
+                let printed = String::from_utf8_lossy(&output.stdout);
+                if listed(&printed, SERVER) {
+                    Registered::Yes
+                } else {
+                    Registered::No
+                }
+            }
+            Ok(output) => Registered::Unknown(last_line(&output.stderr)),
+            Err(unknown) => unknown,
+        },
+        Some(Check::Settings(file, keys)) => {
+            match std::fs::read_to_string(config::home().join(file)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Registered::No,
+                Err(e) => Registered::Unknown(e.to_string()),
+                Ok(text) => match in_settings(&text, keys, SERVER) {
+                    Some(true) => Registered::Yes,
+                    Some(false) => Registered::No,
+                    None => Registered::Unknown(format!("~/{file} could not be read")),
+                },
+            }
+        }
+    }
+}
+
+fn last_line(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let line = text.lines().rev().find(|line| !line.trim().is_empty());
+    crate::actions::shorten(line.unwrap_or_default().trim(), 200)
+}
+
+/// Registers Gesit in an app with the app's own command.
+pub async fn register(app: &App) -> Result<()> {
+    let Some(argv) = &app.register else {
+        bail!("{} is set up inside it", app.name);
+    };
+    let output = run_app(argv).await?;
+    if !output.status.success() {
+        let said = [last_line(&output.stderr), last_line(&output.stdout)]
+            .into_iter()
+            .find(|said| !said.is_empty())
+            .unwrap_or_else(|| "it gave no reason".into());
+        bail!("{} said: {said}", app.name);
+    }
+    Ok(())
 }
 
 /// A program as one word of a command line.
@@ -57,43 +209,90 @@ pub fn apps(program: &str) -> Vec<App> {
         name,
         about,
         copy,
+        register: None,
+        check: None,
     };
+    // The app's own command, as a program and its arguments: what is
+    // copied is the same, written as one line.
+    let own = |key, name, about, argv: &[&str], check: Check| {
+        let argv: Vec<String> = argv
+            .iter()
+            .map(|word| match *word {
+                "GESIT" => program.to_string(),
+                word => word.to_string(),
+            })
+            .collect();
+        let copy = argv
+            .iter()
+            .map(|word| match word.as_str() {
+                word if word == program => run.clone(),
+                word => word.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        App {
+            key,
+            name,
+            about,
+            copy,
+            register: Some(argv),
+            check: Some(check),
+        }
+    };
+    let words = |line: &str| line.split(' ').map(str::to_string).collect::<Vec<_>>();
     vec![
-        app(
+        // code.claude.com/docs/en/mcp; `claude mcp get` fails for a name it
+        // does not have.
+        own(
             "claude",
             "Claude Code",
             "Run this once, for all your projects:",
-            format!("claude mcp add --scope user gesit -- {run} mcp"),
+            &[
+                "claude", "mcp", "add", "--scope", "user", SERVER, "--", "GESIT", "mcp",
+            ],
+            Check::Succeeds(words("claude mcp get gesit")),
         ),
-        app(
+        // learn.chatgpt.com/docs/extend/mcp
+        own(
             "codex",
             "Codex",
             "Run this once. Codex gives a tool 60 seconds; set tool_timeout_sec for it in ~/.codex/config.toml if you want longer to answer a question:",
-            format!("codex mcp add gesit -- {run} mcp"),
+            &["codex", "mcp", "add", SERVER, "--", "GESIT", "mcp"],
+            Check::Lists(words("codex mcp list")),
         ),
-        app(
+        // opencode.ai/docs/mcp-servers
+        own(
             "opencode",
             "OpenCode",
             "Run this once, for all your projects:",
-            format!("opencode mcp add gesit --global -- {run} mcp"),
+            &[
+                "opencode", "mcp", "add", SERVER, "--global", "--", "GESIT", "mcp",
+            ],
+            Check::Lists(words("opencode mcp list")),
         ),
-        app(
+        // `agy mcp add --help`: flags before the name.
+        own(
             "antigravity",
             "Antigravity CLI",
             "Run this once:",
-            format!("agy mcp add gesit {run} mcp"),
+            &["agy", "mcp", "add", SERVER, "GESIT", "mcp"],
+            Check::Lists(words("agy mcp list")),
         ),
+        // T3 Code documents no command and no file for its servers.
         app(
             "t3code",
             "T3 Code",
-            "Add a server named gesit in Settings, Tools, with this command. Every agent in T3 Code gets it when its next session starts:",
+            "T3 Code is set up inside it: add a server named gesit in Settings, Tools, with this command. Every agent in T3 Code gets it when its next session starts:",
             format!("{run} mcp"),
         ),
-        app(
+        // ampcode.com/docs/customize/mcp: no list command for local servers
+        // is documented, the settings file is.
+        own(
             "amp",
             "Amp",
             "Run this once:",
-            format!("amp mcp add gesit -- {run} mcp"),
+            &["amp", "mcp", "add", SERVER, "--", "GESIT", "mcp"],
+            Check::Settings(".config/amp/settings.json", &["amp.mcpServers"]),
         ),
         app(
             "herdr",
@@ -862,6 +1061,90 @@ mod tests {
                 .ends_with(r#"-- "C:\Program Files\gesit.exe" mcp"#)
         );
         assert!(serde_json::from_str::<Value>(&odd.last().unwrap().copy).is_ok());
+    }
+
+    #[test]
+    fn an_app_with_a_command_is_registered_by_it_as_a_program_and_its_arguments() {
+        let apps = apps("/opt/my apps/gesit");
+        let argv = |key: &str| {
+            apps.iter()
+                .find(|app| app.key == key)
+                .unwrap()
+                .register
+                .clone()
+        };
+        let words = |line: &str| Some(line.split(' ').map(str::to_string).collect::<Vec<_>>());
+        let gesit = "/opt/my apps/gesit".to_string();
+        let with = |line: &str| {
+            words(line).map(|argv| {
+                argv.into_iter()
+                    .map(|word| if word == "G" { gesit.clone() } else { word })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            argv("claude"),
+            with("claude mcp add --scope user gesit -- G mcp")
+        );
+        assert_eq!(argv("codex"), with("codex mcp add gesit -- G mcp"));
+        assert_eq!(
+            argv("opencode"),
+            with("opencode mcp add gesit --global -- G mcp")
+        );
+        assert_eq!(argv("antigravity"), with("agy mcp add gesit G mcp"));
+        assert_eq!(argv("amp"), with("amp mcp add gesit -- G mcp"));
+        // Set up inside the app, or no app at all: the steps alone.
+        for key in ["t3code", "herdr", "other"] {
+            assert_eq!(argv(key), None, "{key}");
+        }
+        // The line to copy is the same command, the path one word.
+        let claude = &apps[0];
+        assert_eq!(
+            claude.copy,
+            r#"claude mcp add --scope user gesit -- "/opt/my apps/gesit" mcp"#
+        );
+        for app in apps.iter().filter(|app| app.register.is_some()) {
+            assert!(app.check.is_some(), "{}", app.key);
+            // Nothing that skips the app's own questions.
+            let argv = app.register.as_ref().unwrap();
+            assert!(!argv.iter().any(|word| word.contains("skip")
+                || word.contains("yes")
+                || word.contains("dangerous")));
+        }
+    }
+
+    #[test]
+    fn a_list_of_servers_says_whether_gesit_is_in_it() {
+        let agy = "NAME   TYPE   STATUS   COMMAND/URL\ngesit  stdio  enabled  /usr/bin/gesit mcp\n";
+        assert!(listed(agy, "gesit"));
+        assert!(listed("\u{2713} gesit connected\n\u{25cf} other", "gesit"));
+        assert!(listed(
+            "  gesit: /usr/bin/gesit mcp - \u{2713} Connected",
+            "gesit"
+        ));
+        assert!(!listed("No MCP servers configured.", "gesit"));
+        assert!(!listed(
+            "gesit-old  stdio  enabled  x\nmine  stdio  enabled  gesit mcp",
+            "gesit"
+        ));
+        assert!(!listed("", "gesit"));
+    }
+
+    #[test]
+    fn a_settings_file_says_whether_gesit_is_in_it() {
+        let keys = &["amp.mcpServers"];
+        let with = r#"{
+  // mine
+  "amp.mcpServers": {"gesit": {"command": "/usr/bin/gesit", "args": ["mcp"]}},
+  "amp.notifications.enabled": true
+}"#;
+        assert_eq!(in_settings(with, keys, "gesit"), Some(true));
+        assert_eq!(
+            in_settings(r#"{"amp.mcpServers": {"other": {}}}"#, keys, "gesit"),
+            Some(false)
+        );
+        assert_eq!(in_settings("{}", keys, "gesit"), Some(false));
+        assert_eq!(in_settings("not json", keys, "gesit"), None);
     }
 
     #[test]

@@ -72,6 +72,25 @@ test("a target that changed has another mark", () => {
   for (const change of [{ label: "Pay" }, { submits: true }, { site: "b.example" }, { kind: "link" }]) assert.notEqual(rules.mark(target), rules.mark({ ...target, ...change }));
 });
 
+test("the companion knows which tabs it can work", () => {
+  for (const url of ["https://example.com/", "http://localhost:3000/x", "chrome://newtab/", "chrome://new-tab-page/", "edge://newtab/", "about:newtab", "about:blank"]) assert.equal(rules.workable(url), true, url);
+  for (const url of ["chrome://extensions/", "chrome://settings", "file:///home/u/a.html", "about:config", "chrome-extension://abc/popup.html", "view-source:https://a.b/", "", undefined]) assert.equal(rules.workable(url), false, String(url));
+});
+
+test("the next and the previous tab go round among the agent's own", () => {
+  const ids = [4, 7, 9];
+  assert.equal(rules.otherTab(ids, 4, "next"), 7);
+  assert.equal(rules.otherTab(ids, 9, "next"), 4);
+  assert.equal(rules.otherTab(ids, 4, "previous"), 9);
+  assert.equal(rules.otherTab(ids, 7, "previous"), 4);
+  // From a tab of the user's own: the first, or the last.
+  assert.equal(rules.otherTab(ids, 1, "next"), 4);
+  assert.equal(rules.otherTab(ids, 1, "previous"), 9);
+  assert.equal(rules.otherTab(ids, 1, "7"), 7);
+  assert.throws(() => rules.otherTab(ids, 4, 1), /not one you may use/);
+  assert.throws(() => rules.otherTab([], 4, "next"), /no tabs/);
+});
+
 test("browsers are told apart", () => {
   const brands = (...names) => names.map((brand) => ({ brand }));
   assert.equal(rules.browserName(brands("Chromium", "Google Chrome")), "Chrome");
