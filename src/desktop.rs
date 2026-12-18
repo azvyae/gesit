@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use ashpd::desktop::remote_desktop::{
-    Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions,
+    Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions, SelectedDevices,
 };
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::desktop::{PersistMode, Session};
@@ -105,50 +105,16 @@ impl Desktop {
             .context("the desktop portal is not available")?;
         let screencast = Screencast::new().await?;
         let session = portal.create_session(Default::default()).await?;
-
-        let saved = std::fs::read_to_string(token_path()).ok();
-        let saved = saved.as_deref().map(str::trim).filter(|t| !t.is_empty());
-        portal
-            .select_devices(
-                &session,
-                SelectDevicesOptions::default()
-                    .set_devices(DeviceType::KEYBOARD | DeviceType::POINTER)
-                    .set_persist_mode(PersistMode::ExplicitlyRevoked)
-                    .set_restore_token(saved),
-            )
-            .await?
-            .response()
-            .context("the desktop refused keyboard and pointer control")?;
-        screencast
-            .select_sources(
-                &session,
-                SelectSourcesOptions::default()
-                    .set_cursor_mode(CursorMode::EMBEDDED)
-                    .set_sources(SourceType::MONITOR)
-                    .set_multiple(true),
-            )
-            .await?
-            .response()
-            .context("the desktop refused screen sharing")?;
-        let started = portal
-            .start(&session, None, Default::default())
-            .await?
-            .response()
-            .context("screen sharing and control were not allowed")?;
-
-        if let Some(token) = started.restore_token() {
-            let path = token_path();
-            if let Some(dir) = path.parent() {
-                let _ = crate::private::folder(dir);
+        let asked = Self::ask(&portal, &screencast, &session).await;
+        let started = match asked {
+            Ok(started) => started,
+            Err(e) => {
+                // A refused or failed request leaves nothing open behind,
+                // so that the next one starts clean.
+                let _ = session.close().await;
+                return Err(e);
             }
-            let _ = crate::private::write(&path, token);
-        }
-        if !started
-            .devices()
-            .contains(DeviceType::POINTER | DeviceType::KEYBOARD)
-        {
-            bail!("the desktop did not grant both keyboard and pointer control");
-        }
+        };
         let mut screens = Vec::new();
         for stream in started.streams() {
             let logical = stream.size().context("the shared screen has no size")?;
@@ -165,6 +131,7 @@ impl Desktop {
             });
         }
         if screens.is_empty() {
+            let _ = session.close().await;
             bail!("the desktop shared no screen");
         }
         // The portal does not say which screen is the main one; the display
@@ -217,6 +184,60 @@ impl Desktop {
             desktop.captures.push(capture);
         }
         Ok(Arc::new(desktop))
+    }
+
+    /// Asks the desktop for the pointer and keyboard and the screens, in
+    /// the one session: a dialog unless what was allowed before is
+    /// remembered.
+    async fn ask(
+        portal: &RemoteDesktop,
+        screencast: &Screencast,
+        session: &Session<RemoteDesktop>,
+    ) -> Result<SelectedDevices> {
+        let saved = std::fs::read_to_string(token_path()).ok();
+        let saved = saved.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        portal
+            .select_devices(
+                session,
+                SelectDevicesOptions::default()
+                    .set_devices(DeviceType::KEYBOARD | DeviceType::POINTER)
+                    .set_persist_mode(PersistMode::ExplicitlyRevoked)
+                    .set_restore_token(saved),
+            )
+            .await?
+            .response()
+            .context("the desktop refused keyboard and pointer control")?;
+        screencast
+            .select_sources(
+                session,
+                SelectSourcesOptions::default()
+                    .set_cursor_mode(CursorMode::EMBEDDED)
+                    .set_sources(SourceType::MONITOR)
+                    .set_multiple(true),
+            )
+            .await?
+            .response()
+            .context("the desktop refused screen sharing")?;
+        let started = portal
+            .start(session, None, Default::default())
+            .await?
+            .response()
+            .context("screen sharing and control were not allowed")?;
+
+        if let Some(token) = started.restore_token() {
+            let path = token_path();
+            if let Some(dir) = path.parent() {
+                let _ = crate::private::folder(dir);
+            }
+            let _ = crate::private::write(&path, token);
+        }
+        if !started
+            .devices()
+            .contains(DeviceType::POINTER | DeviceType::KEYBOARD)
+        {
+            bail!("the desktop did not grant both keyboard and pointer control");
+        }
+        Ok(started)
     }
 
     /// Forgets which screens were shared, so that the next [`Self::connect`]
