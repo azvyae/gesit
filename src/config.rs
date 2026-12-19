@@ -338,6 +338,11 @@ pub struct Voice {
     /// Ask a small model at the short pause whether the user has finished,
     /// and end there or wait longer. Needs `speculate`, whose pause it is.
     pub smart_turn: bool,
+    /// Experimental: act on the words as they are said. With live commands
+    /// on, speech is looked at every 150 ms, and the words of each look that
+    /// name no live command exactly go to the embedder's text side, which may
+    /// carry one out at once. The embedder is never sent sound.
+    pub streaming: bool,
 }
 
 impl Default for Voice {
@@ -367,6 +372,7 @@ impl Default for Voice {
             echo_cancel: false,
             detector: Detector::Level,
             smart_turn: false,
+            streaming: false,
         }
     }
 }

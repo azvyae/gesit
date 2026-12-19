@@ -250,6 +250,7 @@ The same settings, in `~/.config/gesit/config.toml` under `[voice]`:
 | `echo_cancel` | `false` | `true` takes what the computer plays out of what the microphone hears, so that a video neither passes for speech nor keeps a sentence from ending. Off, that is left to the system's own sound processing. Linux only; elsewhere it does nothing |
 | `detector` | `"level"` | What tells speech from other sound. `"neural"` uses a small model that knows a voice from a noise ([Silero VAD](https://github.com/snakers4/silero-vad), a 1.3 MB download), so that a noise in the room does not keep a sentence open. Other people's voices are still voices. New, and not yet tried on real speech |
 | `smart_turn` | `false` | At the short pause a small model ([Smart Turn](https://github.com/pipecat-ai/smart-turn), a 32 MB download) judges from how you said it whether you have finished. If so, Gesit does not wait for the long silence; if not, it waits up to twice as long, 3 seconds at most. Needs `speculate`; not used for live commands. New, and not yet tried on real speech |
+| `streaming` | `false` | Experimental. With live commands on, the speech engine reads your speech every 150 ms and the embedding model matches those words to the commands, without waiting for a pause; it gets text only, never sound. Also on the Models page, under *Embedding model*. Not yet tried on real speech |
 
 The bar shows what Gesit heard for every spoken request, so a misheard request is easy to tell from a misunderstood one. If it mishears you often, add the names it gets wrong to `vocabulary`. When Gesit asks before a risky action, say "yes" or "no" (or "ya", "boleh", "tidak", "jangan"), click **Allow** or **Deny** on the bar, or answer in the settings window or the tray.
 
@@ -308,7 +309,7 @@ gesit memory                   # what Gesit remembers; `show <app>`, `forget <ap
 gesit transcribe speech.wav    # try speech to text on a 16 kHz mono WAV, with timing
 gesit transcribe speech.wav --words up,down   # the same for live commands
 gesit transcribe speech.wav --words up,down --sound   # the same with the embedder beside the speech engine: which one acted, and when
-gesit route "go left" --commands left,right   # the same with words (only embeddinggemma-2 goes by them); nothing is done
+gesit route "go left" --commands left,right   # the same with words, with either embedder (CLAP2's limits for words are a first guess); nothing is done
 gesit route --sound clip.wav --commands "new tab,close tab"   # what the embedder would do with a recording; nothing is done
 gesit screens                  # list the screens Gesit can look at
 gesit screens --reshare        # have the desktop ask again which ones to share
@@ -513,6 +514,7 @@ The announcement does not describe predicting what you will do next, and Gesit d
 | Screen capture and pointer/keyboard control (portal + GStreamer) | Run live on GNOME 50 / Wayland: opened Calculator and computed a sum by keyboard, clicked three keypad buttons by pointer, read the result back. The share permission was restored without a dialog on the next start. KDE not yet tried |
 | System tray | Registers with GNOME's AppIndicator host, also when the host appears after Gesit started; the menu items themselves not yet clicked through |
 | Voice: speech detection, wake word, transcript cleaning, model download path | Unit tests |
+| Voice: `streaming` (experimental) | Unit tests of the look every 150 ms, the skipped look, the words-only embedder and the guess that is cut out once acted on. **Not run live**: no speech, no timing measured, and CLAP2's limits for words are a guess |
 | Voice: `detector = "neural"` and `smart_turn` | **Not run yet.** That `tract` can run the two files was worked out by reading; how quick Smart Turn is on an ordinary processor is unknown |
 | Live commands | Recordings of one English word each (up, down, left, right) by many people, from the Speech Commands test set, with Whisper Base, which Gesit had then, on Intel Iris Xe graphics, 2026-12-16: 108 of 120 were made out right, 3 wrong, 9 not at all, in about 100 ms after a pause of 100 ms. Two minutes of ordinary Indonesian speech triggered none. The whole listening loop was run on a virtual microphone with the screen not shared, so up to the key press. **Not yet done**: playing a game by voice, and the Indonesian words, for which there was no recording |
 | Screen lock: no listening, no acting, wait for unlock | Run on a locked GNOME session |

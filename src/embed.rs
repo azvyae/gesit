@@ -61,6 +61,15 @@ const GEMMA_WORDS: Limits = Limits {
     least: 0.71,
     margin: 0.0,
 };
+/// CLAP2 on the words. A first guess, not measured: EmbeddingGemma 2's limit
+/// on the words (0.71) scaled to CLAP2's lower similarities (0.25 against
+/// 0.70 on the sound) comes to about 0.25. A little above that, and with the
+/// lead its sound needs, since its numbers lie closer together. Measure with
+/// `gesit route "<words>" --commands ...` before trusting it.
+const CLAP_WORDS: Limits = Limits {
+    least: 0.26,
+    margin: 0.02,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits {
@@ -322,11 +331,12 @@ impl Embedder {
     }
 
     /// The limits for a recording, or for the words where there is none.
-    /// CLAP2 cannot go by the words.
+    /// Every embedder has both; CLAP2's for the words are a guess
+    /// ([`CLAP_WORDS`]).
     fn limits(self, sound: bool) -> Option<Limits> {
         match (self.is_clap(), sound) {
             (true, true) => Some(CLAP_SOUND),
-            (true, false) => None,
+            (true, false) => Some(CLAP_WORDS),
             (false, true) => Some(GEMMA_SOUND),
             (false, false) => Some(GEMMA_WORDS),
         }
@@ -931,12 +941,10 @@ pub fn command(file: Option<&Path>, state: RouteState) -> Result<()> {
                 started.elapsed().as_millis()
             );
             let started = Instant::now();
-            let scores = embed.scores(&state).await?.with_context(|| {
-                format!(
-                    "nothing to compare: {} goes by the sound alone, so give it a recording with --sound",
-                    embed.embedder.title()
-                )
-            })?;
+            let scores = embed
+                .scores(&state)
+                .await?
+                .context("nothing to compare: give it words, or a recording with --sound")?;
             let ms = started.elapsed().as_millis();
             for (command, score) in scores.ranked.iter().take(2) {
                 println!("  {command}: similarity {score:.3}");
@@ -1153,8 +1161,11 @@ mod tests {
     }
 
     #[test]
-    fn clap2_cannot_go_by_the_words() {
-        assert_eq!(Embedder::Clap2Xs.limits(false), None);
+    fn every_embedder_goes_by_the_words_too() {
+        assert_eq!(Embedder::Clap2Xs.limits(false), Some(CLAP_WORDS));
+        assert_eq!(Embedder::Clap2Xxs.limits(false), Some(CLAP_WORDS));
+        // Lower than EmbeddingGemma 2's, as CLAP2's numbers are.
+        const { assert!(CLAP_WORDS.least < GEMMA_WORDS.least) };
         assert_eq!(Embedder::Clap2Xs.limits(true), Some(CLAP_SOUND));
         assert_eq!(Embedder::Gemma2.limits(true), Some(GEMMA_SOUND));
         assert_eq!(Embedder::Gemma2.limits(false), Some(GEMMA_WORDS));
@@ -1307,14 +1318,33 @@ mod tests {
         let clap = embed(base.clone(), Embedder::Clap2Xs);
         let none = clap.ask(&heard(&[])).await.unwrap();
         assert_eq!(none.route, Route::Think);
-        // CLAP2 with the words alone.
-        let words = RouteState {
-            transcript: "new tab".into(),
+        // Neither words nor a recording.
+        let empty = RouteState {
             commands: vec!["new tab".into()],
             ..RouteState::default()
         };
-        assert_eq!(clap.ask(&words).await.unwrap().route, Route::Think);
+        assert_eq!(clap.ask(&empty).await.unwrap().route, Route::Think);
         assert!(seen.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn clap2_may_go_by_the_words_too() {
+        let (base, mut seen) = fake::server(vec![
+            answer(&[&[1.0, 0.0], &[0.0, 1.0]]),
+            answer(&[&[0.0, 1.0]]),
+        ])
+        .await;
+        let clap = embed(base, Embedder::Clap2Xs);
+        let words = RouteState {
+            transcript: "close the tab".into(),
+            commands: vec!["new tab".into(), "close tab".into()],
+            ..RouteState::default()
+        };
+        assert_eq!(clap.ask(&words).await.unwrap(), direct("close tab", 1.0));
+        let anchors = seen.recv().await.unwrap();
+        assert!(anchors.contains("A person says"), "{anchors}");
+        let said = seen.recv().await.unwrap();
+        assert!(said.contains("close the tab"), "{said}");
     }
 
     #[tokio::test]

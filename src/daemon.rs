@@ -25,7 +25,7 @@ use crate::echo::{Cleaner, Reference};
 use crate::frames::FrameHub;
 use crate::hearing::{self, Board, Card, CardKind, Meeting, Scribe, Who};
 use crate::ipc::{ListenMode, Reply, Request, State};
-use crate::live::{self, Clip, Next, Said, Takes, after_done};
+use crate::live::{self, Clip, Live, Next, Said, Takes, after_done};
 use crate::media;
 use crate::mic::Microphone;
 use crate::os::Quiet;
@@ -118,6 +118,9 @@ fn thrown_away(done: &[String]) -> Fate {
 enum Road {
     Sound,
     Words,
+    /// In streaming mode, by the embedder from the words of a stretch that
+    /// was not a live command word for word.
+    Streamed,
 }
 
 /// The line for live commands that were carried out, `ms` after what was
@@ -126,8 +129,42 @@ fn acted_line(count: usize, road: Road, ms: u128) -> String {
     let road = match road {
         Road::Sound => "by sound",
         Road::Words => "by words",
+        Road::Streamed => "by streamed words",
     };
     format!("{count} live command(s) {road}, {ms} ms after it was said")
+}
+
+/// Whether the embedder is sent the recording: never in streaming mode,
+/// where every question it gets is words.
+fn asks_by_sound(streaming: bool, hears: bool) -> bool {
+    hears && !streaming
+}
+
+/// Whether, in streaming mode, the words of a stretch go to the embedder's
+/// text side to be matched with the live commands: only when they were no
+/// live command word for word (`exact`), there are commands to match, none
+/// in the stretch was carried out yet (so nothing is done twice) and no
+/// question waits for a yes or a no.
+fn guess_wanted(
+    streaming: bool,
+    exact: bool,
+    commands: bool,
+    nothing_done: bool,
+    asking: bool,
+) -> bool {
+    streaming && !exact && commands && nothing_done && !asking
+}
+
+/// How long after the voice of a stretch began something was done: the
+/// stretch ended at the sample `end`, its voice began at `began`, and it went
+/// to be made out `waited_ms` ago, at about the moment it ended.
+fn since_voice_ms(end: u64, began: u64, waited_ms: u128) -> u128 {
+    u128::from(end.saturating_sub(began)) * 1000 / u128::from(crate::voice::SAMPLE_RATE) + waited_ms
+}
+
+/// The line for a live command carried out by streaming. Never the words.
+fn streamed_line(ms: u128) -> String {
+    format!("streaming: a live command from the words, {ms} ms after the voice began")
 }
 
 /// Whether a live command may be carried out from its sound alone, before
@@ -284,6 +321,11 @@ struct LookedThrough {
     /// What was made out, and how many commands it was the first time when it
     /// had to be asked for again ([`live::transcript`]).
     result: Result<(String, Option<usize>)>,
+    /// Streaming mode: the command the embedder found in those words, when
+    /// they were no live command word for word.
+    guess: Option<(String, Action)>,
+    /// Where its voice began, in samples.
+    began: u64,
 }
 
 /// What the embedder made of the sound of a stretch tried at a pause, while
@@ -2459,6 +2501,9 @@ impl Daemon {
     /// first short pause.
     async fn listen(self: Arc<Self>, announce: bool) -> Result<()> {
         let voice = self.ctx.config.voice.clone();
+        // Experimental: the embedder gets words only, and the words of every
+        // look may act at once.
+        let streaming = voice.streaming;
 
         let stt = self.engine().await?;
         self.start_router();
@@ -2608,7 +2653,12 @@ impl Daemon {
         let mut crossing = Crossing::default();
         let (decided_tx, mut decided_rx) = unbounded_channel::<(u64, Option<Route>)>();
         let ask_ahead = |crossing: &mut Crossing, take: u64, audio: &[i16], voiced_ms: u64| {
-            let Some(router) = self.asked_router().filter(|router| router.hears()) else {
+            let Some(router) = self
+                .asked_router()
+                .filter(|router| asks_by_sound(streaming, router.hears()))
+            else {
+                // In streaming mode the words are waited for, and the router
+                // is asked with them alone.
                 return;
             };
             let sound = Arc::new(audio.to_vec());
@@ -2627,7 +2677,7 @@ impl Daemon {
 
         // Live commands: the stretches they are looked for in, and what was
         // made of each.
-        let mut takes = Takes::default();
+        let mut takes = Takes::streaming(streaming);
         let (live_tx, mut live_rx) = unbounded_channel::<LookedThrough>();
         // Something of the utterance in progress was a live command, and the
         // log has that already.
@@ -2639,7 +2689,7 @@ impl Daemon {
         let ask_by_sound = |clip: &Clip, started: Instant| {
             let router = self
                 .asked_router()
-                .filter(|router| router.hears() && router.is_sure());
+                .filter(|router| asks_by_sound(streaming, router.hears()) && router.is_sure());
             let (Some(router), Some(live)) = (router, self.ctx.live()) else {
                 return;
             };
@@ -2666,16 +2716,28 @@ impl Daemon {
         let look_through = |clip: Clip, going: bool, started: Instant| {
             let live = self.ctx.live();
             let (stt, voice, live_tx) = (stt.clone(), voice.clone(), live_tx.clone());
+            let daemon = self.clone();
             tokio::spawn(async move {
+                let began = clip.voiced.first().copied().unwrap_or(clip.end);
                 let (length, done) = (Length::of(&clip), clip.done);
                 let (stt, voice, audio) = (&stt, &voice, &clip.audio);
                 let ask = |words: Option<String>| async move {
                     stt.transcribe(voice, audio.clone(), words.as_deref()).await
                 };
                 // The words to expect go along with every look.
-                let result = match live {
-                    Some(live) => live::transcript(&live, length.voiced_ms, ask).await,
+                let result = match &live {
+                    Some(live) => live::transcript(live, length.voiced_ms, ask).await,
                     None => ask(None).await.map(|text| (text, None)),
+                };
+                // Streaming: the same words go to the embedder's text side
+                // when they were no live command word for word.
+                let guess = match (&result, &live) {
+                    (Ok((text, _)), Some(live)) if streaming => {
+                        daemon
+                            .match_words(live, text, length.voiced_ms, &done)
+                            .await
+                    }
+                    _ => None,
                 };
                 let _ = live_tx.send(LookedThrough {
                     length,
@@ -2683,6 +2745,8 @@ impl Daemon {
                     going,
                     started,
                     result,
+                    guess,
+                    began,
                 });
             });
         };
@@ -2821,7 +2885,8 @@ impl Daemon {
                     }
                 }
                 Some(looked) = live_rx.recv() => {
-                    let LookedThrough { length: of, done, going, started, result } = looked;
+                    let LookedThrough { length: of, done, going, started, result, guess, began } =
+                        looked;
                     if !takes.words_wanted(of.end) {
                         // Its sound settled it first: the words are for
                         // nothing.
@@ -2834,7 +2899,28 @@ impl Daemon {
                             None
                         }
                     };
-                    if going && said == Some(Said::TooMany) {
+                    // Streaming: what the embedder found in words that were
+                    // no live command word for word acts like one, and its
+                    // stretch is cut out, so it cannot act twice.
+                    let guessed = match guess {
+                        Some(found) if said.is_none() && self.ctx.live().is_some() => {
+                            self.act_on(std::slice::from_ref(&found), started, Road::Streamed)
+                                .await
+                                > 0
+                        }
+                        _ => false,
+                    };
+                    if guessed {
+                        takes.tried(Some(of.end));
+                        taken.fetch_max(of.end, Ordering::Relaxed);
+                        if !going {
+                            self.speaking.store(false, Ordering::Relaxed);
+                        }
+                        (acted, told) = (true, true);
+                        let waited = started.elapsed().as_millis();
+                        log!("{}", streamed_line(since_voice_ms(of.end, began, waited)));
+                        tell(of.ms, Fate::Live);
+                    } else if going && said == Some(Said::TooMany) {
                         // Not to be believed with the expected words nor
                         // without: this much of the sound is thrown away, or
                         // a longer look would find time for all of them.
@@ -3180,6 +3266,45 @@ impl Daemon {
         read.map(|(said, _)| said)
     }
 
+    /// Streaming mode: the live command the embedder's text side finds in
+    /// `text`, a stretch of which nothing was carried out yet (`done`), when
+    /// the words were no live command word for word. Asked with the words
+    /// alone, never the sound. Not while a question waits, nor for what the
+    /// computer itself said.
+    async fn match_words(
+        &self,
+        live: &Live,
+        text: &str,
+        voiced_ms: u64,
+        done: &[String],
+    ) -> Option<(String, Action)> {
+        let commands = live.words();
+        let wanted = guess_wanted(
+            true,
+            live.read(text, voiced_ms).is_some(),
+            !commands.is_empty(),
+            done.is_empty(),
+            self.ctx.is_waiting(),
+        );
+        if !wanted || agent::normalize(text).is_empty() {
+            return None;
+        }
+        if self.hears_computer() && self.ctx.heard.lock().unwrap().is_echo(text) {
+            return None;
+        }
+        let router = self.asked_router()?;
+        let state = RouteState {
+            transcript: text.to_string(),
+            commands,
+            audio: None,
+            ..RouteState::default()
+        };
+        match self.decided(router.as_ref(), &state).await {
+            Route::Direct(command) => live.by_text(&command),
+            Route::Think => None,
+        }
+    }
+
     /// Does at once what was said, if it was a live command, also while a
     /// request runs. Those in `done` were carried out while the user was
     /// still speaking. None when it was anything else.
@@ -3336,7 +3461,8 @@ impl Daemon {
             return Route::Think;
         };
         let front = self.ctx.world.front().await;
-        let sound = sound.filter(|_| router.hears());
+        let streaming = self.ctx.config.voice.streaming;
+        let sound = sound.filter(|_| asks_by_sound(streaming, router.hears()));
         let state = self.route_state(text, sound, front).await;
         self.decided(router.as_ref(), &state).await
     }
@@ -3409,8 +3535,9 @@ impl Daemon {
             return !self.ctx.is_waiting() && self.recall(command, voiced_ms, started).await;
         };
         // An embedder names it from the sound, any other router from words.
+        let streaming = self.ctx.config.voice.streaming;
         let road = match self.asked_router() {
-            Some(router) if router.hears() => Road::Sound,
+            Some(router) if asks_by_sound(streaming, router.hears()) => Road::Sound,
             _ => Road::Words,
         };
         match live.read(command, voiced_ms) {
@@ -3822,8 +3949,9 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(8);
 #[cfg(test)]
 mod tests {
     use super::{
-        Fate, MOST_WAITING, Road, WordsFirst, acted_line, doubted_line, heard_line, keep_waiting,
-        sound_may_decide, spoken_outcome, stops,
+        Fate, MOST_WAITING, Road, WordsFirst, acted_line, asks_by_sound, doubted_line,
+        guess_wanted, heard_line, keep_waiting, since_voice_ms, sound_may_decide, spoken_outcome,
+        stops, streamed_line,
     };
     use crate::agent::screen_list;
 
@@ -3887,6 +4015,56 @@ mod tests {
             acted_line(2, Road::Words, 356),
             "2 live command(s) by words, 356 ms after it was said"
         );
+        assert_eq!(
+            acted_line(1, Road::Streamed, 90),
+            "1 live command(s) by streamed words, 90 ms after it was said"
+        );
+        assert_eq!(
+            streamed_line(640),
+            "streaming: a live command from the words, 640 ms after the voice began"
+        );
+    }
+
+    #[test]
+    fn streaming_never_sends_the_embedder_sound() {
+        assert!(asks_by_sound(false, true));
+        assert!(!asks_by_sound(true, true));
+        assert!(!asks_by_sound(false, false));
+        assert!(!asks_by_sound(true, false));
+    }
+
+    #[test]
+    fn only_words_that_were_no_command_exactly_go_to_the_embedder() {
+        // Streaming, no exact match, commands at hand, nothing done, nobody
+        // asked: the words are matched.
+        assert!(guess_wanted(true, false, true, true, false));
+        assert!(
+            !guess_wanted(false, false, true, true, false),
+            "streaming off"
+        );
+        assert!(
+            !guess_wanted(true, true, true, true, false),
+            "matched exactly"
+        );
+        assert!(
+            !guess_wanted(true, false, false, true, false),
+            "no commands"
+        );
+        assert!(
+            !guess_wanted(true, false, true, false, false),
+            "acted on already"
+        );
+        assert!(
+            !guess_wanted(true, false, true, true, true),
+            "a question waits"
+        );
+    }
+
+    #[test]
+    fn the_time_since_the_voice_began_counts_the_stretch_and_the_wait() {
+        // 0.5 s of stretch at 16 kHz, then 140 ms of making it out.
+        assert_eq!(since_voice_ms(16_000, 8_000, 140), 640);
+        assert_eq!(since_voice_ms(100, 200, 30), 30);
     }
 
     #[test]

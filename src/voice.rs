@@ -36,7 +36,21 @@ const WORD_PAUSE_MS: u64 = 100;
 /// often, and only the newest stretch of it: a show playing in the room can
 /// keep the pause away for as long as it likes.
 const LOOK_EVERY_MS: u64 = 350;
+/// The same in streaming mode (`voice.streaming`), where the words of each
+/// look may act at once. A look that comes while the one before is still
+/// being made out is skipped (`live::Takes::going`), so the speech engine
+/// runs back to back at most.
+const STREAMING_LOOK_EVERY_MS: u64 = 150;
 const LOOK_BACK_MS: u64 = 2_500;
+
+/// How often speech that does not pause is looked at.
+pub fn look_every_ms(streaming: bool) -> u64 {
+    if streaming {
+        STREAMING_LOOK_EVERY_MS
+    } else {
+        LOOK_EVERY_MS
+    }
+}
 /// The silences of quick listening.
 const FAST_SPECULATE_MS: u64 = 120;
 const FAST_SILENCE_MS: u64 = 400;
@@ -230,6 +244,8 @@ pub struct Vad {
     patience: Option<u64>,
     /// Where speech was last handed over without its end.
     looked: u64,
+    /// How often that is done ([`look_every_ms`]).
+    look_every: u64,
 }
 
 /// How long something was said for: from the first place the voice was heard
@@ -290,6 +306,7 @@ impl Vad {
             voiced_since_pause: false,
             patience: None,
             looked: 0,
+            look_every: samples(look_every_ms(config.streaming)),
         }
     }
 
@@ -517,7 +534,7 @@ impl Vad {
                     self.voiced_since_pause = false;
                     return Some(VadEvent::Paused(self.audio.clone()));
                 }
-                let due = self.clock - self.looked >= samples(LOOK_EVERY_MS);
+                let due = self.clock - self.looked >= self.look_every;
                 if self.manner == Manner::Words
                     && self.phase == Phase::Speaking
                     && due
@@ -939,6 +956,39 @@ mod tests {
             Some(VadEvent::Going(audio)) => assert!(audio.len() as u64 <= samples(600)),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn streaming_looks_more_often_at_the_tail_alone() {
+        assert_eq!(look_every_ms(false), 350);
+        assert_eq!(look_every_ms(true), 150);
+        let mut vad = Vad::new(&Voice {
+            streaming: true,
+            ..config()
+        });
+        vad.set_manner(Manner::Words);
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        let mut looks = Vec::new();
+        for _ in 0..25 {
+            looks.extend(feed(&mut vad, &loud(), 8));
+            looks.extend(feed(&mut vad, &quiet(), 2));
+        }
+        let lengths: Vec<u64> = looks[1..]
+            .iter()
+            .map(|event| match event {
+                VadEvent::Going(audio) => audio.len() as u64,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // Five seconds: about one look every 150 ms, never longer than the
+        // same bound as ever.
+        assert!((30..=34).contains(&lengths.len()), "{}", lengths.len());
+        assert!(
+            lengths
+                .iter()
+                .all(|&length| length <= samples(LOOK_BACK_MS))
+        );
+        assert_eq!(lengths.last(), Some(&samples(LOOK_BACK_MS)));
     }
 
     #[test]

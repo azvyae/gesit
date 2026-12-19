@@ -199,8 +199,8 @@ Usage:
                             recording: the two nearest commands, how near, what
                             it would do and how long it took; nothing is done
   gesit route \"<text>\" --commands a,b,c
-                            the same with words, which only embeddinggemma-2
-                            can go by
+                            the same with words, with any embedder (CLAP2's
+                            limits for words are a first guess)
 ";
 
 /// What the command line asked for.

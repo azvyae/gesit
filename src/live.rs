@@ -434,6 +434,26 @@ impl Live {
         }
         Some((word, action))
     }
+
+    /// The command an embedder `named` from the words of a stretch, in
+    /// streaming mode, where nothing in them was a live command exactly.
+    /// One command, and never "stop" or its kind: a guess must not end
+    /// anything.
+    pub fn by_text(&self, named: &str) -> Option<(String, Action)> {
+        let words = normalize(named).split(' ').count() as u64;
+        let Some(Said::Commands(mut commands)) = self.read(named, A_COMMAND_MS * words) else {
+            return None;
+        };
+        if commands.len() != 1 {
+            return None;
+        }
+        let (word, action) = commands.remove(0);
+        let stops = |said: &str| STOP.contains(&normalize(said).as_str());
+        if stops(named) || stops(&word) {
+            return None;
+        }
+        Some((word, action))
+    }
 }
 
 /// Adds to each command the other ways to say it, except those that are
@@ -650,13 +670,33 @@ pub struct Takes {
     done: Vec<String>,
     /// Where the voice was heard in the look that is under way.
     looking: Vec<u64>,
+    /// Streaming mode: a look that comes while a stretch is being made out is
+    /// skipped, not kept for later ([`keeps_look`]).
+    streaming: bool,
     /// The last look: where it ended and how many commands were in it.
     seen: Option<(u64, usize)>,
 }
 
+/// Whether a look that came now is kept for when the stretch being made
+/// out is done with. In streaming mode it is skipped instead: the next one
+/// comes 150 ms later with newer sound, and the speech engine runs back to
+/// back at most, never behind.
+pub fn keeps_look(streaming: bool, busy: bool) -> bool {
+    !(streaming && busy)
+}
+
 impl Takes {
+    pub fn streaming(streaming: bool) -> Self {
+        Self {
+            streaming,
+            ..Self::default()
+        }
+    }
+
     pub fn going(&mut self, clip: Clip) {
-        self.going = Some(clip);
+        if keeps_look(self.streaming, self.trying) {
+            self.going = Some(clip);
+        }
     }
 
     pub fn paused(&mut self, clip: Clip) {
@@ -1373,6 +1413,62 @@ mod tests {
         let music = live(r#"{"stop":"space","next":"n"}"#).unwrap();
         assert_eq!(music.by_sound("stop", 200), None);
         assert_eq!(music.by_sound("next", 200).unwrap().0, "next");
+    }
+
+    #[test]
+    fn a_guess_from_the_words_is_one_command_and_never_stop() {
+        let game = game();
+        assert_eq!(game.by_text("left").unwrap().1, game_key("left"));
+        assert_eq!(game.by_text("kiri").unwrap().0, "left");
+        assert_eq!(game.by_text("jump"), None);
+        assert_eq!(game.by_text(""), None);
+        assert_eq!(game.by_text("stop"), None);
+        let music = live(r#"{"stop":"space","next":"n"}"#).unwrap();
+        assert_eq!(music.by_text("stop"), None, "a guess ends nothing");
+        let browser = live(r#"{"new tab":"ctrl+t","close tab":"ctrl+w"}"#).unwrap();
+        assert_eq!(browser.by_text("new tab").unwrap().0, "new tab");
+    }
+
+    #[test]
+    fn streaming_skips_a_look_while_one_is_made_out() {
+        assert!(keeps_look(false, true));
+        assert!(keeps_look(true, false));
+        assert!(!keeps_look(true, true));
+
+        let mut takes = Takes::streaming(true);
+        takes.going(unbroken(0, 4800));
+        assert!(matches!(takes.next(), Next::Look(_)));
+        // Still being made out: the next look is not kept for later.
+        takes.going(unbroken(0, 7200));
+        assert_eq!(takes.next(), Next::Wait);
+        takes.looked(4800, &[], 0);
+        assert_eq!(takes.next(), Next::Wait, "it was skipped, not queued");
+        takes.going(unbroken(0, 9600));
+        assert!(matches!(takes.next(), Next::Look(_)));
+
+        // Without streaming the newest one waits its turn, as ever.
+        let mut takes = Takes::default();
+        takes.going(unbroken(0, 4800));
+        assert!(matches!(takes.next(), Next::Look(_)));
+        takes.going(unbroken(0, 7200));
+        takes.looked(4800, &[], 0);
+        assert!(matches!(takes.next(), Next::Look(_)));
+    }
+
+    #[test]
+    fn a_look_settled_by_a_guess_is_cut_out() {
+        let mut takes = Takes::streaming(true);
+        takes.going(unbroken(0, 8000));
+        assert!(matches!(takes.next(), Next::Look(_)));
+        // The embedder named a command in its words: carried out, cut out.
+        takes.tried(Some(8000));
+        takes.going(unbroken(0, 8000));
+        assert_eq!(takes.next(), Next::Wait, "nothing is acted on twice");
+        takes.going(unbroken(0, 12000));
+        let Next::Look(rest) = takes.next() else {
+            panic!("what followed was lost");
+        };
+        assert_eq!(rest.audio.len(), 4000);
     }
 
     fn game_key(keys: &str) -> Action {

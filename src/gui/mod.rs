@@ -2334,6 +2334,7 @@ impl Window {
             .map(|fetching| (fetching.done, fetching.total));
         let busy = shared.fetch.is_some();
         let (mut chosen, mut download, mut licence) = (None, false, false);
+        let mut streaming = None;
         widgets::group(ui, &theme, |g| {
             let entries: Vec<Entry> = Embedder::ALL
                 .iter()
@@ -2371,7 +2372,22 @@ impl Window {
                     licence = widgets::button(ui, &theme, Kind::Plain, "Licence").clicked();
                 }
             });
+            // Saved like any row: Gesit starts over with it by itself.
+            g.row(
+                "Streaming (experimental)",
+                "Acts on the words as you say them: the speech engine reads your speech every 150 ms and the embedding model matches those words to commands, without waiting for a pause. The embedding model gets text only, never sound.",
+                |ui| {
+                    let mut on = config.voice.streaming;
+                    let label = "Streaming (experimental)";
+                    if widgets::toggle(ui, &theme, &mut on, label).changed() {
+                        streaming = Some(on);
+                    }
+                },
+            );
         });
+        if let Some(on) = streaming {
+            self.set(&["voice", "streaming"], Change::Flag(on));
+        }
         if let Some(one) = chosen.and_then(|index| Embedder::ALL.get(index).copied())
             && one != embedder
         {

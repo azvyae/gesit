@@ -155,6 +155,11 @@ detector = "level"
 # for silence_ms; if not, it waits up to twice as long, 3 seconds at most.
 # Needs speculate = true. Not used while live commands are on.
 smart_turn = false
+# Experimental, not tried live yet: streaming. While live commands are on,
+# the speech engine reads your speech every 150 ms and the embedding model
+# matches those words to the commands, without waiting for a pause. The
+# embedding model then gets text only, never sound.
+streaming = false
 
 # What Gesit hears besides your requests. All off until you turn it on,
 # here, or by saying so ("listen to the computer too", "I am in a meeting").
