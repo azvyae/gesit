@@ -93,7 +93,7 @@ ${([1, 2, 3] as const).map((n) => `<li><span>${escapeHtml(c[`demo_order_m${n}`])
 /** The question is the last frame: nothing is sent until somebody answers. */
 const browser = (c: Copy) => `<div class="desk" aria-hidden="true">
 <div class="win page" data-win>
-<p class="tabs"><span class="given"><em>Agent</em><b>${escapeHtml(c.demo_browser_tab)}</b></span><span>${escapeHtml(c.demo_browser_other)}</span></p>
+<p class="tabs"><span class="given"><b>${escapeHtml(c.demo_browser_tab)}</b></span><span>${escapeHtml(c.demo_browser_other)}</span></p>
 <ul>
 ${([1, 2, 3] as const).map((n) => `<li><small>${escapeHtml(c[`demo_browser_l${n}`])}</small><b data-field>${escapeHtml(c[`demo_browser_v${n}`])}</b></li>`).join("\n")}
 </ul>

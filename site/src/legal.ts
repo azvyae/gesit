@@ -18,8 +18,8 @@ export const legalKeys: readonly LegalKey[] = ["privacy", "data", "terms"];
 
 /** The day the present text took effect. */
 export const legalDate: Record<Locale, string> = {
-    en: "18 December 2026",
-    id: "18 Desember 2026",
+    en: "19 December 2026",
+    id: "19 Desember 2026",
 };
 
 export const legal: Record<Locale, Record<LegalKey, Legal>> = {
@@ -42,18 +42,18 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Yang tetap di komputermu",
                     p: [
-                        "Suara dari mikrofon diubah jadi teks di komputermu sendiri, dan rekamannya nggak disimpan. Ada dua hal yang bikin suaranya keluar dari komputer, dan dua-duanya kamu sendiri yang nyalain. Pertama server suara yang kamu pilih. Kedua pengenal suara bawaan macOS, yang buat beberapa bahasa pakai server Apple.",
-                        "Pengaturan, ingatan Gesit, kunci API, dan catatan rapat disimpan sebagai file di folder penggunamu. File itu bisa kamu baca, ubah, dan hapus kapan aja. File ingatannya berisi catatan tentang kamu, komputermu, dan tiap aplikasi, termasuk apa yang pernah kamu minta di aplikasi itu.",
-                        "Pendamping browser dan server MCP, yaitu sambungan ke aplikasi AI-mu, cuma jalan di komputermu. Keduanya nggak ngirim apa pun ke pembuat Gesit.",
+                        "Suara dari mikrofon, dan suara komputer kalau kamu nyalain, diubah jadi teks di komputermu sendiri, dan rekamannya nggak disimpan. Satu-satunya yang bikin suaranya keluar itu pengenal suara bawaan macOS, kalau kamu sendiri yang milih, yang pakai server Apple waktu Mac-nya nggak bisa ngerjain sendiri.",
+                        "Pengaturan, ingatan Gesit, kunci API, dan catatan rapat disimpan sebagai file di folder penggunamu. File itu bisa kamu baca, ubah, dan hapus kapan aja. Ingatannya satu file berisi catatan pendek tentang kamu, komputermu, dan tiap aplikasi, termasuk apa yang pernah kamu minta di aplikasi itu. Clear memory ngosongin file itu dan nyisain satu cadangan di sebelahnya sampai dikosongin lagi berikutnya.",
+                        "Server MCP, yaitu sambungan ke aplikasi AI-mu, mesin suara, dan model embedding cuma jalan di komputermu. Semuanya nggak ngirim apa pun ke pembuat Gesit.",
                         "Omonganmu nggak dicatat ke log, kecuali kamu sendiri nyalain log detail buat nyari masalah.",
                     ],
                 },
                 {
                     h2: "Yang dikirim ke AI yang kamu pakai",
                     p: [
-                        "Buat ngerjain permintaan, Gesit nerusin beberapa hal ke AI yang kamu pilih di pengaturan. Isinya teks permintaanmu, gambar layar, bagian ingatan Gesit yang nyambung, daftar aplikasi, nama folder di folder home, dan isi file teks yang dibutuhin.",
-                        "Kalau permintaannya kamu tulis di aplikasi AI yang pakai Gesit, aplikasi itu nerima apa yang dia minta dari Gesit. Misalnya gambar layar, isi file, atau catatan dari ingatan Gesit. Kalau pendamping browsernya dipakai, teks halaman di tab yang kamu kasih juga ikut.",
-                        "Kalau kamu nyalain fitur dengerin suara komputer atau Assist, teks obrolannya ikut dikirim. Dengan Assist, isi file atau folder yang kamu kasih juga ikut. Dua fitur itu mati sampai kamu nyalain.",
+                        "Buat ngerjain permintaan, Gesit nerusin beberapa hal ke AI yang kamu pilih di pengaturan. Isinya teks permintaanmu, gambar layar, bagian ingatan Gesit yang nyambung, daftar aplikasi, nama folder di folder home, dan isi file teks yang dibutuhin. Catatan ingatan aplikasi AI yang kamu pilih juga ikut kalau Gesit bacanya nyala. Buat Claude Code, Codex, OpenCode, dan Antigravity CLI itu nyala dari awal, buat API biasa mati kecuali kamu nyalain.",
+                        "Kalau permintaannya kamu tulis di aplikasi AI yang pakai Gesit, aplikasi itu nerima apa yang dia minta dari Gesit. Misalnya gambar layar, isi file, atau catatan dari ingatan Gesit.",
+                        "Kalau kamu nyalain fitur dengerin suara komputer, teks yang diputar komputer beberapa menit terakhir ikut tiap permintaan. Kalau Assist nyala, obrolan beberapa menit terakhir dan yang kamu bilang lagi kamu urusin, termasuk isi file atau folder yang kamu kasih, cuma dikirim waktu kamu klik gelembung atau nanya di panel, dengan gambar layar buat gelembung kode. Waktu Assist dimatiin, obrolannya dikirim buat nulis catatan. Dua fitur itu mati sampai kamu nyalain.",
                         "Setelah sampai di sana, data itu ngikutin kebijakan privasi penyedia AI tersebut. Beberapa model gratis bisa makai kiriman buat melatih modelnya, jadi cek dulu aturannya sebelum ngerjain hal yang rahasia. Kalau modelnya jalan lokal, semua itu nggak keluar dari komputermu.",
                     ],
                 },
@@ -105,8 +105,8 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         head: ["", "Diolah di", "Buat apa", "Disimpan"],
                         rows: [
                             [
-                                "Suara mikrofon",
-                                "Komputermu. Juga server suara atau Apple kalau kamu nyalain itu",
+                                "Suara mikrofon dan suara komputer",
+                                "Komputermu. Juga Apple kalau kamu milih pengenal suara macOS",
                                 "Diubah jadi teks",
                                 "Nggak disimpan oleh Gesit",
                             ],
@@ -123,16 +123,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Di memori. Codex dan perintah buatanmu nerima gambar terakhir sebagai file sementara",
                             ],
                             [
-                                "File ingatan dan kosakata",
+                                "Ingatan Gesit",
                                 "Komputermu. Bagian yang nyambung dikirim ke AI pilihanmu",
                                 "Ngerti kebiasaanmu, komputermu, dan letak barang di aplikasi",
-                                "Di komputermu sampai kamu hapus",
+                                "Di komputermu sampai kamu hapus atau kosongin, dengan satu cadangan sesudah dikosongin",
                             ],
                             [
-                                "Teks halaman web",
-                                "Komputermu dan AI pilihanmu",
-                                "Kerja di tab yang kamu kasih lewat pendamping browser",
-                                "Nggak disimpan",
+                                "Catatan ingatan aplikasi AI-mu",
+                                "Dibaca di komputermu dan dikirim ke AI pilihanmu",
+                                "Tahu apa yang udah dicatat aplikasi AI-mu",
+                                "Cuma dibaca, nggak disimpan Gesit",
                             ],
                             [
                                 "Isi file teks",
@@ -142,7 +142,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "Transkrip dan catatan Assist",
-                                "Komputermu dan AI pilihanmu",
+                                "Komputermu, dan AI pilihanmu waktu kamu klik gelembung, nanya di panel, atau matiin Assist",
                                 "Cuma kalau Assist kamu nyalain",
                                 "Di folder Documents sampai kamu hapus",
                             ],
@@ -177,18 +177,28 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "GitHub",
-                                "Waktu kamu ngunduh Gesit, waktu Gesit ngunduh mesin suara, dan waktu kamu ngecek versi baru",
+                                "Waktu kamu ngunduh Gesit, waktu Gesit ngunduh mesin suara atau program model embedding, dan waktu kamu ngecek versi baru",
                                 "Nyimpen file rilis",
                             ],
                             [
                                 "Hugging Face",
-                                "Waktu Gesit ngunduh model suara atau model keputusan",
+                                "Waktu Gesit ngunduh model suara atau model embedding",
                                 "Nyimpen file model",
                             ],
                             [
                                 "Apple",
-                                "Cuma kalau kamu milih pengenal suara bawaan macOS dan bahasanya diproses di server Apple",
+                                "Cuma kalau kamu milih pengenal suara bawaan macOS dan suaranya diproses di server Apple",
                                 "Ngubah suara jadi teks",
+                            ],
+                            [
+                                "npm registry",
+                                "Cuma waktu kamu ngecek versi baru",
+                                "Ngasih tahu versi terbaru Claude Code, Codex, dan OpenCode",
+                            ],
+                            [
+                                "Google",
+                                "Cuma waktu kamu ngecek versi baru",
+                                "Ngasih tahu versi terbaru Antigravity CLI",
                             ],
                             [
                                 "Ko-fi",
@@ -302,18 +312,18 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "What stays on your computer",
                     p: [
-                        "Sound from the microphone is turned into text on your own computer, and the recording is not kept. Two things send the sound out, and you turn each of them on yourself. The first is a speech server you choose. The second is the recognizer built into macOS, which uses Apple's servers for some languages.",
-                        "Settings, Gesit's memory, API keys and meeting notes are files in your user folder. You can read, change and delete them at any time. The memory files hold notes about you, your computer and each application, including what you asked for in it.",
-                        "The browser companion and the MCP server, which is the link to your AI app, run only on your computer. They send nothing to the maker of Gesit.",
+                        "Sound from the microphone, and from the computer when you turn that on, is turned into text on your own computer, and the recording is not kept. The one thing that sends the sound out is the recognizer built into macOS, if you pick it yourself, which uses Apple's servers where the Mac cannot do the work by itself.",
+                        "Settings, Gesit's memory, API keys and meeting notes are files in your user folder. You can read, change and delete them at any time. The memory is one file of short notes about you, your computer and each application, including what you asked for in it. Clear memory empties it and keeps one backup beside it until the next clear.",
+                        "The MCP server, which is the link to your AI app, the speech engine and the embedding model run only on your computer. They send nothing to the maker of Gesit.",
                         "What you say is not written to a log, unless you turn on the detailed log yourself to look for a problem.",
                     ],
                 },
                 {
                     h2: "What goes to the AI you use",
                     p: [
-                        "To carry out a request, Gesit passes a few things to the AI chosen in your settings. These are the text of your request, a picture of the screen, the parts of Gesit's memory that fit, the list of applications, the folder names in your home folder, and the text files the request needs.",
-                        "When you ask in an AI app that uses Gesit, that app receives what it asks Gesit for, such as a picture of the screen, a file or a note from Gesit's memory. When the browser companion is used, the text of pages in the tabs you shared goes along too.",
-                        "If you turn on listening to the computer's sound or Assist, the text of the talk is sent as well. With Assist, so is the text of a file or folder you give it. Both are off until you turn them on.",
+                        "To carry out a request, Gesit passes a few things to the AI chosen in your settings. These are the text of your request, a picture of the screen, the parts of Gesit's memory that fit, the list of applications, the folder names in your home folder, and the text files the request needs. The memory notes of the AI app you picked go along when Gesit reads them, which is on from the start for Claude Code, Codex, OpenCode and Antigravity CLI and off for a plain API unless you turn it on.",
+                        "When you ask in an AI app that uses Gesit, that app receives what it asks Gesit for, such as a picture of the screen, a file or a note from Gesit's memory.",
+                        "If you turn on listening to the computer's sound, the text of what it played in the last minutes goes along with each request. With Assist on, the talk of the last minutes and what you said you are busy with, the text of a file or folder you gave it included, is sent only when you click a bubble or ask in the panel, with a picture of the screen for the code bubble. When you turn Assist off, the talk is sent to write the notes. Both are off until you turn them on.",
                         "Once there, that data follows the privacy policy of that AI provider. Some free models may use what they are sent for training, so check their rules before you work on something confidential. With a model that runs locally, none of this leaves your computer.",
                     ],
                 },
@@ -365,8 +375,8 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         head: ["", "Processed on", "What for", "Kept"],
                         rows: [
                             [
-                                "Microphone sound",
-                                "Your computer. Also a speech server or Apple, if you turn that on",
+                                "Microphone and computer sound",
+                                "Your computer. Also Apple, if you pick the recognizer of macOS",
                                 "Turned into text",
                                 "Not kept by Gesit",
                             ],
@@ -383,16 +393,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "In memory. Codex and commands of your own get the latest picture as a temporary file",
                             ],
                             [
-                                "Memory files and vocabulary",
+                                "Gesit's memory",
                                 "Your computer. The parts that fit go to the AI you pick",
                                 "Knowing your habits, your computer and where things are in an application",
-                                "On your computer until you delete them",
+                                "On your computer until you delete or clear it, with one backup after a clear",
                             ],
                             [
-                                "Text of web pages",
-                                "Your computer and the AI you pick",
-                                "Working in the tabs you shared through the browser companion",
-                                "Not kept",
+                                "Memory notes of your AI app",
+                                "Read on your computer and sent to the AI you pick",
+                                "Knowing what your AI app has noted already",
+                                "Only read, never kept by Gesit",
                             ],
                             [
                                 "Contents of text files",
@@ -402,7 +412,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "Assist transcripts and notes",
-                                "Your computer and the AI you pick",
+                                "Your computer, and the AI you pick when you click a bubble, ask in the panel or turn Assist off",
                                 "Only when you turn on Assist",
                                 "In your Documents folder until you delete them",
                             ],
@@ -437,18 +447,28 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "GitHub",
-                                "When you download Gesit, when Gesit downloads a speech engine, and when you check for a new version",
+                                "When you download Gesit, when Gesit downloads a speech engine or the program of an embedding model, and when you check for a new version",
                                 "Holds the release files",
                             ],
                             [
                                 "Hugging Face",
-                                "When Gesit downloads a speech model or a decision model",
+                                "When Gesit downloads a speech model or an embedding model",
                                 "Holds the model files",
                             ],
                             [
                                 "Apple",
-                                "Only when you pick the recognizer built into macOS and Apple handles the language on its servers",
+                                "Only when you pick the recognizer built into macOS and Apple handles the speech on its servers",
                                 "Turns speech into text",
+                            ],
+                            [
+                                "npm registry",
+                                "Only when you check for a new version",
+                                "Says the newest version of Claude Code, Codex and OpenCode",
+                            ],
+                            [
+                                "Google",
+                                "Only when you check for a new version",
+                                "Says the newest version of Antigravity CLI",
                             ],
                             [
                                 "Ko-fi",

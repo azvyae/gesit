@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-The owner delegated the interview: everything below comes from the brief and from the README of Gesit (read again on 2026-12-17 for version 0.4.0). Lines marked (assumed) were inferred, not confirmed.
+The owner delegated the interview: everything below comes from the brief and from the README of Gesit (read again on 2026-12-19 for version 0.7.0). Lines marked (assumed) were inferred, not confirmed.
 
 ## Platform
 
@@ -14,20 +14,20 @@ Static HTML, CSS and JavaScript (GSAP) written by a small Bun script into `./bui
 
 ## Users
 
-- People who already work in an AI app (Claude Code, Codex, OpenCode, Antigravity CLI, T3 Code, Amp or another that knows MCP) and want it to use the computer too.
-- People with a Windows, Mac or Linux computer who want to ask it for things out loud. Indonesian first, English second. The owner does not want the site to speak to a Linux niche.
+- People who already work in an AI app (Claude Code, Codex, OpenCode, Antigravity CLI, Amp or another that knows MCP) and want it to use the computer too.
+- People with a Windows, Mac or Linux computer who want to ask it for things out loud. The site is Indonesian first, English second; Gesit itself hears English only (typed requests can be in any language the user's AI understands). The owner does not want the site to speak to a Linux niche.
 - People for whom a mouse and keyboard are slow, painful or out of reach, and people who lose the thread in a meeting.
 - People who searched for something specific (a Jarvis for PC, voice control for Windows, an alternative to another product) and land on a guide.
 
 ## Product Purpose
 
-Gesit is an open-source app that gives an AI hands, eyes and ears on a computer: it sees the screen, moves the pointer and keyboard, works in the person's own browser, listens and asks. The thinking is done by the AI the person already has. _Gesit_ is Indonesian for nimble.
+Gesit is an open-source app that gives an AI hands, eyes and ears on a computer: it sees the screen, moves the pointer and keyboard, works in the person's own browser through the screen like any other app, listens and asks. The thinking is done by the AI the person already has. _Gesit_ is Indonesian for nimble.
 
 The site succeeds when a visitor can say what Gesit does, what it needs, how far along it is and how to reach its maker, after one page.
 
-The home page shows five things, each as a pain and its way out: small chores take a dozen clicks (say it once), an AI with your mouse is scary (it asks first), assistants upload your voice and tie you to a subscription (speech to text on your machine, any model), an AI in a browser of its own has none of your sign-ins (it works in yours, in the tabs you give it), and a meeting moves on while your mind is elsewhere (Assist says it again in plain words).
+The home page shows five things, each as a pain and its way out: small chores take a dozen clicks (say it once), an AI with your mouse is scary (it asks first), assistants upload your voice and tie you to a subscription (speech to text on your machine, any model), an AI in a browser of its own has none of your sign-ins (it works in yours, through the screen, nothing to install in the browser), and a call moves on while your mind is elsewhere (Assist offers bubbles to click: a reply, the code, a side to take, a question, the word).
 
-After them come two smaller ones side by side (short commands at once, rough words into a tidy text), what it remembers, the AI apps it works with, and and what it costs: nothing.
+After them come two smaller ones side by side (short commands at once, rough words into a tidy text), what it remembers, the AI apps it works with, and what it costs: nothing.
 
 ## Positioning
 
@@ -46,16 +46,17 @@ A desktop with a microphone, a tray icon, a small bar at the edge of the screen 
 - The source is public at github.com/azvyae/gesit (MIT). A release has Linux x86_64 packages (.deb, .rpm, .AppImage), a Windows x64 installer (.exe) and a macOS disk image (.dmg, Apple Silicon). No zip or tar files are offered. The Windows and macOS packages are unsigned, and have only been installed and started on test machines by the release workflow.
 - The download buttons point at `releases/latest/download/<fixed file name>`, so a new release needs the same file names.
 - Early: made and run on one real desktop (Ubuntu 26.04, GNOME 50, Wayland). KDE has not been run, and nobody has worked with it on macOS or Windows.
-- **From an AI app**: `gesit mcp` gives any app that knows MCP the screen, pointer, keyboard, applications, questions, memory and browser. `gesit setup --mcp` shows the line to add per app. The same locks hold as for a spoken request; what the app does with its own tools does not pass through Gesit. Tested with a stand-in, not yet used from a real app on a real desktop.
-- **Browser companion**: an extension for the person's own browser, only in the tabs of the group named "Agent". Loaded by hand, not in the stores. It asks before a button that sends, buys, pays or deletes, and refuses password, code and payment fields (a field that hides what it is can slip past). Run in an empty test Chrome on Linux, not yet in a browser somebody works in or in Firefox.
-- **Assist**: one mode for meetings and for work, off until turned on. It shows what could be answered, what was just said in plain words, and code; it writes notes as text files. It hears the others on Linux only. Its panel is an ordinary window that a shared screen shows; never suggest hiding it. Not yet used in a real meeting.
-- **Speech to text** runs on the machine: Parakeet (default, English only), Qwen3-ASR in two sizes and Fun-ASR (both know Indonesian). The recognizer built into Windows and macOS can be chosen and has not been run; on macOS it may work through Apple. Whisper and Cohere Transcribe are gone. The recording leaves the computer only with a speech server the person chose, or through that recognizer of macOS.
-- The text of a request, a picture of the screen, what Gesit remembers, the installed applications, the folder names in the home folder, any text file it reads and the text of a page in a shared tab go to the model the person chose. Say all of it.
-- **Memory** is plain text files on the computer: facts about the person, about the computer and about each application. They can be read, changed and deleted. Gesit refuses what looks like a password, a key or a card number, by how it is written.
+- **From an AI app**: `gesit mcp` gives any app that knows MCP the screen, pointer, keyboard, applications, questions and memory. `gesit setup --mcp` shows the line to add per app. The same locks hold as for a spoken request; what the app does with its own tools does not pass through Gesit. Tested with a stand-in, not yet used from a real app on a real desktop.
+- **Browser**: since 0.7.0 there is no browser companion, extension or Connect page. Gesit works the person's own browser through the screen, pointer and keyboard like any other app, so their sign-ins are there. Risky steps (send, pay, delete) ask first.
+- **Settings** (0.7.0): six pages, Home, System, Models, Memory, Safety, About. The person chooses three things: the harness (Claude Code, Codex, OpenCode, Antigravity CLI or a custom API, each with its own model, effort and whether its memory is read), the speech engine and the embedding model (CLAP2 or EmbeddingGemma 2). Home can ask for the screen share again and has "Also hear the computer's sound". Built and unit-tested only, not yet clicked through.
+- **Assist**: the conversation helper for calls, interviews and discussions in any app, off until turned on. It always hears the computer's sound (Linux only; elsewhere the microphone and typing into the panel) and offers bubbles (Suggest a reply, Show the code solution, Agree, Disagree, Neutral, Ask a question, Find the word) that go to the person's AI only on a click, or a question typed in the panel. It writes notes as text files. It hears English. Its panel can be resized and faded, stays on top and is an ordinary window that a shared screen shows; never suggest hiding it. Not yet run live.
+- **Speech to text** runs on the machine and hears English only: Parakeet on every system, and the system's own recognizer on Windows and macOS (not yet run; on macOS it may work through Apple). Qwen3-ASR, Fun-ASR, the larger models, the speech server, captions, translation and the language choice are gone (0.7.0), and so are Whisper and Cohere Transcribe. The recording leaves the computer only through that recognizer of macOS.
+- The text of a request, a picture of the screen, what Gesit remembers, the memory notes of the harness in use (when it reads them), the installed applications, the folder names in the home folder and any text file it reads go to the model the person chose. With Assist, the recent talk goes only on a click. Say all of it.
+- **Memory** is one file on the computer, `memory.jsonl`: short rows about the person, the computer and each application, folded into summaries by itself. The Memory page lists the rows with a button to drop one, Clear memory and Ground again (learns this computer: system, apps used lately, browser, terminal, folders). Gesit refuses what looks like a password, a key or a card number, by how it is written. Not yet run with a live model.
 - MIT licence. Gesit is free and open source, all of it: no price, no paid version, no waitlist, no account and no form. Nothing in it is sold.
 - **Gesit Cloud**, a paid service for quick decisions, has ended (2026-12-18) and is never named on the site. Settings written for it still load in the app.
-- **Decision by sound** (`router.kind = "embed"`, from 0.5.0) is experimental: a small model on the computer compares the sound of what was said with the commands at hand and starts one without waiting for the words. It was tried on recordings, not yet with a person speaking. Mention it modestly, as experimental, if at all.
-- A companion for the phone is planned. It is named once on the site, as coming later.
+- **Streaming mode** (`voice.streaming`, 0.7.0) is experimental: it acts on spoken commands as they are said, clause by clause ("open Google Chrome, open Instagram and open X" opens each the moment its name is clear). Not yet tried with real speech. Mention it modestly, if at all.
+- **Decision by sound** (the embedder, from 0.5.0) is experimental: a small model on the computer compares the sound of what was said with the commands at hand and starts one without waiting for the words. It was tried on recordings, not yet with a person speaking. Mention it modestly, as experimental, if at all.
 - Short words run at once only after the person agreed on them (live commands). Rewording rough speech is done by the AI model, and sending asks first.
 - No numbers on speed, processor or memory on the site.
 
@@ -69,7 +70,7 @@ A desktop with a microphone, a tray icon, a small bar at the edge of the screen 
 
 - One real picture of the on-screen bar: `src/assets/img/bar.webp`.
 - `assets/gesit.svg` in the Gesit repository, the app icon.
-- Measured once, on one laptop (README, "What is verified"). The site does not use these as claims. The two pauses that define the head start, 250 ms and 700 ms, are defaults in the program and may be shown as such.
+- Measured once, on one laptop (README, "What is verified"). The site does not use these as claims. The two pauses that define the head start, 120 ms and 400 ms (the quicker end of speech, always on since 0.7.0), are in the program and may be shown as such.
 - There are no testimonials, users or stars. None may be invented.
 
 ## Product Principles
