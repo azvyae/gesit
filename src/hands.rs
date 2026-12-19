@@ -78,7 +78,7 @@ pub fn tool() -> Value {
     let mut of_a_step = json!({
         "do": {
             "type": "string",
-            "enum": ["click", "move", "drag", "scroll", "type", "key", "hold", "release", "turn", "pad", "watch", "wait", "look", "screen", "say", "done", "open", "find", "read", "remember", "forget", "set", "browser"],
+            "enum": ["click", "move", "drag", "scroll", "type", "key", "hold", "release", "turn", "pad", "watch", "wait", "look", "screen", "say", "done", "open", "find", "read", "remember", "forget", "set"],
         },
         "x": number("Pixels from the left of the newest screenshot. remember: where the thing is."),
         "y": number("Pixels from the top of the newest screenshot."),
@@ -105,10 +105,6 @@ pub fn tool() -> Value {
         "risky": {"type": "boolean", "description": "True for anything that sends, pays, deletes, installs or runs a command: the user is asked first."},
         "why": text("What a risky action does, in a few words."),
     });
-    of_a_step["tool"] = text(
-        "browser: which of the browser's tools. Only when you are told a browser is connected; then everything in that browser goes through them.",
-    );
-    of_a_step["args"] = json!({"type": "object", "description": "browser: what that tool takes."});
     let stick = json!({
         "type": "array",
         "items": {"type": "number"},
@@ -233,8 +229,7 @@ mod tests {
             let name = name.as_str().unwrap();
             let example = format!("{{\"do\":\"{name}\"");
             assert!(
-                crate::prompt::HANDS.contains(&example)
-                    || crate::companion::NOTE.contains(&example),
+                crate::prompt::HANDS.contains(&example),
                 "{name} is not explained"
             );
         }

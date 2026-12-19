@@ -5,11 +5,10 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
 use crate::agent::Ctx;
-use crate::companion::PREFIX;
 use crate::hands::Seen;
 
 /// The most steps of one call. The user could not follow more.
@@ -63,9 +62,6 @@ pub async fn plan(ctx: &Arc<Ctx>, name: &str, arguments: &Value) -> Result<Work>
         steps: vec![step],
         screen: false,
     };
-    if let Some(tool) = name.strip_prefix(PREFIX) {
-        return browser(tool, arguments).map(quiet);
-    }
     Ok(match name {
         "screen" => Work::Steps {
             steps: vec![match arguments.get("n").filter(|n| !n.is_null()) {
@@ -136,8 +132,12 @@ pub async fn plan(ctx: &Arc<Ctx>, name: &str, arguments: &Value) -> Result<Work>
             let (about, app) = (given("about"), given("app"));
             let detail = arguments["detail"] == true;
             let (front, view) = ctx.in_view().await;
+            let vector = ctx.world.question_vector(&about).await;
             let ctx = ctx.clone();
             let found = tokio::task::spawn_blocking(move || {
+                let vector = vector
+                    .as_ref()
+                    .map(|(model, v)| (model.as_str(), v.as_slice()));
                 ctx.world.memory().recall(&crate::memory::Question {
                     about: &about,
                     app: &app,
@@ -145,6 +145,7 @@ pub async fn plan(ctx: &Arc<Ctx>, name: &str, arguments: &Value) -> Result<Work>
                     counted: ctx.config.memory.learn,
                     front: front.as_ref(),
                     view: Some(&view),
+                    vector,
                 })
             })
             .await?;
@@ -155,29 +156,6 @@ pub async fn plan(ctx: &Arc<Ctx>, name: &str, arguments: &Value) -> Result<Work>
         }
         _ => bail!("there is no tool called \"{name}\""),
     })
-}
-
-/// A browser's tool as a step. What says that it is risky stands beside it.
-fn browser(tool: &str, arguments: &Value) -> Result<Value> {
-    if !crate::companion::is_tool(tool) {
-        bail!("there is no tool called \"{PREFIX}{tool}\"");
-    }
-    let mut args = match arguments {
-        Value::Null => json!({}),
-        Value::Object(_) => arguments.clone(),
-        _ => bail!("the arguments must be an object"),
-    };
-    let given = args
-        .as_object_mut()
-        .context("the arguments must be an object")?;
-    let (risky, why) = (given.remove("risky"), given.remove("why"));
-    let mut step = json!({"do": "browser", "tool": tool, "args": args});
-    for (name, value) in [("risky", risky), ("why", why)] {
-        if let Some(value) = value {
-            step[name] = value;
-        }
-    }
-    Ok(step)
 }
 
 /// What an app calls itself, as the user is told. It wrote that name itself,
@@ -214,24 +192,6 @@ mod tests {
             let full = json!({"steps": [{"do": "look"}], "question": "Which?", "text": "a", "url": "https://example.com"});
             assert!(plan(name, full).await.is_ok(), "{name}");
         }
-        for tool in crate::companion::tools() {
-            let name: &'static str = tool["name"].as_str().unwrap().to_string().leak();
-            assert!(plan(name, Value::Null).await.is_ok(), "{name}");
-        }
-        assert_eq!(
-            plan(
-                "browser_click",
-                json!({"ref": "r1", "risky": true, "why": "Buys it"})
-            )
-            .await
-            .unwrap(),
-            Work::Steps {
-                steps: vec![
-                    json!({"do": "browser", "tool": "click", "args": {"ref": "r1"}, "risky": true, "why": "Buys it"})
-                ],
-                screen: false,
-            }
-        );
         assert_eq!(
             plan("apps", Value::Null).await.unwrap(),
             words("Discord\nGoogle Chrome\nFiles".into())
@@ -247,8 +207,7 @@ mod tests {
             ("open", json!({"app": "a", "url": "b"})),
             ("remember", json!({"text": ""})),
             ("forget", json!({})),
-            ("browser_describe", json!({})),
-            ("browser_click", json!([1])),
+            ("browser_click", json!({"ref": "r1"})),
             ("dance", json!({})),
         ] {
             assert!(plan(name, wrong.clone()).await.is_err(), "{name} {wrong}");

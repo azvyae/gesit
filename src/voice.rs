@@ -36,7 +36,22 @@ const WORD_PAUSE_MS: u64 = 100;
 /// often, and only the newest stretch of it: a show playing in the room can
 /// keep the pause away for as long as it likes.
 const LOOK_EVERY_MS: u64 = 350;
+/// The same in streaming mode (`voice.streaming`), with or without live
+/// commands, where the words of each look may act at once: every frame, no
+/// timer. Up to `clauses::LOOKS_AT_ONCE` looks are made out at once; one that
+/// comes while that many are under way waits, the newest in place of the
+/// one before, and starts the moment one ends.
+const STREAMING_LOOK_EVERY_MS: u64 = FRAME_MS;
 const LOOK_BACK_MS: u64 = 2_500;
+
+/// How often speech that does not pause is looked at.
+pub fn look_every_ms(streaming: bool) -> u64 {
+    if streaming {
+        STREAMING_LOOK_EVERY_MS
+    } else {
+        LOOK_EVERY_MS
+    }
+}
 /// The silences of quick listening.
 const FAST_SPECULATE_MS: u64 = 120;
 const FAST_SILENCE_MS: u64 = 400;
@@ -113,8 +128,8 @@ pub enum VadEvent {
     },
     /// It was over before it was long enough to be speech.
     Dropped,
-    /// Live commands are on and the voice goes on without a pause: the
-    /// newest of it, to look for one all the same.
+    /// Live commands or streaming are on and the voice goes on without a
+    /// pause: the newest of it, to look at all the same.
     Going(Vec<i16>),
 }
 
@@ -230,6 +245,11 @@ pub struct Vad {
     patience: Option<u64>,
     /// Where speech was last handed over without its end.
     looked: u64,
+    /// How often that is done ([`look_every_ms`]).
+    look_every: u64,
+    /// Streaming mode: speech that does not pause is looked at whether or
+    /// not live commands are on.
+    streaming: bool,
 }
 
 /// How long something was said for: from the first place the voice was heard
@@ -290,6 +310,8 @@ impl Vad {
             voiced_since_pause: false,
             patience: None,
             looked: 0,
+            look_every: samples(look_every_ms(config.streaming)),
+            streaming: config.streaming,
         }
     }
 
@@ -302,6 +324,8 @@ impl Vad {
             silence_frames: CAPTION_SILENCE_MS / FRAME_MS,
             max_ms: CAPTION_MAX_MS,
             breath: Some((CAPTION_BREATH_AFTER_MS, CAPTION_BREATH_MS / FRAME_MS)),
+            // What the computer says is never acted on.
+            streaming: false,
             ..Self::new(config)
         }
     }
@@ -361,6 +385,14 @@ impl Vad {
     /// How long the voice was heard in the utterance so far.
     pub fn voiced_ms(&self) -> u64 {
         self.voiced.len() as u64 * FRAME_MS
+    }
+
+    /// Where the voice of the utterance in progress began, in samples since
+    /// the microphone was opened.
+    pub fn began(&self) -> u64 {
+        self.voiced
+            .first()
+            .map_or(self.clock, |&end| end.saturating_sub(FRAME as u64))
     }
 
     /// Where the microphone is now, in samples since it was opened.
@@ -517,8 +549,8 @@ impl Vad {
                     self.voiced_since_pause = false;
                     return Some(VadEvent::Paused(self.audio.clone()));
                 }
-                let due = self.clock - self.looked >= samples(LOOK_EVERY_MS);
-                if self.manner == Manner::Words
+                let due = self.clock - self.looked >= self.look_every;
+                if (self.manner == Manner::Words || self.streaming)
                     && self.phase == Phase::Speaking
                     && due
                     && self.voiced_ms() >= MIN_WORD_MS
@@ -593,38 +625,8 @@ pub fn parse_wav(bytes: &[u8]) -> Result<Vec<i16>> {
     bail!("the WAV has no audio; {HINT}")
 }
 
-/// Sends audio to the configured speech-to-text endpoint.
-pub async fn transcribe(
-    http: &reqwest::Client,
-    config: &Voice,
-    hint: &str,
-    samples: &[i16],
-) -> Result<String> {
-    let Some(base) = &config.stt_base_url else {
-        bail!("voice needs a speech-to-text endpoint: set voice.stt_base_url in the config");
-    };
-    let key = match &config.stt_api_key_env {
-        Some(name) => match crate::config::env_var(name) {
-            Some(key) => Some(key),
-            None => bail!("{name} is not set"),
-        },
-        None => None,
-    };
-    // A service takes one language or none: with several in the settings
-    // it is left to detect.
-    let language = config.one_language();
-    let endpoint = Endpoint {
-        base,
-        model: &config.stt_model,
-        language: &language,
-        prompt: hint,
-        key: key.as_deref(),
-    };
-    endpoint.transcribe(http, samples).await
-}
-
-/// An OpenAI-compatible speech-to-text server: a hosted one, or the
-/// llama.cpp server Gesit runs for Qwen3-ASR.
+/// An OpenAI-compatible speech-to-text server: the one Gesit runs for
+/// Parakeet.
 pub struct Endpoint<'a> {
     /// The base URL, up to and including `/v1`.
     pub base: &'a str,
@@ -969,6 +971,67 @@ mod tests {
             Some(VadEvent::Going(audio)) => assert!(audio.len() as u64 <= samples(600)),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn streaming_looks_without_live_commands_too() {
+        let mut vad = Vad::new(&Voice {
+            streaming: true,
+            ..config()
+        });
+        vad.set_manner(Manner::Fast);
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        let events = feed(&mut vad, &loud(), 40);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, VadEvent::Going(_)))
+        );
+        // What the computer plays is never looked at.
+        let mut captions = Vad::captions(&Voice {
+            streaming: true,
+            ..config()
+        });
+        assert!(feed(&mut captions, &quiet(), 25).is_empty());
+        let events = feed(&mut captions, &loud(), 40);
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, VadEvent::Going(_)))
+        );
+    }
+
+    #[test]
+    fn streaming_looks_more_often_at_the_tail_alone() {
+        assert_eq!(look_every_ms(false), 350);
+        assert_eq!(look_every_ms(true), FRAME_MS);
+        let mut vad = Vad::new(&Voice {
+            streaming: true,
+            ..config()
+        });
+        vad.set_manner(Manner::Words);
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        let mut looks = Vec::new();
+        for _ in 0..25 {
+            looks.extend(feed(&mut vad, &loud(), 8));
+            looks.extend(feed(&mut vad, &quiet(), 2));
+        }
+        let lengths: Vec<u64> = looks[1..]
+            .iter()
+            .map(|event| match event {
+                VadEvent::Going(audio) => audio.len() as u64,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // Five seconds: a look every frame, never longer than the same
+        // bound as ever.
+        assert!((245..=250).contains(&lengths.len()), "{}", lengths.len());
+        assert!(
+            lengths
+                .iter()
+                .all(|&length| length <= samples(LOOK_BACK_MS))
+        );
+        assert_eq!(lengths.last(), Some(&samples(LOOK_BACK_MS)));
     }
 
     #[test]

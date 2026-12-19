@@ -28,8 +28,6 @@ tar -xzf "$tools/nfpm.tar.gz" -C "$tools" nfpm
 app="$tools/Gesit.AppDir"
 install -Dm755 target/release/gesit "$app/usr/bin/gesit"
 install -Dm644 LICENSE "$app/usr/share/doc/gesit/copyright"
-mkdir -p "$app/usr/share/gesit/companion"
-cp -R companion/browser "$app/usr/share/gesit/companion/"
 install -m755 packaging/AppRun "$app/AppRun"
 install -m644 packaging/gesit.desktop "$app/gesit.desktop"
 install -m644 assets/gesit.svg "$app/gesit.svg"

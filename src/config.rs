@@ -15,11 +15,10 @@ pub const EXAMPLE: &str = include_str!("../config.example.toml");
 pub struct Config {
     /// Name of the `[providers.<name>]` table that drives the agent.
     pub provider: String,
-    /// Name of the `[providers.<name>]` table for what has to be quick and
-    /// needs no screen: translating, wording a reply in a meeting, notes.
-    /// Left out: the same as `provider`.
-    #[serde(default)]
-    pub quick_provider: Option<String>,
+    /// A second provider for quick work, which Gesit had until 0.6. Read so
+    /// that such a file loads; the one provider does everything now.
+    #[serde(default, rename = "quick_provider")]
+    pub _quick_provider: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default)]
@@ -47,21 +46,10 @@ pub struct Config {
     /// [`leave_cloud`].
     #[serde(skip)]
     pub ended: Ended,
-    /// A larger model the file names that this computer cannot run: see
-    /// [`Config::fit_to`].
+    /// `read_memory` of each `[providers.<name>]` table that has it: whether
+    /// the memory notes of that harness are read (`Config::reads_memory`).
     #[serde(skip)]
-    pub unfit: Unfit,
-}
-
-/// The larger models a settings file names where they do not fit
-/// (`hardware::fits`): the file loads, the default of each kind is used,
-/// and these say why, in words, to be told once.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Unfit {
-    /// The speech model: Parakeet listens instead.
-    pub voice: Option<String>,
-    /// The decision model: d1-omni-600M decides instead.
-    pub router: Option<String>,
+    pub read_memory: BTreeMap<String, bool>,
 }
 
 /// What a settings file written for Gesit Cloud, a paid service that has
@@ -69,14 +57,12 @@ pub struct Unfit {
 /// turned off, and its keys are left alone.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ended {
-    /// `router.kind` was "remote": it is off now.
+    /// `router.kind` was "remote": the embedder on this computer decides now.
     pub router: bool,
     /// Gesit Cloud was the AI: this provider of the file does that now.
     pub provider: Option<String>,
     /// That provider had to be added: the file had no other.
     pub added: Option<&'static str>,
-    /// The quick provider was Gesit Cloud and was left out.
-    pub quick: bool,
     /// Keys that mean nothing any more, as the file writes them.
     pub leftovers: Vec<String>,
 }
@@ -84,7 +70,7 @@ pub struct Ended {
 impl Ended {
     /// Something the user used is gone, which the file has to be told.
     pub fn changed(&self) -> bool {
-        self.router || self.provider.is_some() || self.quick
+        self.router || self.provider.is_some()
     }
 }
 
@@ -247,69 +233,21 @@ pub enum Autonomy {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EngineChoice {
-    /// The endpoint when `stt_base_url` is set, Parakeet otherwise. This is
-    /// what configs written before there was a choice mean.
+    /// Parakeet, or the endpoint of an older file that named one: see
+    /// [`Voice::retired`].
     #[default]
     Auto,
     Parakeet,
-    Qwen,
-    #[serde(rename = "fun-asr", alias = "funasr")]
-    FunAsr,
     System,
-    Endpoint,
-    /// One of the larger models (`large.rs`), in `large_model`.
-    Large,
-    /// Engines Gesit had until 0.3. A config that still names one loads, and
+    /// Engines Gesit had once. A config that still names one loads, and
     /// Parakeet takes its place: see [`Voice::retired`].
     Whisper,
     Cohere,
-}
-
-/// Which Qwen3-ASR model runs when that engine is chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
-pub enum QwenSize {
-    /// 0.6B: a gigabyte, and quick enough to talk to.
-    #[default]
-    #[serde(rename = "0.6b", alias = "0.6B", alias = "0.6")]
-    Small,
-    /// 1.7B: more accurate, about twice the wait and 3 GB of memory.
-    #[serde(rename = "1.7b", alias = "1.7B", alias = "1.7")]
+    Qwen,
+    #[serde(rename = "fun-asr", alias = "funasr")]
+    FunAsr,
+    Endpoint,
     Large,
-}
-
-impl QwenSize {
-    pub const ALL: [QwenSize; 2] = [QwenSize::Small, QwenSize::Large];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            QwenSize::Small => "0.6b",
-            QwenSize::Large => "1.7b",
-        }
-    }
-}
-
-/// Which larger speech model the `large` engine runs. Offered only where it
-/// fits (`large::fits`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-pub enum LargeAsr {
-    /// Microsoft's VibeVoice-ASR, 8.3B.
-    #[default]
-    #[serde(rename = "vibevoice-asr")]
-    VibeVoice,
-    /// Qwen3-Omni 30B-A3B Instruct, which also transcribes.
-    #[serde(rename = "qwen3-omni-30b")]
-    QwenOmni,
-}
-
-impl LargeAsr {
-    pub const ALL: [LargeAsr; 2] = [LargeAsr::VibeVoice, LargeAsr::QwenOmni];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            LargeAsr::VibeVoice => "vibevoice-asr",
-            LargeAsr::QwenOmni => "qwen3-omni-30b",
-        }
-    }
 }
 
 /// The speech-to-text engine in use, once `auto` is resolved.
@@ -318,27 +256,15 @@ pub enum Engine {
     /// Parakeet Unified English, through a CrispASR server Gesit runs on
     /// this machine.
     Parakeet,
-    /// Qwen3-ASR, through a llama.cpp server Gesit runs on this machine.
-    Qwen,
-    /// Fun-ASR, through the same kind of server as Parakeet.
-    FunAsr,
     /// The speech recognition of Windows or macOS.
     System,
-    /// An OpenAI-compatible speech-to-text endpoint.
-    Endpoint,
-    /// A larger model through llama.cpp's server, where it fits.
-    Large,
 }
 
 impl Engine {
     pub fn key(self) -> &'static str {
         match self {
             Engine::Parakeet => "parakeet",
-            Engine::Qwen => "qwen",
-            Engine::FunAsr => "fun-asr",
             Engine::System => "system",
-            Engine::Endpoint => "endpoint",
-            Engine::Large => "large",
         }
     }
 }
@@ -348,56 +274,58 @@ impl Engine {
 pub struct Voice {
     /// Listen from the moment Gesit starts.
     pub listen_on_start: bool,
-    /// `parakeet`, `qwen`, `fun-asr`, `system`, `endpoint` or `large`. Left out: see
-    /// [`EngineChoice::Auto`].
+    /// `parakeet`, or `system` for the recognizer of Windows or macOS.
     pub engine: EngineChoice,
-    /// Which Qwen3-ASR model the `qwen` engine runs: `0.6b` or `1.7b`.
-    pub qwen_model: QwenSize,
-    /// Which model the `large` engine runs: `vibevoice-asr` or
-    /// `qwen3-omni-30b`. Used only where the computer can run it.
-    pub large_model: LargeAsr,
     /// The Whisper model of Gesit until 0.3. Read so that such a config still
     /// loads; that it is there says the config is from then.
     #[serde(rename = "model")]
     pub old_model: Option<serde::de::IgnoredAny>,
-    /// The Cohere Transcribe model of then.
+    /// The speech-to-text endpoint Gesit had until 0.6. That it is there
+    /// with no engine named says the endpoint was the one.
+    #[serde(rename = "stt_base_url")]
+    pub old_endpoint: Option<serde::de::IgnoredAny>,
+    /// Keys of engines and settings Gesit had once, read so that such a
+    /// config still loads, and ignored: the Cohere and Qwen3-ASR models, the
+    /// larger models, the endpoint's model and key, the languages (Gesit
+    /// hears English), the pace (it always listens the quick way) and the
+    /// graphics card (always tried).
     #[serde(rename = "cohere_model")]
     pub _old_cohere_model: serde::de::IgnoredAny,
+    #[serde(rename = "qwen_model")]
+    pub _old_qwen_model: serde::de::IgnoredAny,
+    #[serde(rename = "large_model")]
+    pub _old_large_model: serde::de::IgnoredAny,
+    #[serde(rename = "stt_model")]
+    pub _old_stt_model: serde::de::IgnoredAny,
+    #[serde(rename = "stt_api_key_env")]
+    pub _old_stt_key: serde::de::IgnoredAny,
+    #[serde(rename = "language")]
+    pub _old_language: serde::de::IgnoredAny,
+    #[serde(rename = "pace")]
+    pub _old_pace: serde::de::IgnoredAny,
+    #[serde(rename = "gpu")]
+    pub _old_gpu: serde::de::IgnoredAny,
     /// A word every request must open with, e.g. `computer`. Empty: act on
     /// everything that is said.
     pub wake_word: String,
     /// Names and terms the speech model should expect, on top of the names
     /// of the installed applications: people, projects, commands.
     pub vocabulary: String,
-    /// Send speech to an OpenAI-compatible speech-to-text endpoint instead
-    /// of transcribing it here, e.g. `https://api.openai.com/v1`.
-    pub stt_base_url: Option<String>,
-    pub stt_model: String,
-    pub stt_api_key_env: Option<String>,
-    /// The languages the user speaks, as ISO 639-1 codes separated by
-    /// commas: `"en"`, or `"en,id"`. One is used as it is, several limit
-    /// what the model may detect, none lets it detect any language.
-    /// Qwen3-ASR keeps to them. Parakeet knows English only.
-    pub language: String,
-    /// Silence that ends an utterance.
+    /// Silence that ends an utterance. Gesit listens the quick way, which
+    /// waits for shorter silences still where these are longer.
     pub silence_ms: u64,
     /// Silence after which transcription and the model start speculatively,
     /// before the utterance is known to be over.
     pub speculate_ms: u64,
     pub speculate: bool,
-    /// `fast` waits for shorter silences than the two above.
-    pub pace: Pace,
     /// Microphone level, 0 to 1, above which sound counts as speech.
     pub threshold: f32,
     /// Which microphone to listen to, by the name the system gives it.
     /// Empty: whatever the system's default input is, also when that
     /// changes.
     pub microphone: String,
-    /// Run the speech model on the graphics card, through the Vulkan build
-    /// of the engine's server (Metal on a Mac).
-    pub gpu: bool,
-    /// Which graphics card, counted from 0, when there are several. Parakeet
-    /// and Fun-ASR take it; Qwen3-ASR's server chooses for itself.
+    /// Which graphics card, counted from 0, when there are several. The
+    /// card is always tried; where it cannot be used the processor works.
     pub gpu_device: u32,
     /// Take what the computer plays out of what the microphone hears, so
     /// that a video or music does not pass for speech. Off: the system's own
@@ -410,34 +338,41 @@ pub struct Voice {
     /// Ask a small model at the short pause whether the user has finished,
     /// and end there or wait longer. Needs `speculate`, whose pause it is.
     pub smart_turn: bool,
+    /// Experimental: act on the words as they are said. With live commands
+    /// on, speech is looked at every 20 ms frame, and the words of each look that
+    /// name no live command exactly go to the embedder's text side, which may
+    /// carry one out at once. The embedder is never sent sound.
+    pub streaming: bool,
 }
 
 impl Default for Voice {
     fn default() -> Self {
+        use serde::de::IgnoredAny;
         Self {
             listen_on_start: true,
             engine: EngineChoice::Auto,
-            qwen_model: QwenSize::Small,
-            large_model: LargeAsr::VibeVoice,
             old_model: None,
-            _old_cohere_model: serde::de::IgnoredAny,
+            old_endpoint: None,
+            _old_cohere_model: IgnoredAny,
+            _old_qwen_model: IgnoredAny,
+            _old_large_model: IgnoredAny,
+            _old_stt_model: IgnoredAny,
+            _old_stt_key: IgnoredAny,
+            _old_language: IgnoredAny,
+            _old_pace: IgnoredAny,
+            _old_gpu: IgnoredAny,
             wake_word: String::new(),
             vocabulary: String::new(),
-            stt_base_url: None,
-            stt_model: "whisper-1".into(),
-            stt_api_key_env: None,
-            language: String::new(),
             silence_ms: 700,
             speculate_ms: 250,
             speculate: true,
-            pace: Pace::Normal,
             threshold: 0.015,
             microphone: String::new(),
-            gpu: false,
             gpu_device: 0,
             echo_cancel: false,
             detector: Detector::Level,
             smart_turn: false,
+            streaming: false,
         }
     }
 }
@@ -445,16 +380,8 @@ impl Default for Voice {
 impl Voice {
     pub fn engine(&self) -> Engine {
         match self.engine {
-            EngineChoice::Qwen => Engine::Qwen,
-            EngineChoice::FunAsr => Engine::FunAsr,
             EngineChoice::System => Engine::System,
-            EngineChoice::Endpoint => Engine::Endpoint,
-            EngineChoice::Large => Engine::Large,
-            EngineChoice::Auto if self.stt_base_url.is_some() => Engine::Endpoint,
-            EngineChoice::Parakeet
-            | EngineChoice::Whisper
-            | EngineChoice::Cohere
-            | EngineChoice::Auto => Engine::Parakeet,
+            _ => Engine::Parakeet,
         }
     }
 
@@ -464,42 +391,18 @@ impl Voice {
         match self.engine {
             EngineChoice::Whisper => Some("Whisper"),
             EngineChoice::Cohere => Some("Cohere Transcribe"),
-            // Without an engine named, Whisper was the one.
-            EngineChoice::Auto if self.stt_base_url.is_none() && self.old_model.is_some() => {
-                Some("Whisper")
+            EngineChoice::Qwen => Some("Qwen3-ASR"),
+            EngineChoice::FunAsr => Some("Fun-ASR"),
+            EngineChoice::Large => Some("The larger speech model"),
+            EngineChoice::Endpoint => Some("The speech-to-text endpoint"),
+            EngineChoice::Auto if self.old_endpoint.is_some() => {
+                Some("The speech-to-text endpoint")
             }
-            _ => None,
+            // Without an engine named, Whisper was the one.
+            EngineChoice::Auto if self.old_model.is_some() => Some("Whisper"),
+            EngineChoice::Auto | EngineChoice::Parakeet | EngineChoice::System => None,
         }
     }
-
-    /// The languages in `language`, in the order written.
-    pub fn languages(&self) -> Vec<String> {
-        languages(&self.language)
-    }
-
-    /// The language to name to an engine that takes one or none: the one
-    /// in the settings, or nothing when there are none or several.
-    pub fn one_language(&self) -> String {
-        let mut all = self.languages();
-        if all.len() == 1 {
-            all.remove(0)
-        } else {
-            String::new()
-        }
-    }
-}
-
-/// Splits a list of language codes written with commas or spaces, lower
-/// case, each code once.
-pub fn languages(list: &str) -> Vec<String> {
-    let mut codes: Vec<String> = Vec::new();
-    for code in list.split([',', ' ', ';']) {
-        let code = code.trim().to_ascii_lowercase();
-        if !code.is_empty() && !codes.contains(&code) {
-            codes.push(code);
-        }
-    }
-    codes
 }
 
 /// What tells speech from other sound.
@@ -511,26 +414,6 @@ pub enum Detector {
     Level,
     /// A model that knows a voice.
     Neural,
-}
-
-/// How soon what was said counts as said.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Pace {
-    /// After the silences in the settings.
-    #[default]
-    Normal,
-    /// After much shorter ones.
-    Fast,
-}
-
-impl Pace {
-    pub fn key(self) -> &'static str {
-        match self {
-            Pace::Normal => "normal",
-            Pace::Fast => "fast",
-        }
-    }
 }
 
 /// Where the on-screen bar sits.
@@ -567,64 +450,44 @@ impl Theme {
     }
 }
 
-/// How Gesit helps the user answer in a meeting.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Replies {
-    /// Words what the user could answer, whenever the talk turns to them,
-    /// and puts what they say in their own language into the meeting's.
-    #[default]
-    Suggest,
-    /// Only puts what the user says or types into the meeting's language.
-    Translate,
-    /// Neither: only what the user types is put into words.
-    Off,
-}
-
-impl Replies {
-    pub const ALL: [Replies; 3] = [Replies::Suggest, Replies::Translate, Replies::Off];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Replies::Suggest => "suggest",
-            Replies::Translate => "translate",
-            Replies::Off => "off",
-        }
-    }
-}
-
 /// What Gesit hears besides requests, and what it does with it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Hearing {
     /// Also listen to what the computer plays: a call, a video, a meeting.
+    /// With Assist on it is listened to whatever this says.
     pub computer: bool,
-    /// Show what is heard on the bar, as captions.
-    pub captions: bool,
-    /// Translate captions into this language, written as a name or a code:
-    /// `"English"`, `"id"`. Empty: show what was said as it was said. In a
-    /// meeting it is also the language the user is told what a reply means.
-    pub translate: String,
-    /// The language meetings are held in: replies are worded in it.
-    pub meeting_language: String,
-    /// How Gesit helps the user answer in a meeting.
-    pub reply: Replies,
-    /// Show the conversation in the panel as it goes.
-    pub transcript: bool,
-    /// Keep the panel above the other windows.
+    /// Keep the panel above the other windows. Read and ignored: it always
+    /// is.
     pub panel_on_top: bool,
+    /// Keys Gesit had until 0.6, read so that such a config still loads, and
+    /// ignored: captions on the bar and their translation, the language of
+    /// meetings (Gesit hears English), help that came by itself (Assist helps
+    /// when a bubble is clicked) and the switch for the conversation in the
+    /// panel (it is always shown).
+    #[serde(rename = "captions")]
+    pub _old_captions: serde::de::IgnoredAny,
+    #[serde(rename = "translate")]
+    pub _old_translate: serde::de::IgnoredAny,
+    #[serde(rename = "meeting_language")]
+    pub _old_meeting_language: serde::de::IgnoredAny,
+    #[serde(rename = "reply")]
+    pub _old_reply: serde::de::IgnoredAny,
+    #[serde(rename = "transcript")]
+    pub _old_transcript: serde::de::IgnoredAny,
 }
 
 impl Default for Hearing {
     fn default() -> Self {
+        use serde::de::IgnoredAny;
         Self {
             computer: false,
-            captions: false,
-            translate: String::new(),
-            meeting_language: "English".into(),
-            reply: Replies::Suggest,
-            transcript: true,
             panel_on_top: true,
+            _old_captions: IgnoredAny,
+            _old_translate: IgnoredAny,
+            _old_meeting_language: IgnoredAny,
+            _old_reply: IgnoredAny,
+            _old_transcript: IgnoredAny,
         }
     }
 }
@@ -635,9 +498,8 @@ impl Default for Hearing {
 pub struct Remembering {
     /// Let the model write down what it learns about the user.
     pub learn: bool,
-    /// Also read what Claude Code, and T3 Code on top of it, remember.
-    /// Left out: only when Claude Code is the provider, since then nothing
-    /// goes to anyone who does not have it already.
+    /// Before 0.7: also read what Claude Code remembers. Still read, as the
+    /// default of `read_memory` for every provider.
     pub shared: Option<bool>,
 }
 
@@ -650,61 +512,40 @@ impl Default for Remembering {
     }
 }
 
-/// What decides, before the model is asked, what is to become of something
-/// that was said (`route.rs`).
-#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RouterKind {
-    /// Nothing: everything said is a request to the model.
-    #[default]
-    Off,
-    /// A small model on this machine.
-    Local,
-    /// An embedding model on this machine that compares the sound of what
-    /// was said with the commands at hand (`embed.rs`).
-    Embed,
-}
-
-impl RouterKind {
-    /// How the settings file writes it.
-    pub fn key(self) -> &'static str {
-        match self {
-            RouterKind::Off => "off",
-            RouterKind::Local => "local",
-            RouterKind::Embed => "embed",
-        }
-    }
-}
-
-/// The step between hearing something and starting on it. Experimental.
+/// The step between hearing something and starting on it: the embedder
+/// (`embed.rs`), which compares the sound of what was said with the commands
+/// at hand. Everything it is not sure of goes to the user's AI.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Routing {
-    pub kind: RouterKind,
-    /// How sure the local router has to be, 0 to 1. Below it the model
-    /// decides, as it does without a router. The embedder has limits of its
-    /// own.
-    pub threshold: f32,
-    /// How long it may take. After that the model decides.
-    pub timeout_ms: u64,
-    /// The local router's model: `d1-omni-600m`, where it fits `d1-omni-2b`
-    /// or `d1-3b` (`route::Decider`), or the path of a `.gguf`.
-    pub model: String,
-    /// Run it on the graphics card. The embedder too.
-    pub gpu: bool,
-    /// The embedding model of `kind = "embed"`: one of `embed::NAMES`.
+    /// The embedding model: one of `embed::NAMES`.
     pub embedder: String,
+    /// How long it may take. After that the user's AI decides.
+    pub timeout_ms: u64,
+    /// Keys Gesit had until 0.6, read so that such a config still loads, and
+    /// ignored: which router decided (`off`, `local`, `embed`, `remote`: the
+    /// embedder decides now), how sure the local one had to be, its model,
+    /// and the graphics card (always tried).
+    #[serde(rename = "kind")]
+    pub _old_kind: serde::de::IgnoredAny,
+    #[serde(rename = "threshold")]
+    pub _old_threshold: serde::de::IgnoredAny,
+    #[serde(rename = "model")]
+    pub _old_model: serde::de::IgnoredAny,
+    #[serde(rename = "gpu")]
+    pub _old_gpu: serde::de::IgnoredAny,
 }
 
 impl Default for Routing {
     fn default() -> Self {
+        use serde::de::IgnoredAny;
         Self {
-            kind: RouterKind::Off,
-            threshold: 0.8,
-            timeout_ms: 800,
-            model: crate::route::MODEL_NAME.into(),
-            gpu: false,
             embedder: crate::embed::DEFAULT.into(),
+            timeout_ms: 800,
+            _old_kind: IgnoredAny,
+            _old_threshold: IgnoredAny,
+            _old_model: IgnoredAny,
+            _old_gpu: IgnoredAny,
         }
     }
 }
@@ -891,18 +732,20 @@ impl Config {
     pub fn parse(text: &str) -> Result<Self> {
         let mut table: toml::Table = toml::from_str(text)?;
         let ended = leave_cloud(&mut table);
+        let read_memory = take_read_memory(&mut table)?;
         // Read from the text where it can be, for errors with a line number.
-        let mut config: Config = if ended == Ended::default() {
+        let mut config: Config = if ended == Ended::default() && read_memory.is_empty() {
             toml::from_str(text)?
         } else {
             toml::Value::Table(table).try_into()?
         };
         config.ended = ended;
+        config.read_memory = read_memory;
         config.validate()?;
         Ok(config)
     }
 
-    /// The settings file, fitted to this computer ([`Config::fit_to`]).
+    /// The settings file.
     pub fn load() -> Result<Self> {
         let path = config_path();
         let text = std::fs::read_to_string(&path).with_context(|| {
@@ -911,35 +754,7 @@ impl Config {
                 path.display()
             )
         })?;
-        let mut config = Self::parse(&text).with_context(|| format!("in {}", path.display()))?;
-        config.fit_to(crate::hardware::Machine::here);
-        Ok(config)
-    }
-
-    /// A larger model the file names that `machine` cannot run gives way to
-    /// the default of its kind, and [`Unfit`] says why. The file is left as
-    /// it is: on a computer that can run it, it is used again. `machine` is
-    /// asked for only when the file names a larger model.
-    pub fn fit_to<'a>(&mut self, machine: impl FnOnce() -> &'a crate::hardware::Machine) {
-        use crate::hardware::Fit;
-        let large = (self.voice.engine() == Engine::Large).then_some(self.voice.large_model);
-        let decider = crate::route::Decider::named(&self.router.model).filter(|one| one.is_large());
-        if large.is_none() && decider.is_none() {
-            return;
-        }
-        let machine = machine();
-        if let Some(model) = large
-            && let Fit::No(why) = crate::large::fits(model, machine)
-        {
-            self.unfit.voice = Some(why);
-            self.voice.engine = EngineChoice::Parakeet;
-        }
-        if let Some(decider) = decider
-            && let Fit::No(why) = decider.fits(machine)
-        {
-            self.unfit.router = Some(why);
-            self.router.model = crate::route::MODEL_NAME.into();
-        }
+        Self::parse(&text).with_context(|| format!("in {}", path.display()))
     }
 
     fn validate(&self) -> Result<()> {
@@ -962,26 +777,12 @@ impl Config {
         if self.agent.history_frames == 0 {
             bail!("agent.history_frames must be at least 1");
         }
-        if !(0.0..=1.0).contains(&self.router.threshold) {
-            bail!("router.threshold must be between 0 and 1");
-        }
         if self.router.timeout_ms == 0 {
             bail!("router.timeout_ms must be at least 1");
         }
-        crate::route::model_path(&self.router.model)?;
         crate::embed::Embedder::named(&self.router.embedder)?;
         if self.voice.speculate_ms >= self.voice.silence_ms {
             bail!("voice.speculate_ms must be shorter than voice.silence_ms");
-        }
-        for code in self.voice.languages() {
-            if !(2..=3).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_lowercase()) {
-                bail!(
-                    "voice.language: \"{code}\" is not a language code; write codes such as \"en\", or several as \"en,id\""
-                );
-            }
-        }
-        if self.voice.engine == EngineChoice::Endpoint && self.voice.stt_base_url.is_none() {
-            bail!("voice.engine is \"endpoint\" but voice.stt_base_url is not set");
         }
         if let Some(ProviderConfig::Command { command }) = self.providers.get(&self.provider)
             && command.is_empty()
@@ -998,11 +799,6 @@ impl Config {
                 );
             }
         }
-        if let Some(quick) = &self.quick_provider
-            && !self.providers.contains_key(quick)
-        {
-            bail!("quick_provider \"{quick}\" has no [providers.{quick}] table");
-        }
         Ok(())
     }
 
@@ -1010,27 +806,55 @@ impl Config {
         &self.providers[&self.provider]
     }
 
-    /// The provider for what has to be quick: the one named for it, or the
-    /// one that does everything.
-    pub fn quick_provider(&self) -> &ProviderConfig {
-        self.quick_provider
-            .as_ref()
-            .and_then(|name| self.providers.get(name))
-            .unwrap_or_else(|| self.active_provider())
+    /// Whether the memory notes of the harness in use are read: its own
+    /// `read_memory`, else the old `memory.shared`, else yes for a harness
+    /// and no for a plain API, whose notes would go to a service that does
+    /// not have them already.
+    pub fn reads_memory(&self) -> bool {
+        self.reads_memory_of(&self.provider)
     }
 
-    /// Whether what other assistants remember is read as well.
-    pub fn shares_memory(&self) -> bool {
-        self.memory.shared.unwrap_or(matches!(
-            self.active_provider(),
-            ProviderConfig::ClaudeCode { .. }
-        ))
+    /// The same for the provider of this name, in use or not.
+    pub fn reads_memory_of(&self, name: &str) -> bool {
+        self.read_memory
+            .get(name)
+            .copied()
+            .or(self.memory.shared)
+            .unwrap_or_else(|| {
+                self.providers
+                    .get(name)
+                    .is_some_and(|provider| crate::memory::harness::of(provider).is_some())
+            })
     }
 }
 
+/// Takes `read_memory` out of every `[providers.<name>]` table, where the
+/// kinds of provider do not know it.
+fn take_read_memory(table: &mut toml::Table) -> Result<BTreeMap<String, bool>> {
+    let mut found = BTreeMap::new();
+    let Some(providers) = table
+        .get_mut("providers")
+        .and_then(toml::Value::as_table_mut)
+    else {
+        return Ok(found);
+    };
+    for (name, provider) in providers.iter_mut() {
+        let Some(provider) = provider.as_table_mut() else {
+            continue;
+        };
+        if let Some(value) = provider.remove("read_memory") {
+            let Some(on) = value.as_bool() else {
+                bail!("providers.{name}.read_memory is true or false");
+            };
+            found.insert(name.clone(), on);
+        }
+    }
+    Ok(found)
+}
+
 /// Takes out of a settings file what was there for Gesit Cloud, which has
-/// ended, so that the file loads with `deny_unknown_fields`. Its router is
-/// off, its keys are ignored, and where it was the AI the user's own one
+/// ended, so that the file loads with `deny_unknown_fields`. Its router
+/// gives way to the embedder, its keys are ignored, and where it was the AI the user's own one
 /// takes over: the one in use before it, any other in the file, or the one a
 /// new file would start with.
 fn leave_cloud(table: &mut toml::Table) -> Ended {
@@ -1038,7 +862,6 @@ fn leave_cloud(table: &mut toml::Table) -> Ended {
     let mut ended = Ended::default();
     if let Some(router) = table.get_mut("router").and_then(Value::as_table_mut) {
         if router.get("kind").and_then(Value::as_str) == Some("remote") {
-            router.insert("kind".into(), "off".into());
             ended.router = true;
         }
         for key in ["cloud_timeout_ms", "screen"] {
@@ -1071,10 +894,7 @@ fn leave_cloud(table: &mut toml::Table) -> Ended {
         let name = table.get(key).and_then(Value::as_str);
         name.is_some_and(|name| hosted.iter().any(|hosted| hosted == name))
     };
-    if was_hosted(table, "quick_provider") {
-        table.remove("quick_provider");
-        ended.quick = true;
-    }
+
     if !was_hosted(table, "provider") {
         return ended;
     }
@@ -1117,38 +937,26 @@ mod tests {
     }
 
     #[test]
-    fn a_quick_model_is_a_provider_of_its_own_or_the_one_that_does_everything() {
+    fn a_quick_model_of_old_loads_and_the_one_provider_does_everything() {
         let base = r#"
             provider = "main"
             [providers.main]
             kind = "claude-code"
             model = "claude-opus-5-5"
-            [providers.quick]
-            kind = "claude-code"
-            model = "claude-haiku-5-5"
             "#;
-        let model = |config: &Config| match config.quick_provider() {
-            ProviderConfig::ClaudeCode { model, .. } => model.clone().unwrap_or_default(),
-            _ => String::new(),
-        };
         let same = Config::parse(base).unwrap();
-        assert_eq!(model(&same), "claude-opus-5-5");
-        let quick = Config::parse(&format!("quick_provider = \"quick\"\n{base}")).unwrap();
-        assert_eq!(model(&quick), "claude-haiku-5-5");
-        let error = Config::parse(&format!("quick_provider = \"fast\"\n{base}"))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("[providers.fast]"), "{error}");
-        // Meetings are helped from the start, in English, with the talk shown.
-        assert_eq!(same.hearing.meeting_language, "English");
-        assert_eq!(same.hearing.reply, Replies::Suggest);
-        assert!(same.hearing.transcript);
-        let off = Config::parse(&format!(
-            "{base}\n[hearing]\nreply = \"off\"\ntranscript = false\n"
+        // Named, or named with no table of its own: either way it loads.
+        for quick in ["quick_provider = \"main\"", "quick_provider = \"fast\""] {
+            let config = Config::parse(&format!("{quick}\n{base}")).unwrap();
+            assert_eq!(config.provider, "main");
+        }
+        // The Assist settings of old load, and are ignored.
+        let old = Config::parse(&format!(
+            "{base}\n[hearing]\nreply = \"off\"\ntranscript = false\ncaptions = true\ntranslate = \"Indonesian\"\nmeeting_language = \"English\"\ncomputer = true\n"
         ))
         .unwrap();
-        assert_eq!(off.hearing.reply, Replies::Off);
-        assert!(!off.hearing.transcript);
+        assert!(old.hearing.computer);
+        assert!(same.hearing.panel_on_top && !same.hearing.computer);
     }
 
     #[test]
@@ -1169,7 +977,6 @@ mod tests {
         // Voice works with nothing configured: on from the start, on this machine.
         assert!(config.voice.listen_on_start);
         assert!(config.voice.wake_word.is_empty());
-        assert!(config.voice.stt_base_url.is_none());
         assert_eq!(config.voice.engine(), Engine::Parakeet);
         assert_eq!(config.voice.retired(), None);
         assert!(!config.voice.echo_cancel);
@@ -1203,36 +1010,32 @@ mod tests {
     }
 
     #[test]
-    fn the_router_is_off_until_asked_for() {
+    fn the_embedder_decides_whatever_router_an_older_file_names() {
         let with = |router: &str| {
             Config::parse(&format!(
                 "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n[router]\n{router}\n"
             ))
         };
         let router = with("").unwrap().router;
-        assert_eq!(router.kind, RouterKind::Off);
-        assert_eq!((router.threshold, router.timeout_ms), (0.8, 800));
-        assert!(!router.gpu);
-        assert_eq!(
-            with("kind = \"local\"").unwrap().router.kind,
-            RouterKind::Local
-        );
-        for wrong in [
-            "threshold = 1.5",
-            "threshold = nan",
-            "timeout_ms = 0",
-            "model = \"gpt\"",
-            "kind = \"cloud\"",
-            "embedder = \"clap3\"",
+        assert_eq!(router.timeout_ms, 800);
+        assert_eq!(router.embedder, "clap2-xs");
+        // What older files wrote loads, and changes nothing.
+        for old in [
+            "kind = \"off\"",
+            "kind = \"local\"\nmodel = \"d1-3b\"\nthreshold = 0.9",
+            "kind = \"embed\"\ngpu = true",
+            "kind = \"remote\"",
+            "model = \"/models/router.gguf\"",
         ] {
+            let read = with(old).unwrap().router;
+            assert_eq!(read.embedder, "clap2-xs", "{old}");
+        }
+        for wrong in ["timeout_ms = 0", "embedder = \"clap3\"", "what = 1"] {
             assert!(with(wrong).is_err(), "{wrong}");
         }
-        assert!(with("model = \"/models/router.gguf\"").is_ok());
-        assert_eq!(router.embedder, "clap2-xs");
         let embed = with("kind = \"embed\"\nembedder = \"embeddinggemma-2\"")
             .unwrap()
             .router;
-        assert_eq!(embed.kind, RouterKind::Embed);
         assert_eq!(embed.embedder, "embeddinggemma-2");
         let message = format!("{:#}", with("embedder = \"clap3\"").unwrap_err());
         assert!(message.contains("clap2-xxs") && message.contains("embeddinggemma-2"));
@@ -1244,11 +1047,10 @@ mod tests {
         let config = Config::parse(own).unwrap();
         assert_eq!(config.ended, Ended::default());
         let old = format!(
-            "{own}[router]\nkind = \"remote\"\ncloud_timeout_ms = 1500\nscreen = true\nthreshold = 0.9\n[cloud]\nurl = \"https://gesit-cloud.azvya.dev\"\nbefore = \"c\"\n"
+            "{own}[router]\nkind = \"remote\"\ncloud_timeout_ms = 1500\nscreen = true\ntimeout_ms = 900\n[cloud]\nurl = \"https://gesit-cloud.azvya.dev\"\nbefore = \"c\"\n"
         );
         let config = Config::parse(&old).unwrap();
-        assert_eq!(config.router.kind, RouterKind::Off);
-        assert_eq!(config.router.threshold, 0.9, "the rest is read as ever");
+        assert_eq!(config.router.timeout_ms, 900, "the rest is read as ever");
         assert!(config.ended.router && config.ended.changed());
         assert_eq!(
             config.ended.leftovers,
@@ -1269,9 +1071,7 @@ mod tests {
         let read = |text: String| Config::parse(&text).unwrap();
         let config = read(format!("{hosted}{tables}"));
         assert_eq!(config.provider, "a");
-        assert_eq!(config.router.kind, RouterKind::Off);
         assert!(!config.providers.contains_key("gesit-cloud"));
-        assert_eq!(config.voice.language, "id");
         assert_eq!(config.ended.provider.as_deref(), Some("a"));
         assert_eq!(config.ended.leftovers, ["[providers.gesit-cloud]"]);
         // The one that was in use before it, where that is still there.
@@ -1294,60 +1094,44 @@ mod tests {
         let quick = read(format!(
             "provider = \"a\"\nquick_provider = \"gesit-cloud\"\n{tables}"
         ));
-        assert!(quick.quick_provider.is_none() && quick.ended.quick);
+        assert!(!quick.ended.changed());
         assert_eq!(quick.ended.provider, None);
     }
 
     #[test]
-    fn the_graphics_card_is_off_until_asked_for() {
-        let voice = with_voice("language = \"\"").unwrap().voice;
-        assert!(!voice.gpu);
+    fn the_graphics_card_and_the_pace_of_old_load_and_change_nothing() {
+        let voice = with_voice("").unwrap().voice;
         assert_eq!(voice.gpu_device, 0);
-        let voice = with_voice("gpu = true\ngpu_device = 1").unwrap().voice;
-        assert!(voice.gpu);
+        for old in [
+            "gpu = false",
+            "gpu = true\ngpu_device = 1",
+            "pace = \"normal\"",
+            "pace = \"fast\"",
+        ] {
+            assert!(with_voice(old).is_ok(), "{old}");
+        }
+        let voice = with_voice("gpu = false\ngpu_device = 1").unwrap().voice;
         assert_eq!(voice.gpu_device, 1);
         assert!(with_voice("gpu_device = -1").is_err());
     }
 
     #[test]
-    fn the_languages_are_a_list_of_codes() {
-        assert!(languages("").is_empty());
-        assert_eq!(languages("id"), ["id"]);
-        assert_eq!(languages("en, ID ,en"), ["en", "id"]);
-        assert_eq!(languages("en id;yue"), ["en", "id", "yue"]);
-
-        let none = with_voice("language = \"\"").unwrap().voice;
-        assert_eq!(none.one_language(), "");
-        let one = with_voice("language = \"ID\"").unwrap().voice;
-        assert_eq!(one.one_language(), "id");
-        let several = with_voice("language = \"en,id\"").unwrap().voice;
-        assert_eq!(several.languages(), ["en", "id"]);
-        assert_eq!(several.one_language(), "");
-
-        for wrong in ["english", "e", "en-US", "e1"] {
-            let error = with_voice(&format!("language = \"{wrong}\"")).unwrap_err();
-            assert!(
-                error.to_string().contains("voice.language"),
-                "{wrong}: {error}"
-            );
+    fn languages_of_old_load_and_are_ignored() {
+        // Gesit hears English: whatever the file says, even what was never
+        // a language code.
+        for old in [
+            "language = \"\"",
+            "language = \"en,id\"",
+            "language = \"english\"",
+        ] {
+            let voice = with_voice(old).unwrap().voice;
+            assert_eq!(voice.engine(), Engine::Parakeet, "{old}");
         }
     }
 
     #[test]
-    fn the_speech_engine_follows_the_endpoint_unless_one_is_named() {
-        let endpoint = "stt_base_url = \"http://127.0.0.1:9000/v1\"";
-        assert_eq!(
-            with_voice(endpoint).unwrap().voice.engine(),
-            Engine::Endpoint
-        );
-        let named = format!("engine = \"parakeet\"\n{endpoint}");
-        assert_eq!(with_voice(&named).unwrap().voice.engine(), Engine::Parakeet);
-        for engine in [
-            Engine::Parakeet,
-            Engine::Qwen,
-            Engine::FunAsr,
-            Engine::System,
-        ] {
+    fn the_speech_engine_is_parakeet_or_the_systems_own() {
+        for engine in [Engine::Parakeet, Engine::System] {
             let voice = with_voice(&format!("engine = \"{}\"", engine.key()))
                 .unwrap()
                 .voice;
@@ -1355,121 +1139,52 @@ mod tests {
             assert_eq!(voice.retired(), None);
         }
         assert!(with_voice("engine = \"sphinx\"").is_err());
-        assert_eq!(
-            with_voice("engine = \"qwen\"").unwrap().voice.engine(),
-            Engine::Qwen
-        );
-        assert_eq!(
-            with_voice("engine = \"qwen\"").unwrap().voice.qwen_model,
-            QwenSize::Small
-        );
-        for size in QwenSize::ALL {
-            let voice = with_voice(&format!("qwen_model = \"{}\"", size.key()))
-                .unwrap()
-                .voice;
-            assert_eq!(voice.qwen_model, size);
-        }
-        assert!(with_voice("qwen_model = \"7b\"").is_err());
-    }
-
-    #[test]
-    fn a_larger_model_that_does_not_fit_gives_way_and_says_why() {
-        let text = format!(
-            "{}\n[voice]\nengine = \"large\"\nlarge_model = \"qwen3-omni-30b\"\n[router]\nmodel = \"d1-3b\"\n",
-            "provider = \"p\"\n[providers.p]\nkind = \"claude-code\""
-        );
-        let strong = crate::hardware::Machine::pictured();
-        let mut weak = strong.clone();
-        weak.cards.clear();
-
-        let mut kept = Config::parse(&text).unwrap();
-        kept.fit_to(|| &strong);
-        assert_eq!(kept.voice.engine(), Engine::Large);
-        assert_eq!(kept.voice.large_model, LargeAsr::QwenOmni);
-        assert_eq!(kept.router.model, "d1-3b");
-        assert_eq!(kept.unfit, Unfit::default());
-
-        let mut fitted = Config::parse(&text).unwrap();
-        fitted.fit_to(|| &weak);
-        assert_eq!(fitted.voice.engine(), Engine::Parakeet);
-        assert_eq!(fitted.router.model, crate::route::MODEL_NAME);
-        let voice = fitted.unfit.voice.unwrap();
-        assert!(voice.starts_with("Qwen3-Omni 30B-A3B needs"), "{voice}");
-        assert!(
-            fitted
-                .unfit
-                .router
-                .unwrap()
-                .starts_with("d1-3B by Liquid AI needs")
-        );
-
-        // Nothing larger named: the computer is not even looked at.
-        let mut plain = Config::parse(EXAMPLE).unwrap();
-        plain.fit_to(|| panic!("asked about the computer"));
-        assert_eq!(plain.unfit, Unfit::default());
-    }
-
-    #[test]
-    fn every_larger_speech_model_has_a_key() {
-        for model in LargeAsr::ALL {
-            let voice = with_voice(&format!(
-                "engine = \"large\"\nlarge_model = \"{}\"",
-                model.key()
-            ))
-            .unwrap()
-            .voice;
-            assert_eq!((voice.engine(), voice.large_model), (Engine::Large, model));
-        }
-        assert!(with_voice("large_model = \"whisper-9b\"").is_err());
     }
 
     #[test]
     fn a_config_of_a_retired_engine_loads_and_parakeet_takes_over() {
-        for (voice, engine, retired) in [
+        for (voice, retired) in [
             // As Gesit 0.3 wrote it: no engine named, its Whisper model is.
-            ("model = \"base-q5_1\"", Engine::Parakeet, Some("Whisper")),
-            (
-                "engine = \"auto\"\nmodel = \"small-q5_1\"",
-                Engine::Parakeet,
-                Some("Whisper"),
-            ),
+            ("model = \"base-q5_1\"", "Whisper"),
+            ("engine = \"auto\"\nmodel = \"small-q5_1\"", "Whisper"),
             (
                 "engine = \"whisper\"\nmodel = \"~/models/mine.bin\"",
-                Engine::Parakeet,
-                Some("Whisper"),
+                "Whisper",
             ),
             (
                 "engine = \"cohere\"\ncohere_model = \"2b\"\nmodel = \"base-q5_1\"",
-                Engine::Parakeet,
-                Some("Cohere Transcribe"),
+                "Cohere Transcribe",
             ),
-            // Engines that stayed are left alone, whatever else is there.
+            // Those of 0.6.
+            ("engine = \"qwen\"\nqwen_model = \"1.7b\"", "Qwen3-ASR"),
+            ("engine = \"fun-asr\"", "Fun-ASR"),
+            ("engine = \"funasr\"", "Fun-ASR"),
             (
-                "engine = \"qwen\"\nmodel = \"base-q5_1\"\nqwen_model = \"0.6b\"",
-                Engine::Qwen,
-                None,
+                "engine = \"large\"\nlarge_model = \"qwen3-omni-30b\"",
+                "The larger speech model",
             ),
             (
-                "engine = \"parakeet\"\nmodel = \"base-q5_1\"\ncohere_model = \"nano\"",
-                Engine::Parakeet,
-                None,
+                "engine = \"endpoint\"\nstt_base_url = \"http://127.0.0.1:9000/v1\"\nstt_model = \"whisper-1\"\nstt_api_key_env = \"KEY\"",
+                "The speech-to-text endpoint",
             ),
+            ("engine = \"endpoint\"", "The speech-to-text endpoint"),
             (
                 "stt_base_url = \"http://127.0.0.1:9000/v1\"\nmodel = \"base-q5_1\"",
-                Engine::Endpoint,
-                None,
+                "The speech-to-text endpoint",
             ),
         ] {
             let read = with_voice(voice).unwrap().voice;
-            assert_eq!(read.engine(), engine, "{voice}");
-            assert_eq!(read.retired(), retired, "{voice}");
+            assert_eq!(read.engine(), Engine::Parakeet, "{voice}");
+            assert_eq!(read.retired(), Some(retired), "{voice}");
         }
-    }
-
-    #[test]
-    fn the_endpoint_engine_needs_an_endpoint() {
-        let error = format!("{:#}", with_voice("engine = \"endpoint\"").unwrap_err());
-        assert!(error.contains("stt_base_url"), "{error}");
+        // Engines that stayed are left alone, whatever else is there.
+        for voice in [
+            "engine = \"parakeet\"\nmodel = \"base-q5_1\"\ncohere_model = \"nano\"",
+            "engine = \"parakeet\"\nstt_base_url = \"http://127.0.0.1:9000/v1\"",
+            "engine = \"system\"\nqwen_model = \"0.6b\"",
+        ] {
+            assert_eq!(with_voice(voice).unwrap().voice.retired(), None, "{voice}");
+        }
     }
 
     #[test]

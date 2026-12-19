@@ -131,15 +131,13 @@ threshold = 0.015
 
     #[test]
     fn the_embedder_is_written_like_any_router_key() {
-        let text = apply(CONFIG, &["router", "kind"], &Change::Text("embed".into())).unwrap();
         let text = apply(
-            &text,
+            CONFIG,
             &["router", "embedder"],
             &Change::Text("clap2-small".into()),
         )
         .unwrap();
         let config = Config::parse(&text).unwrap();
-        assert_eq!(config.router.kind, crate::config::RouterKind::Embed);
         assert_eq!(config.router.embedder, "clap2-small");
         let wrong = apply(
             CONFIG,
@@ -152,9 +150,9 @@ threshold = 0.015
 
     #[test]
     fn a_new_key_lands_in_its_table_and_a_new_table_is_created() {
-        let text = apply(CONFIG, &["voice", "engine"], &Change::Text("qwen".into())).unwrap();
+        let text = apply(CONFIG, &["voice", "engine"], &Change::Text("system".into())).unwrap();
         let config = Config::parse(&text).unwrap();
-        assert_eq!(config.voice.engine(), crate::config::Engine::Qwen);
+        assert_eq!(config.voice.engine(), crate::config::Engine::System);
         assert!(text.starts_with("# My config.\n"), "{text}");
 
         let text = apply(CONFIG, &["app", "close_to_tray"], &Change::Flag(false)).unwrap();

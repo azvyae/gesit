@@ -1,7 +1,8 @@
 //! The panel: a small window that stays above the others while Assist is on.
-//! It shows what helps: what to say, what was just said in plain words, the
-//! code to write. It takes what the user wants to say and what they are busy
-//! with. It shrinks to a dot, which a click opens again.
+//! It shows the conversation as it is said, the bubbles of help that fit it
+//! (a reply, the code, a side in a debate, the word the user looks for), the
+//! card a clicked bubble brings, and a field to ask anything about the talk.
+//! It shrinks to a dot, which a click opens again.
 //!
 //! It is an ordinary window. Whoever sees the user's screen, in a shared
 //! screen or a recording, sees the panel as well.
@@ -21,11 +22,11 @@ use eframe::egui::{
 
 use super::theme::{self, Theme};
 use super::widgets::{self, Kind};
+use super::window;
 use crate::actions::shorten;
-use crate::config::{Config, Replies};
-use crate::edit::{self, Change};
+use crate::bubbles::Bubble;
 use crate::hearing::{Board, Card, CardKind, Said};
-use crate::ipc::{Reply, Request, Want};
+use crate::ipc::{Reply, Request};
 use crate::wishes::{Control, Mode};
 
 const WIDTH: f32 = 440.0;
@@ -61,14 +62,24 @@ fn size_for(board: &Board, small: bool) -> Vec2 {
     }
 }
 
-/// Where the panel stands among the other windows.
-fn level(on_top: bool) -> WindowLevel {
-    if on_top {
-        WindowLevel::AlwaysOnTop
-    } else {
-        WindowLevel::Normal
+/// How large the window is: the user's own size once they resized it, the
+/// dot at rest whatever it is.
+fn size_with(board: &Board, small: bool, user: Option<Vec2>) -> Vec2 {
+    match user {
+        Some(user) if !small => user,
+        _ => size_for(board, small),
     }
 }
+
+/// After how long the panel asks again to stay above the other windows,
+/// counted from when it was shown, shrunk, opened or resized: some window
+/// managers drop the request, and one sent before the window is on the
+/// screen is not heard at all.
+const LIFTS: [Duration; 3] = [
+    Duration::ZERO,
+    Duration::from_millis(300),
+    Duration::from_millis(1200),
+];
 
 /// What the panel knows of Gesit, kept by the thread that asks for it.
 #[derive(Default)]
@@ -136,55 +147,82 @@ struct Sample {
 /// Made-up boards, for pictures of the panel: how its design is looked at
 /// without a meeting.
 fn samples() -> Vec<Sample> {
-    let line = |mine: bool, text: &str, translated: &str| Said {
+    let line = |mine: bool, text: &str| Said {
         mine,
         text: text.into(),
-        translated: translated.into(),
     };
     let talk = Board {
         mode: Mode::Assist,
         on_top: true,
         about: "The weekly about moving the database. I own the last tables.".into(),
         path: "~/Documents/agenda.md".into(),
-        now: "Mereka bertanya kapan tabel terakhir selesai dipindahkan.".into(),
-        transcript: true,
-        replies: Replies::Suggest,
-        language: "English".into(),
         call: "Gesit".into(),
         lines: vec![
             line(
                 false,
                 "Thanks for joining. Before we start, can you tell us where the migration stands?",
-                "Terima kasih sudah bergabung. Sebelum mulai, bisa ceritakan migrasinya sampai mana?",
             ),
-            line(true, "Eh, migrasinya sudah sembilan puluh persen.", ""),
+            line(true, "We are at ninety percent."),
             line(
                 false,
                 "Great. And when do you expect the last tables to be moved?",
-                "Bagus. Kapan kira-kira tabel terakhir dipindahkan?",
             ),
         ],
+        bubbles: vec![Bubble::Reply, Bubble::Ask],
         card: Some(Card {
             kind: CardKind::Say,
             text: "We expect to move the last tables by [date]. The remaining ten percent are the audit logs, which we are copying in the background.".into(),
-            gloss: "Kami perkirakan tabel terakhir pindah pada [tanggal]. Sepuluh persen sisanya log audit, yang sedang disalin di latar belakang.".into(),
             about: "Great. And when do you expect the last tables to be moved?".into(),
+            bubble: Some(Bubble::Reply),
             ..Card::default()
         }),
         ..Board::default()
+    };
+    let debate = Board {
+        lines: vec![
+            line(false, "I think we should drop the old API this quarter."),
+            line(false, "Half the clients still call it, so I disagree."),
+        ],
+        bubbles: vec![Bubble::Agree, Bubble::Disagree, Bubble::Ask, Bubble::Neutral],
+        card: Some(Card {
+            kind: CardKind::Say,
+            text: "I see both sides. Could we keep the old API for one more quarter and tell the remaining clients the date now?".into(),
+            about: "Half the clients still call it, so I disagree.".into(),
+            bubble: Some(Bubble::Neutral),
+            ..Card::default()
+        }),
+        ..talk.clone()
+    };
+    let word = Board {
+        lines: vec![
+            line(false, "How did the rollout go?"),
+            line(
+                true,
+                "Well, we did it in, um, uh, small steps, what's the word",
+            ),
+        ],
+        bubbles: vec![Bubble::Word, Bubble::Reply],
+        card: Some(Card {
+            kind: CardKind::Word,
+            text: "incrementally".into(),
+            gloss: "In small steps, one after another. Also: gradually, in stages, step by step."
+                .into(),
+            about: "Well, we did it in, um, uh, small steps, what's the word".into(),
+            bubble: Some(Bubble::Word),
+            ..Card::default()
+        }),
+        ..talk.clone()
     };
     let code = Board {
         mode: Mode::Assist,
         on_top: true,
         path: "~/projects/numbers".into(),
-        transcript: true,
-        language: "English".into(),
         call: "Gesit".into(),
         lines: vec![line(
             false,
             "Given a list of numbers and a target, return the indices of the two numbers that add up to the target.",
-            "",
         )],
+        bubbles: vec![Bubble::Code, Bubble::Reply],
         card: Some(Card {
             kind: CardKind::Code,
             text: "Walk the list once and remember each number's index. For every number, look up whether the one that completes the target was seen already.".into(),
@@ -192,6 +230,7 @@ fn samples() -> Vec<Sample> {
             code_language: "python".into(),
             gloss: "O(n) time, O(n) space.".into(),
             about: "Return the indices of the two numbers that add up to the target.".into(),
+            bubble: Some(Bubble::Code),
         }),
         ..Board::default()
     };
@@ -208,20 +247,22 @@ fn samples() -> Vec<Sample> {
     let waiting = Board {
         mode: Mode::Assist,
         on_top: true,
-        transcript: true,
-        replies: Replies::Suggest,
-        language: "English".into(),
         call: "Gesit".into(),
-        busy: true,
         ..Board::default()
     };
-    let plain = Board {
+    let working = Board {
+        card: None,
+        busy: true,
+        working_on: Some(Bubble::Reply),
+        ..talk.clone()
+    };
+    let typed = Board {
         card: Some(Card {
             kind: CardKind::Plain,
-            text: "Mereka membahas pemindahan basis data. Yang ditanyakan sekarang: kapan tabel-tabel terakhir selesai dipindahkan.".into(),
+            text: "A schema migration changes the shape of the tables; a data migration moves the rows. Theirs is the second.".into(),
+            about: "what is the difference between a schema and a data migration".into(),
             ..Card::default()
         }),
-        now: String::new(),
         ..talk.clone()
     };
     let look = |name, board: &Board| Sample {
@@ -232,8 +273,11 @@ fn samples() -> Vec<Sample> {
     };
     vec![
         look("assist", &talk),
-        look("assist-plain", &plain),
+        look("assist-debate", &debate),
+        look("assist-word", &word),
         look("assist-code", &code),
+        look("assist-typed", &typed),
+        look("assist-working", &working),
         look("assist-empty", &waiting),
         Sample {
             editing: true,
@@ -264,23 +308,51 @@ struct Panel {
     typed: String,
     /// What the user is busy with, being typed, while that is open.
     context: Option<(String, String)>,
-    /// Whether the window was last asked to stay above the others.
-    on_top: bool,
     /// Shrunk to the dot.
     small: bool,
     /// The size the window was last asked to be.
     size: Option<Vec2>,
+    /// The size the user gave the open panel, kept from one time to the next.
+    user_size: Option<Vec2>,
+    /// The user is resizing the window: the size it has is theirs.
+    resizing: bool,
+    /// When the user's size last changed and is not written down yet.
+    unsaved: Option<Instant>,
+    /// When the window was last asked to stay on top, and how often since.
+    lift: Option<(Instant, usize)>,
+    /// Frames drawn: the window is on the screen from the second on.
+    frames: u64,
     placed: bool,
     seen_raise: u64,
     seen_card: Option<Card>,
     copied: Option<Instant>,
     /// Put the caret in the field on the next frame.
     focus: bool,
+    /// How opaque its surfaces are, 0.55 to 1; the text stays opaque.
+    opacity: f32,
     pictures: Option<Pictures>,
 }
 
 impl Panel {
-    fn new(cc: &eframe::CreationContext<'_>, pictures: Option<PathBuf>, on_top: bool) -> Self {
+    /// The theme with the panel's surfaces as opaque as the user set them.
+    /// Text, the accent and the lines keep theirs, so what is written can be
+    /// read on anything behind.
+    fn look(&self) -> Theme {
+        let mut theme = self.theme.clone();
+        if self.opacity < 1.0 {
+            for colour in [
+                &mut theme.ground,
+                &mut theme.rail,
+                &mut theme.surface,
+                &mut theme.raised,
+            ] {
+                *colour = colour.gamma_multiply(self.opacity);
+            }
+        }
+        theme
+    }
+
+    fn new(cc: &eframe::CreationContext<'_>, pictures: Option<PathBuf>) -> Self {
         let theme = match std::env::var("GESIT_THEME").as_deref() {
             Ok("light") => Theme::light(),
             Ok("dark") => Theme::dark(),
@@ -307,14 +379,28 @@ impl Panel {
             requests,
             typed: String::new(),
             context: None,
-            on_top,
             small: false,
             size: None,
+            // Pictures show the panel's own sizes.
+            user_size: pictures
+                .is_none()
+                .then(window::remembered_panel_size)
+                .flatten(),
+            resizing: false,
+            unsaved: None,
+            lift: Some((Instant::now(), 0)),
+            frames: 0,
             placed: false,
             seen_raise,
             seen_card: None,
             copied: None,
             focus: true,
+            // Pictures show the panel opaque.
+            opacity: if pictures.is_none() {
+                window::remembered_panel_opacity()
+            } else {
+                1.0
+            },
             pictures: pictures.map(|dir| Pictures {
                 dir,
                 samples: samples(),
@@ -327,15 +413,6 @@ impl Panel {
 
     fn send(&self, request: Request) {
         let _ = self.requests.send(request);
-    }
-
-    /// Changes one of the settings the panel carries: now, in the Gesit
-    /// that runs, and in the config, so that it holds.
-    fn set(&self, key: &'static str, change: Change, control: Control) {
-        if let Err(e) = edit::save(&[(&["hearing", key], change)]) {
-            self.shared.lock().unwrap().notice = format!("{e:#}");
-        }
-        self.send(Request::Hear { control });
     }
 
     /// Opens, comes forward and resizes as what there is to show asks.
@@ -360,10 +437,6 @@ impl Panel {
             }
         }
 
-        if board.on_top != self.on_top {
-            self.on_top = board.on_top;
-            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level(board.on_top)));
-        }
         // A file or a folder dropped on the panel is something to read.
         let dropped = ctx.input(|input| {
             let mut files = input.raw.dropped_files.iter();
@@ -380,7 +453,8 @@ impl Panel {
             self.small = false;
         }
 
-        let want = size_for(board, self.small);
+        self.follow_user_size(ctx);
+        let want = size_with(board, self.small, self.user_size);
         if self.size != Some(want) {
             // The right edge stays where it is: the dot sits where the
             // panel's corner was.
@@ -390,7 +464,20 @@ impl Panel {
                 let at = pos2(outer.right() - want.x, outer.top());
                 ctx.send_viewport_cmd(ViewportCommand::OuterPosition(at));
             }
+            // The smallest size first: the dot is smaller than an open
+            // panel may be made.
+            let least = if self.small {
+                Vec2::splat(DOT)
+            } else {
+                window::PANEL_MIN.min(want)
+            };
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(least));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(want));
+            if self.size.is_some() {
+                self.lift = Some((Instant::now(), 0));
+            }
+            // A size set here is not the user's.
+            self.resizing = false;
             self.size = Some(want);
         }
         if !self.placed
@@ -402,10 +489,63 @@ impl Panel {
         }
     }
 
+    /// While the user resizes the window, the size it has is theirs: it
+    /// is no longer set for what is shown, and is kept for the next time
+    /// once it has stopped changing.
+    fn follow_user_size(&mut self, ctx: &egui::Context) {
+        if self.small {
+            self.resizing = false;
+        }
+        if self.resizing
+            && let Some(inner) = ctx.input(|input| input.viewport().inner_rect)
+            && let Some(size) = window::panel_size(inner.size())
+            && Some(size) != self.size
+        {
+            self.user_size = Some(size);
+            self.size = Some(size);
+            self.unsaved = Some(Instant::now());
+            self.lift = Some((Instant::now(), 0));
+        }
+        if let Some(at) = self.unsaved {
+            if at.elapsed() >= Duration::from_millis(600) {
+                self.unsaved = None;
+                if let Some(size) = self.user_size
+                    && self.pictures.is_none()
+                {
+                    window::remember_panel_size(size);
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(650));
+            }
+        }
+    }
+
+    /// Asks the window manager again to keep the panel above the others,
+    /// at the times of `LIFTS`.
+    fn stay_on_top(&mut self, ctx: &egui::Context) {
+        let Some((from, sent)) = self.lift else {
+            return;
+        };
+        // The first frame is drawn before the window is shown.
+        if self.frames < 2 {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        }
+        let since = from.elapsed();
+        if since >= LIFTS[sent] {
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
+            let sent = sent + 1;
+            self.lift = (sent < LIFTS.len()).then_some((from, sent));
+        }
+        if let Some((_, sent)) = self.lift {
+            ctx.request_repaint_after(LIFTS[sent].saturating_sub(since));
+        }
+    }
+
     // --- The dot -------------------------------------------------------------
 
     fn dot(&mut self, ui: &mut Ui, board: &Board) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let rect = ui.max_rect();
         let response = ui
             .interact(rect, Id::new("gesit-panel-dot"), Sense::click_and_drag())
@@ -443,7 +583,7 @@ impl Panel {
     // --- The open panel ------------------------------------------------------
 
     fn draw(&mut self, ui: &mut Ui, board: &Board, notice: &str) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let full = ui.max_rect();
         let radius = theme::WINDOW_RADIUS;
         let header = Rect::from_min_max(full.min, pos2(full.right(), full.top() + HEADER));
@@ -480,12 +620,10 @@ impl Panel {
     }
 
     fn header(&mut self, ui: &mut Ui, rect: Rect, board: &Board) {
-        let theme = self.theme.clone();
-        // The whole strip moves the window; its controls sit above it.
-        let grip = ui.interact(rect, Id::new("gesit-panel-grip"), Sense::click_and_drag());
-        if grip.drag_started_by(PointerButton::Primary) {
-            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-        }
+        let theme = self.look();
+        // The whole strip moves the window, on the press itself; its
+        // controls keep theirs, and its outer edge resizes.
+        window::grab(ui.ctx(), &[rect.shrink(window::EDGE)]);
         let inside = rect.shrink2(vec2(12.0, 0.0));
         let layout = Layout::left_to_right(Align::Center);
         ui.scope_builder(UiBuilder::new().max_rect(inside).layout(layout), |ui| {
@@ -510,6 +648,16 @@ impl Panel {
                 {
                     self.small = true;
                 }
+                let percent = (self.opacity * 100.0).round();
+                if widgets::see_through(ui, &theme, self.opacity)
+                    .on_hover_text(format!(
+                        "Opacity {percent}%: click to make the panel more see-through"
+                    ))
+                    .clicked()
+                {
+                    self.opacity = window::next_opacity(self.opacity);
+                    window::remember_panel_opacity(self.opacity);
+                }
             });
         });
     }
@@ -517,9 +665,9 @@ impl Panel {
     /// The field at the bottom, where the user types, with the mode's own
     /// switches above it.
     fn entry(&mut self, ui: &mut Ui, board: &Board, notice: &str) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let (hint, action) = match board.mode {
-            Mode::Assist => ("Type what you want to say, or ask something", "Help"),
+            Mode::Assist => ("Ask anything about the talk", "Ask"),
             Mode::Assistant => ("Type what you want done", "Do it"),
         };
         egui::TopBottomPanel::bottom("gesit-panel-entry")
@@ -558,101 +706,64 @@ impl Panel {
     }
 
     fn switches(&mut self, ui: &mut Ui, board: &Board) {
-        let theme = self.theme.clone();
-        if board.mode == Mode::Assistant {
+        let theme = self.look();
+        if board.mode == Mode::Assistant || board.call.is_empty() {
             return;
         }
-        let mut replies = board.replies;
-        let kinds = [
-            (Replies::Suggest, "Help by itself"),
-            (Replies::Translate, "Only word mine"),
-            (Replies::Off, "Off"),
-        ];
-        if widgets::segmented(ui, &theme, &mut replies, &kinds) {
-            self.set(
-                "reply",
-                Change::Text(replies.key().into()),
-                Control::Replies(replies),
-            );
-        }
-        ui.horizontal(|ui| {
-            let mut shown = board.transcript;
-            if widgets::toggle(ui, &theme, &mut shown, "Show the conversation").changed() {
-                self.set(
-                    "transcript",
-                    Change::Flag(shown),
-                    Control::Transcript(shown),
-                );
-            }
-            ui.label(RichText::new("Conversation").color(theme.text));
-            ui.add_space(10.0);
-            let mut on_top = board.on_top;
-            if widgets::toggle(ui, &theme, &mut on_top, "Keep the panel on top").changed() {
-                self.set(
-                    "panel_on_top",
-                    Change::Flag(on_top),
-                    Control::PanelOnTop(on_top),
-                );
-            }
-            ui.label(RichText::new("On top").color(theme.text));
-        });
-        if !board.call.is_empty() {
-            widgets::remark(
-                ui,
-                theme.quiet,
-                &format!(
-                    "Say or type \u{201c}{}, \u{2026}\u{201d} to have Gesit do something.",
-                    board.call
-                ),
-            );
-        }
+        widgets::remark(
+            ui,
+            theme.quiet,
+            &format!(
+                "Say or type \u{201c}{}, \u{2026}\u{201d} to have Gesit do something.",
+                board.call
+            ),
+        );
     }
 
     fn assist(&mut self, ui: &mut Ui, board: &Board) {
-        let theme = self.theme.clone();
         self.context(ui, board);
-        if !board.now.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(
-                    RichText::new("Just now")
-                        .font(FontId::new(12.5, theme::bold()))
-                        .color(theme.accent),
-                );
-                ui.label(RichText::new(&board.now).color(theme.text));
-            });
-        }
+        self.bubbles(ui, board);
         let room = ui.available_height();
-        // What helps comes first: the talk has what is left. Code gets more.
+        // The help comes first: the talk has what is left. Code gets more.
         let code = board
             .card
             .as_ref()
             .is_some_and(|card| !card.code.is_empty());
-        let share = match (board.transcript, code) {
-            (false, _) => 1.0,
-            (true, true) => 0.8,
-            (true, false) => 0.62,
-        };
-        self.card(ui, board, room * share - widgets::CONTROL_HEIGHT - 8.0);
-        ui.horizontal(|ui| {
-            for (label, want) in [
-                ("What to say", Want::Reply),
-                ("Plain words", Want::Plain),
-                ("The code", Want::Code),
-            ] {
-                if widgets::button(ui, &theme, Kind::Plain, label).clicked() {
-                    self.send(Request::Help { want });
-                }
-            }
-        });
-        if board.transcript {
-            self.talk(ui, board, &theme);
+        let share = if code { 0.75 } else { 0.55 };
+        self.card(ui, board, room * share);
+        let theme = self.look();
+        self.talk(ui, board, &theme);
+    }
+
+    /// The bubbles that fit the talk now. They change quietly as it goes,
+    /// never take the focus, and word nothing until one is clicked.
+    fn bubbles(&mut self, ui: &mut Ui, board: &Board) {
+        let theme = self.look();
+        if board.bubbles.is_empty() {
+            widgets::remark_line(
+                ui,
+                theme.quiet,
+                "Help to click shows here as the talk goes.",
+            );
+            return;
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            // While one is worded, the others wait.
+            ui.add_enabled_ui(!board.busy, |ui| {
+                for bubble in &board.bubbles {
+                    let working = board.working_on == Some(*bubble);
+                    if widgets::chip(ui, &theme, bubble.label(), working).clicked() {
+                        self.send(Request::Help { want: *bubble });
+                    }
+                }
+            });
+        });
     }
 
     /// What the user is busy with: a line about it, or the fields for it.
     fn context(&mut self, ui: &mut Ui, board: &Board) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let Some((about, path)) = &mut self.context else {
             let mut open = false;
             ui.horizontal(|ui| {
@@ -725,15 +836,9 @@ impl Panel {
     /// The help on offer: what to say, the code to write, or what Gesit
     /// answered. `room` is the height it may take.
     fn card(&mut self, ui: &mut Ui, board: &Board, room: f32) {
-        let theme = self.theme.clone();
+        let theme = self.look();
         let card = board.card.as_ref();
-        let title = match (board.mode, card.map(|card| card.kind)) {
-            (_, Some(CardKind::Note)) | (Mode::Assistant, _) => "Gesit",
-            (Mode::Assist, Some(CardKind::Say)) => "Say this",
-            (Mode::Assist, Some(CardKind::Plain)) => "In plain words",
-            (Mode::Assist, Some(CardKind::Code)) => "Write this",
-            (Mode::Assist, None) => "Help",
-        };
+        let title = card_title(board.mode, card);
         let edge = if card.is_some() {
             Theme::blend(theme.hairline, theme.accent, 0.55)
         } else {
@@ -762,6 +867,7 @@ impl Panel {
                 let above = (room - 12.0 * 2.0 - 22.0 - widgets::CONTROL_HEIGHT - 24.0).max(60.0);
                 egui::ScrollArea::vertical()
                     .id_salt("gesit-panel-card")
+                    .scroll_source(window::SCROLL)
                     .max_height(above)
                     .auto_shrink([false, true])
                     .show(ui, |ui| match card {
@@ -781,8 +887,9 @@ impl Panel {
     fn card_body(&self, ui: &mut Ui, card: &Card, theme: &Theme) {
         // Large enough to read aloud from at a glance.
         let size = match card.kind {
+            CardKind::Word => 22.0,
             CardKind::Say => 19.0,
-            CardKind::Plain => 17.0,
+            CardKind::Plain => 16.0,
             CardKind::Code | CardKind::Note => 15.0,
         };
         if !card.text.is_empty() {
@@ -802,6 +909,7 @@ impl Panel {
                     ui.set_width(ui.available_width());
                     egui::ScrollArea::horizontal()
                         .id_salt("gesit-panel-code")
+                        .scroll_source(window::SCROLL)
                         .show(ui, |ui| {
                             ui.add(
                                 egui::Label::new(
@@ -823,7 +931,7 @@ impl Panel {
         }
         if !card.about.is_empty() {
             let lead = match card.kind {
-                CardKind::Say | CardKind::Code => "For",
+                CardKind::Say | CardKind::Code | CardKind::Word => "For",
                 CardKind::Plain | CardKind::Note => "You asked",
             };
             widgets::remark(
@@ -861,6 +969,7 @@ impl Panel {
     fn talk(&self, ui: &mut Ui, board: &Board, theme: &Theme) {
         egui::ScrollArea::vertical()
             .id_salt("gesit-panel-talk-lines")
+            .scroll_source(window::SCROLL)
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -875,9 +984,6 @@ impl Panel {
                 let width = ui.available_width();
                 for line in &board.lines {
                     ui.label(said(line, theme, width));
-                    if !line.translated.is_empty() {
-                        widgets::remark(ui, theme.quiet, &line.translated);
-                    }
                 }
             });
     }
@@ -925,19 +1031,27 @@ impl Panel {
     }
 }
 
+/// The card's title: what kind of help it is.
+fn card_title(mode: Mode, card: Option<&Card>) -> &'static str {
+    match (mode, card.map(|card| (card.kind, card.bubble))) {
+        (_, Some((CardKind::Note, _))) | (Mode::Assistant, _) => "Gesit",
+        (Mode::Assist, Some((CardKind::Say, Some(Bubble::Ask)))) => "Ask this",
+        (Mode::Assist, Some((CardKind::Say, _))) => "Say this",
+        (Mode::Assist, Some((CardKind::Word, _))) => "The word",
+        (Mode::Assist, Some((CardKind::Plain, _))) => "Answer",
+        (Mode::Assist, Some((CardKind::Code, _))) => "Write this",
+        (Mode::Assist, None) => "Help",
+    }
+}
+
 /// What the card says while there is no help on it yet.
 fn waiting(board: &Board) -> &'static str {
-    match (board.mode, board.replies) {
-        (Mode::Assist, Replies::Suggest) => {
-            "What helps shows here: what you can answer, or the code to write. Or type below what you want to say, in your own language, or ask something."
+    match board.mode {
+        _ if board.busy => "Your AI is working on it.",
+        Mode::Assist => {
+            "Click a bubble above for a reply, the code, a side to take or the word you are looking for, or ask below. Nothing goes to your AI until you do."
         }
-        (Mode::Assist, Replies::Translate) => {
-            "Say or type what you want to say, in your own language. It shows here in the language of the talk."
-        }
-        (Mode::Assist, Replies::Off) => {
-            "Gesit only writes down what is said. The buttons below and the field still help."
-        }
-        (Mode::Assistant, _) => "Say or type what you want done. What Gesit answers shows here.",
+        Mode::Assistant => "Say or type what you want done. What Gesit answers shows here.",
     }
 }
 
@@ -1020,9 +1134,17 @@ impl eframe::App for Panel {
                     self.draw(ui, &board, &notice);
                 }
             });
+        if !self.small && self.pictures.is_none() {
+            let whole = ctx.content_rect();
+            if window::resize_edges(ctx, whole) {
+                self.resizing = true;
+            }
+        }
         if !self.small && ctx.input(|input| input.key_pressed(Key::Escape)) {
             self.small = true;
         }
+        self.frames += 1;
+        self.stay_on_top(ctx);
         self.picture(ctx);
     }
 }
@@ -1030,7 +1152,6 @@ impl eframe::App for Panel {
 /// Opens the panel and returns when it is closed. With `pictures`, it
 /// writes a picture of each of its looks into that directory and closes.
 pub fn run(pictures: Option<PathBuf>) -> Result<()> {
-    let on_top = Config::load().map_or(true, |config| config.hearing.panel_on_top);
     let first = Board {
         mode: Mode::Assist,
         ..Board::default()
@@ -1038,12 +1159,21 @@ pub fn run(pictures: Option<PathBuf>) -> Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("Gesit panel")
         .with_app_id("gesit")
-        .with_inner_size(size_for(&first, false))
+        .with_inner_size(size_with(
+            &first,
+            false,
+            pictures
+                .is_none()
+                .then(window::remembered_panel_size)
+                .flatten(),
+        ))
         .with_min_inner_size([DOT, DOT])
-        .with_resizable(false)
+        // Undecorated: its own edges resize it (`window::resize_edges`).
+        .with_resizable(true)
         .with_decorations(false)
         .with_transparent(true)
-        .with_window_level(level(on_top));
+        // Always, and asked again once it is on the screen: see `LIFTS`.
+        .with_window_level(WindowLevel::AlwaysOnTop);
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -1051,7 +1181,7 @@ pub fn run(pictures: Option<PathBuf>) -> Result<()> {
     eframe::run_native(
         "gesit-panel",
         options,
-        Box::new(move |cc| Ok(Box::new(Panel::new(cc, pictures, on_top)))),
+        Box::new(move |cc| Ok(Box::new(Panel::new(cc, pictures)))),
     )
     .map_err(|e| anyhow!("could not open the panel: {e}"))
 }
@@ -1079,15 +1209,19 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_on_top_unless_that_is_turned_off() {
-        assert_eq!(level(true), WindowLevel::AlwaysOnTop);
-        assert_eq!(level(false), WindowLevel::Normal);
-        assert!(
-            Config::parse(crate::config::EXAMPLE)
-                .unwrap()
-                .hearing
-                .panel_on_top
-        );
+    fn the_users_size_holds_for_the_open_panel_only() {
+        let code = Board {
+            mode: Mode::Assist,
+            card: Some(Card {
+                code: "x = 1".into(),
+                ..Card::default()
+            }),
+            ..Board::default()
+        };
+        let mine = vec2(500.0, 400.0);
+        assert_eq!(size_with(&code, false, Some(mine)), mine);
+        assert_eq!(size_with(&code, true, Some(mine)), Vec2::splat(DOT));
+        assert_eq!(size_with(&code, false, None), size_for(&code, false));
     }
 
     #[test]
@@ -1101,6 +1235,7 @@ mod tests {
             CardKind::Say,
             CardKind::Plain,
             CardKind::Code,
+            CardKind::Word,
             CardKind::Note,
         ];
         for kind in kinds {
@@ -1108,6 +1243,20 @@ mod tests {
             assert!(samples.iter().any(has), "{kind:?}");
         }
         assert!(samples.iter().any(|sample| sample.small));
+        // Every bubble, and one being worded, is pictured.
+        for bubble in Bubble::ALL {
+            assert!(
+                samples
+                    .iter()
+                    .any(|sample| sample.board.bubbles.contains(&bubble)),
+                "{bubble:?}"
+            );
+        }
+        assert!(
+            samples
+                .iter()
+                .any(|sample| sample.board.working_on.is_some())
+        );
         assert!(samples.iter().any(|sample| sample.editing));
         // No sample says nothing where a card should be.
         for sample in &samples {
@@ -1134,14 +1283,19 @@ mod tests {
                     context: sample
                         .editing
                         .then(|| (board.about.clone(), board.path.clone())),
-                    on_top: true,
                     small: false,
                     size: None,
+                    user_size: None,
+                    resizing: false,
+                    unsaved: None,
+                    lift: None,
+                    frames: 0,
                     placed: false,
                     seen_raise: 0,
                     seen_card: None,
                     copied: None,
                     focus: false,
+                    opacity: 1.0,
                     pictures: None,
                 };
                 let window = Rect::from_min_size(pos2(0.0, 0.0), size_for(board, false));
@@ -1189,7 +1343,6 @@ mod tests {
             &Said {
                 mine: true,
                 text: "Sudah sembilan puluh persen.".into(),
-                translated: String::new(),
             },
             &theme,
             300.0,
@@ -1200,7 +1353,6 @@ mod tests {
             &Said {
                 mine: false,
                 text: "When is it done?".into(),
-                translated: String::new(),
             },
             &theme,
             300.0,

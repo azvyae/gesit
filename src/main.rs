@@ -41,11 +41,10 @@ pub(crate) use debug;
 
 mod actions;
 mod agent;
-mod browser_host;
+mod bubbles;
 mod calls;
-mod companion;
+mod clauses;
 mod config;
-mod connect;
 mod context;
 mod crisp;
 mod crossing;
@@ -60,15 +59,13 @@ mod edit;
 mod embed;
 mod frames;
 mod front;
-mod funasr;
 mod gui;
 mod hands;
-mod hardware;
 mod hearing;
 mod ipc;
 mod keys;
-mod large;
 mod live;
+mod llama;
 mod mcp;
 mod media;
 mod memory;
@@ -86,7 +83,6 @@ mod prepared;
 mod private;
 mod prompt;
 mod providers;
-mod qwen;
 #[cfg(any(not(target_os = "linux"), test))]
 mod resample;
 mod risk;
@@ -100,7 +96,6 @@ mod system_stt;
 mod tray;
 mod update;
 mod voice;
-mod wake;
 mod wishes;
 
 use std::io::{BufRead, IsTerminal, Read, Write};
@@ -109,7 +104,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use ipc::{ListenMode, Reply, Request, Want};
+use bubbles::Bubble;
+use ipc::{ListenMode, Reply, Request};
 use os::Quiet;
 use wishes::Control;
 
@@ -134,76 +130,59 @@ Usage:
   gesit listen [on|off]     turn voice input on or off (toggles without argument)
   gesit mode assistant|assist
                             what Gesit is there for. assistant: what you say
-                            gets done. assist: it follows the talk and helps in
-                            a panel that stays on top: what you can answer, what
-                            was just said in plain words, the code to write; the
-                            notes are written when the mode is left. (meeting
-                            and coding, the two modes it was before, mean assist)
+                            gets done. assist: it hears the talk and the
+                            computer's sound, shows it in a panel that stays on
+                            top and offers bubbles to click: a reply, the code,
+                            agree or disagree, the word you look for; the notes
+                            are written when the mode is left. (meeting and
+                            coding, the two modes it was before, mean assist)
   gesit assist [--read <path>] [<what it is about>]
                             turn Assist on and say what you need help with: a
                             few words, a file or a folder to read, or both
   gesit meeting on|off      the same as mode assist, and back
   gesit panel               open the panel, or bring it to the front
-  gesit tell <text>         as if typed into the panel: in Assist what you want
-                            to say or a question, else a request
-  gesit suggest [reply|plain|code]
-                            in Assist: what helps now, or only what I could
-                            answer, what was just said, the code to write
-  gesit captions on|off     show what the computer plays as text on the bar
-  gesit translate <language> | off
-                            show those captions in another language
+  gesit tell <text>         as if typed into the panel: in Assist a question
+                            about the talk, else a request
+  gesit suggest [reply|code|agree|disagree|neutral|ask|word]
+                            in Assist: as if that bubble was clicked (a reply
+                            when nothing is named)
   gesit hear on|off         listen to what the computer plays, or stop
   gesit stop                stop what it is doing right now
   gesit approve | deny      answer a pending risky action
   gesit status              show what Gesit is doing
   gesit daemon              run in the foreground (normally started for you)
   gesit quit                stop the daemon
-  gesit setup [--autostart | --no-autostart]
-              [--parakeet | --qwen | --qwen-1.7b | --fun-asr |
-               --vibevoice-asr | --qwen3-omni]
+  gesit setup [--autostart | --no-autostart] [--parakeet]
                             write a config, add Gesit to the application menu and
                             fetch the speech model; the flags turn starting at
-                            login on or off, or download a speech engine and put
-                            it to use: --parakeet (English, 450 MB, the one
-                            Gesit starts with), --qwen (Qwen3-ASR 0.6B, 1 GB),
-                            --qwen-1.7b (its larger model, 2.5 GB), --fun-asr
-                            (Fun-ASR, 31 languages, 1.3 GB); on a computer that
-                            can run them (`gesit doctor` says), --vibevoice-asr
-                            (VibeVoice-ASR 8.3B, 9 GB) or --qwen3-omni
-                            (Qwen3-Omni 30B-A3B, 20 GB), neither tried by Gesit
+                            login on or off, or download Parakeet (English,
+                            450 MB, the speech engine Gesit starts with) and put
+                            it to use
   gesit setup --pad         say what the game controller needs on this computer
-  gesit setup --router [name]
-                            download the model of the local router (experimental,
-                            off until router.kind = \"local\"): d1-omni-600M by
-                            Liquid AI, 410 MB, LFM Open License v1.0
-                            (https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/blob/main/LICENSE);
-                            on a computer that can run them, d1-omni-2b or
-                            d1-3b, by the same makers and licence, not tried by
-                            Gesit; without a name, the one in the settings
   gesit setup --embedder [name]
-                            download the embedder that matches the sound of what
-                            was said to the commands at hand (experimental, off
-                            until router.kind = \"embed\"): clap2-xxs, clap2-xs,
-                            clap2-small, clap2-medium (by LAION, with clap.cpp)
-                            or embeddinggemma-2 (by Google, with llama.cpp);
-                            without a name, the one in the settings
+                            download the embedder, which matches the sound of
+                            what was said to the commands at hand (Gesit also
+                            downloads it the first time it is needed):
+                            clap2-xxs, clap2-xs, clap2-small, clap2-medium (by
+                            LAION, with clap.cpp) or embeddinggemma-2 (by
+                            Google, with llama.cpp); without a name, the one in
+                            the settings
   gesit setup --mcp [app]   say how Gesit is registered in your AI app: claude,
-                            codex, opencode, antigravity, t3code, amp, herdr or
-                            other; without a name, in all of them. It only says
-                            it and changes nothing
-  gesit setup --browser chrome|chromium|edge|brave|firefox
-                            let that browser reach Gesit, and say how to load
-                            the browser companion
+                            codex, opencode, antigravity, amp or other; without
+                            a name, in all of them. It only says it and changes
+                            nothing
   gesit mcp                 the server such an app starts, to see and work this
                             computer through Gesit
   gesit screens [--reshare] list the screens Gesit can look at; --reshare has
                             the desktop ask again which ones to share
-  gesit memory              what Gesit remembers: how much about you, what this
-                            computer is, and the applications it has notes of
-  gesit memory show <app>   the notes of one application, and their file
+  gesit memory              what Gesit remembers: how many rows, and of what
+  gesit memory show <app>   the rows about one application
   gesit memory forget <app | words>
                             drop everything about an application of that name,
-                            or else every line with all of these words in it
+                            or else every row with all of these words in it
+  gesit memory clear        empty the memory (one backup is kept beside it),
+                            then find again what this computer is
+  gesit memory ground       find again what this computer is and how it is used
   gesit doctor              check that everything Gesit needs is here
   gesit update              look whether there is a newer Gesit, and newer
                             versions of the AI apps on this computer; it says
@@ -216,13 +195,13 @@ Usage:
                             does: which of the two acted, and when;
                             --detector level|neural and --smart-turn try the
                             two models of the voice settings on it
-  gesit route \"<text>\" [--app <title>] [--commands a,b,c]
-                            what the local router would do with something said,
-                            and how long it takes to decide; nothing is done
   gesit route --sound <file.wav> --commands a,b,c
-                            the same for the embedder of the settings, on a
+                            what the embedder of the settings would do with a
                             recording: the two nearest commands, how near, what
                             it would do and how long it took; nothing is done
+  gesit route \"<text>\" --commands a,b,c
+                            the same with words, with any embedder (CLAP2's
+                            limits for words are a first guess)
 ";
 
 /// What the command line asked for.
@@ -244,28 +223,21 @@ enum Command {
     },
     Setup {
         autostart: Option<bool>,
-        /// A speech engine to download and switch to.
-        engine: Option<stt::Download>,
+        /// Download Parakeet and listen with it.
+        parakeet: bool,
     },
     /// Says how to make the game controller possible.
     SetupPad,
-    /// Downloads the local router's model.
-    SetupRouter(Option<route::Decider>),
     /// Downloads an embedder, or the one in the settings.
     SetupEmbedder(Option<embed::Embedder>),
     /// Says how an AI app is told about `gesit mcp`.
     SetupMcp(Option<String>),
-    /// Connects a browser and says how the companion is loaded.
-    SetupBrowser(connect::Browser),
     /// The tools of Gesit for any AI app.
     Mcp,
-    /// What a browser starts for its companion.
-    BrowserHost,
-    /// Asks the local router about something said, and does nothing.
-    Route(route::RouteState),
-    /// Asks the embedder about a recording, and does nothing.
-    RouteSound {
-        file: String,
+    /// Asks the embedder about a recording, or about words, and does
+    /// nothing.
+    Route {
+        file: Option<String>,
         state: route::RouteState,
     },
     /// Says what the user wants help with, and turns Assist on.
@@ -309,9 +281,6 @@ enum Command {
 }
 
 fn parse_args(args: &[String]) -> Result<Command> {
-    if browser_host::started_by_browser(args) {
-        return Ok(Command::BrowserHost);
-    }
     let Some(command) = args.first() else {
         return Ok(Command::Help);
     };
@@ -347,12 +316,12 @@ fn parse_args(args: &[String]) -> Result<Command> {
         },
         "panel" => send(Request::Panel),
         "suggest" => {
-            let want = match rest.first().map(String::as_str) {
-                None => Want::Best,
-                Some("reply") => Want::Reply,
-                Some("plain") => Want::Plain,
-                Some("code") => Want::Code,
-                Some(other) => bail!("suggest takes reply, plain or code, not \"{other}\""),
+            let want = match rest.first() {
+                None => Bubble::Reply,
+                Some(word) => Bubble::named(word).with_context(|| {
+                    let names = Bubble::ALL.map(Bubble::key).join(", ");
+                    format!("suggest takes one of {names}, not \"{word}\"")
+                })?,
             };
             send(Request::Help { want })
         }
@@ -403,21 +372,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
         }),
         // By itself: it only says something and changes nothing.
         "setup" if rest == ["--pad"] => Ok(Command::SetupPad),
-        "setup" if rest.first().is_some_and(|flag| flag == "--router") => match rest {
-            [_] => Ok(Command::SetupRouter(None)),
-            [_, name] => match route::Decider::named(name) {
-                Some(decider) => Ok(Command::SetupRouter(Some(decider))),
-                None => {
-                    let known: Vec<&str> =
-                        route::Decider::ALL.iter().map(|one| one.name()).collect();
-                    bail!(
-                        "setup --router takes {} or nothing, not \"{name}\"",
-                        known.join(", ")
-                    )
-                }
-            },
-            _ => bail!("setup --router takes one name at most"),
-        },
+
         "setup" if rest.first().is_some_and(|flag| flag == "--embedder") => match rest {
             [_] => Ok(Command::SetupEmbedder(None)),
             [_, name] => Ok(Command::SetupEmbedder(Some(embed::Embedder::named(name)?))),
@@ -427,12 +382,7 @@ fn parse_args(args: &[String]) -> Result<Command> {
             let name = rest[1..].join(" ");
             Ok(Command::SetupMcp((!name.is_empty()).then_some(name)))
         }
-        "setup" if rest.first().is_some_and(|flag| flag == "--browser") => match rest {
-            [_, browser] => Ok(Command::SetupBrowser(connect::Browser::named(browser)?)),
-            _ => bail!("setup --browser takes chrome, chromium, edge, brave or firefox"),
-        },
         "mcp" => Ok(Command::Mcp),
-        "browser-host" => Ok(Command::BrowserHost),
         "route" => {
             let mut state = route::RouteState::default();
             let (mut words, mut sound) = (Vec::new(), None);
@@ -461,41 +411,30 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 }
             }
             state.transcript = words.join(" ");
-            if let Some(file) = sound {
-                if state.commands.is_empty() {
-                    bail!(
-                        "route --sound needs the commands, e.g. --commands \"new tab,close tab\""
-                    );
-                }
-                return Ok(Command::RouteSound { file, state });
+            if sound.is_none() && state.transcript.trim().is_empty() {
+                bail!("route what? e.g. gesit route --sound clip.wav --commands left,right");
             }
-            if state.transcript.trim().is_empty() {
-                bail!("route what? e.g. gesit route \"go left\" --commands left,right");
+            if state.commands.is_empty() {
+                bail!("route needs the commands, e.g. --commands \"new tab,close tab\"");
             }
-            Ok(Command::Route(state))
+            Ok(Command::Route { file: sound, state })
         }
         "setup" => {
-            let (mut autostart, mut engine) = (None, None);
+            let (mut autostart, mut parakeet) = (None, false);
             for flag in rest {
                 match flag.as_str() {
                     "--autostart" => autostart = Some(true),
                     "--no-autostart" => autostart = Some(false),
-                    "--parakeet" => engine = Some(stt::Download::Parakeet),
-                    "--qwen" => engine = Some(stt::Download::Qwen(config::QwenSize::Small)),
-                    "--qwen-1.7b" => engine = Some(stt::Download::Qwen(config::QwenSize::Large)),
-                    "--fun-asr" => engine = Some(stt::Download::FunAsr),
-                    "--vibevoice-asr" => {
-                        engine = Some(stt::Download::Large(config::LargeAsr::VibeVoice))
-                    }
-                    "--qwen3-omni" => {
-                        engine = Some(stt::Download::Large(config::LargeAsr::QwenOmni))
-                    }
+                    "--parakeet" => parakeet = true,
                     other => bail!(
-                        "setup takes --autostart, --no-autostart, --parakeet, --qwen, --qwen-1.7b, --fun-asr, --vibevoice-asr or --qwen3-omni, or --pad, --router, --embedder, --mcp or --browser by itself, not \"{other}\""
+                        "setup takes --autostart, --no-autostart or --parakeet, or --pad, --embedder or --mcp by itself, not \"{other}\""
                     ),
                 }
             }
-            Ok(Command::Setup { autostart, engine })
+            Ok(Command::Setup {
+                autostart,
+                parakeet,
+            })
         }
         "cloud" => Ok(Command::CloudEnded),
         "doctor" => Ok(Command::Doctor),
@@ -505,7 +444,11 @@ fn parse_args(args: &[String]) -> Result<Command> {
                 None => memory::Wanted::List,
                 Some("show") if !what.is_empty() => memory::Wanted::Show(what),
                 Some("forget") if !what.is_empty() => memory::Wanted::Forget(what),
-                _ => bail!("memory takes nothing, show <app> or forget <app or words>"),
+                Some("clear") if what.is_empty() => memory::Wanted::Clear,
+                Some("ground") if what.is_empty() => memory::Wanted::Ground,
+                _ => bail!(
+                    "memory takes nothing, show <app>, forget <app or words>, clear or ground"
+                ),
             }))
         }
         "update" if rest.is_empty() => Ok(Command::Update),
@@ -568,28 +511,17 @@ fn parse_args(args: &[String]) -> Result<Command> {
             };
             send(Request::Listen { mode })
         }
-        "captions" | "hear" | "meeting" => {
+        "hear" | "meeting" => {
             let on = match rest.first().map(String::as_str) {
                 Some("on" | "start") => true,
                 Some("off" | "stop") => false,
                 _ => bail!("{command} takes on or off"),
             };
             let control = match command.as_str() {
-                "captions" => Control::Captions(on),
                 "hear" => Control::HearComputer(on),
                 _ => Control::Meeting(on),
             };
             send(Request::Hear { control })
-        }
-        "translate" => {
-            let language = match rest.join(" ").trim() {
-                "" => bail!("translate takes a language, such as English, or off"),
-                "off" | "stop" | "none" => String::new(),
-                language => language.to_string(),
-            };
-            send(Request::Hear {
-                control: Control::Translate(language),
-            })
         }
         "ask" => {
             let (mut files, mut words) = (Vec::new(), Vec::new());
@@ -668,7 +600,6 @@ fn transcribe(
 
     let config = config::Config::load()?;
     let router = config.router.clone();
-    let fast = config.voice.pace == config::Pace::Fast;
     let mut voice = config.voice;
     voice.detector = detector.unwrap_or(voice.detector);
     voice.smart_turn |= smart_turn;
@@ -680,10 +611,9 @@ fn transcribe(
     if let Some(words) = words {
         return live_words(&voice, &samples, words, sound.then_some(&router));
     }
+    // Gesit always listens the quick way.
     let mut vad = Vad::new(&voice);
-    if fast {
-        vad.set_manner(voice::Manner::Fast);
-    }
+    vad.set_manner(voice::Manner::Fast);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -1052,26 +982,22 @@ fn run(command: Command) -> Result<ExitCode> {
     match command {
         Command::Help => print!("{USAGE}"),
         Command::Version => println!("gesit {}", env!("CARGO_PKG_VERSION")),
-        Command::Setup { autostart, engine } => {
-            // A larger model this computer cannot run is refused before
-            // anything is written.
-            if let Some(engine) = engine {
-                setup::may_fetch(engine)?;
-            }
+        Command::Setup {
+            autostart,
+            parakeet,
+        } => {
             setup::setup(autostart)?;
-            if let Some(engine) = engine {
-                setup::fetch_engine(engine)?;
+            if parakeet {
+                setup::fetch_parakeet()?;
             }
         }
         Command::SetupPad => println!("{}", setup::pad_steps()),
-        Command::SetupRouter(wanted) => setup::fetch_router(wanted)?,
         Command::SetupEmbedder(embedder) => setup::fetch_embedder(embedder)?,
-        Command::SetupMcp(app) => println!("{}", connect::mcp_steps(app.as_deref())?),
-        Command::SetupBrowser(browser) => println!("{}", connect::set_up_browser(browser)?),
+        Command::SetupMcp(app) => println!("{}", mcp::steps(app.as_deref())),
         Command::Mcp => mcp::serve()?,
-        Command::BrowserHost => browser_host::serve()?,
-        Command::Route(state) => route::command(&state)?,
-        Command::RouteSound { file, state } => embed::command(std::path::Path::new(&file), state)?,
+        Command::Route { file, state } => {
+            embed::command(file.as_deref().map(std::path::Path::new), state)?
+        }
         Command::CloudEnded => println!("Gesit Cloud has ended: Gesit is free, with your own AI."),
         Command::Launch { background } => launch(background)?,
         Command::Settings { pictures } => {
@@ -1264,7 +1190,14 @@ mod tests {
             wanted("memory forget Kdenlive"),
             Ok(Command::Memory(Wanted::Forget("Kdenlive".into())))
         );
-        for wrong in ["memory show", "memory forget", "memory drop x"] {
+        assert_eq!(wanted("memory clear"), Ok(Command::Memory(Wanted::Clear)));
+        assert_eq!(wanted("memory ground"), Ok(Command::Memory(Wanted::Ground)));
+        for wrong in [
+            "memory show",
+            "memory forget",
+            "memory drop x",
+            "memory clear all",
+        ] {
             assert_eq!(wanted(wrong), Err(()), "{wrong}");
         }
     }
@@ -1295,56 +1228,41 @@ mod tests {
             parse_args(&args("setup")).unwrap(),
             Command::Setup {
                 autostart: None,
-                engine: None
+                parakeet: false
             }
         );
         assert_eq!(
             parse_args(&args("setup --autostart")).unwrap(),
             Command::Setup {
                 autostart: Some(true),
-                engine: None
+                parakeet: false
             }
         );
         assert_eq!(
-            parse_args(&args("setup --no-autostart --qwen")).unwrap(),
+            parse_args(&args("setup --no-autostart --parakeet")).unwrap(),
             Command::Setup {
                 autostart: Some(false),
-                engine: Some(stt::Download::Qwen(config::QwenSize::Small))
+                parakeet: true
             }
         );
-        assert_eq!(
-            parse_args(&args("setup --qwen-1.7b")).unwrap(),
-            Command::Setup {
-                autostart: None,
-                engine: Some(stt::Download::Qwen(config::QwenSize::Large))
-            }
-        );
-        for wanted in [
-            stt::Download::Parakeet,
-            stt::Download::FunAsr,
-            stt::Download::Large(config::LargeAsr::VibeVoice),
-            stt::Download::Large(config::LargeAsr::QwenOmni),
+        // The engines and decision models Gesit no longer has.
+        for gone in [
+            "--qwen",
+            "--qwen-1.7b",
+            "--fun-asr",
+            "--vibevoice-asr",
+            "--qwen3-omni",
+            "--router",
+            "--router d1-3b",
         ] {
-            assert_eq!(
-                parse_args(&args(&format!("setup {}", wanted.flag()))).unwrap(),
-                Command::Setup {
-                    autostart: None,
-                    engine: Some(wanted)
-                }
+            assert!(
+                parse_args(&args(&format!("setup {gone}"))).is_err(),
+                "{gone}"
             );
         }
         assert!(parse_args(&args("setup --everything")).is_err());
         assert_eq!(parse_args(&args("setup --pad")).unwrap(), Command::SetupPad);
-        assert!(parse_args(&args("setup --pad --qwen")).is_err());
-        assert_eq!(
-            parse_args(&args("setup --router")).unwrap(),
-            Command::SetupRouter(None)
-        );
-        assert_eq!(
-            parse_args(&args("setup --router d1-3b")).unwrap(),
-            Command::SetupRouter(Some(route::Decider::D1x3b))
-        );
-        assert!(parse_args(&args("setup --router d1-27b")).is_err());
+        assert!(parse_args(&args("setup --pad --parakeet")).is_err());
         assert_eq!(
             parse_args(&args("setup --embedder")).unwrap(),
             Command::SetupEmbedder(None)
@@ -1357,7 +1275,7 @@ mod tests {
     }
 
     #[test]
-    fn ai_apps_and_browsers_are_connected_by_name() {
+    fn ai_apps_are_told_about_by_name() {
         assert_eq!(
             parse_args(&args("setup --mcp")).unwrap(),
             Command::SetupMcp(None)
@@ -1366,41 +1284,35 @@ mod tests {
             parse_args(&args("setup --mcp claude code")).unwrap(),
             Command::SetupMcp(Some("claude code".into()))
         );
-        assert_eq!(
-            parse_args(&args("setup --browser firefox")).unwrap(),
-            Command::SetupBrowser(connect::Browser::Firefox)
-        );
-        assert!(parse_args(&args("setup --browser")).is_err());
-        assert!(parse_args(&args("setup --browser lynx")).is_err());
         assert_eq!(parse_args(&args("mcp")).unwrap(), Command::Mcp);
-        assert_eq!(
-            parse_args(&args("browser-host")).unwrap(),
-            Command::BrowserHost
-        );
-        assert_eq!(
-            parse_args(&args("chrome-extension://abc/")).unwrap(),
-            Command::BrowserHost
-        );
+        // The browser companion is gone: what an old browser setup starts is
+        // refused, never taken for a request.
+        assert!(parse_args(&args("chrome-extension://abc/")).is_err());
+        assert!(parse_args(&args("browser-host")).is_err());
     }
 
     #[test]
-    fn the_router_is_tried_on_what_is_written_after_it() {
+    fn the_embedder_is_tried_on_what_is_written_after_it() {
         assert_eq!(
             parse_args(&args("route go left --app 2048 --commands left,right,")).unwrap(),
-            Command::Route(route::RouteState {
-                transcript: "go left".into(),
-                app: Some("2048".into()),
-                commands: vec!["left".into(), "right".into()],
-                ..route::RouteState::default()
-            })
+            Command::Route {
+                file: None,
+                state: route::RouteState {
+                    transcript: "go left".into(),
+                    app: Some("2048".into()),
+                    commands: vec!["left".into(), "right".into()],
+                    ..route::RouteState::default()
+                }
+            }
         );
         assert!(parse_args(&args("route")).is_err());
+        assert!(parse_args(&args("route go left")).is_err());
         assert!(parse_args(&args("route --app")).is_err());
         assert!(parse_args(&args("route left --loud")).is_err());
         assert_eq!(
             parse_args(&args("route --sound a.wav --commands new,close")).unwrap(),
-            Command::RouteSound {
-                file: "a.wav".into(),
+            Command::Route {
+                file: Some("a.wav".into()),
                 state: route::RouteState {
                     commands: vec!["new".into(), "close".into()],
                     ..route::RouteState::default()
@@ -1527,7 +1439,7 @@ mod tests {
     }
 
     #[test]
-    fn meetings_captions_and_translation_are_one_command_each() {
+    fn meetings_and_the_computers_sound_are_one_command_each() {
         let hear = |line: &str| match parse_args(&args(line)) {
             Ok(Command::Send {
                 request: Request::Hear { control },
@@ -1559,17 +1471,20 @@ mod tests {
         assert_eq!(hear("mode"), None);
         assert_eq!(hear("mode party"), None);
         assert_eq!(hear("meeting stop"), Some(Control::Meeting(false)));
-        assert_eq!(hear("captions on"), Some(Control::Captions(true)));
         assert_eq!(hear("hear off"), Some(Control::HearComputer(false)));
-        assert_eq!(
-            hear("translate Bahasa Indonesia"),
-            Some(Control::Translate("Bahasa Indonesia".into()))
-        );
-        assert_eq!(
-            hear("translate off"),
-            Some(Control::Translate(String::new()))
-        );
         assert_eq!(hear("meeting"), None);
-        assert_eq!(hear("translate"), None);
+        // Captions and their translation are gone.
+        assert!(parse_args(&args("captions on")).is_err());
+        assert!(parse_args(&args("translate English")).is_err());
+        let help = |line: &str| match parse_args(&args(line)) {
+            Ok(Command::Send {
+                request: Request::Help { want },
+                ..
+            }) => Some(want),
+            _ => None,
+        };
+        assert_eq!(help("suggest"), Some(Bubble::Reply));
+        assert_eq!(help("suggest word"), Some(Bubble::Word));
+        assert_eq!(help("suggest disagree"), Some(Bubble::Disagree));
     }
 }

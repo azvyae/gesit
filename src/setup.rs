@@ -4,12 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
 use crate::config::{self, Config, Engine, ProviderConfig};
 use crate::edit::{self, Change};
-use crate::stt::{self, Download};
-use crate::{embed, route, system_stt};
+use crate::stt;
+use crate::{embed, parakeet, system_stt};
 
 /// The application icon, written out by `gesit setup`. Linux only: the
 /// other systems want their own picture formats, which Gesit has none of
@@ -175,7 +175,7 @@ pub fn found_provider() -> &'static str {
 pub const CLOUD_ENDED: &str = "Gesit Cloud has ended. Gesit goes on with your own AI.";
 
 /// Writes down what [`Config::parse`] made of a file that used Gesit Cloud,
-/// so that it is said once: its router off, and the user's own provider
+/// so that it is said once: the embedder in place of its router, and the user's own provider
 /// where Gesit Cloud was the AI. Its other keys are left; `gesit doctor`
 /// says they can go. None when nothing had to change; otherwise what to tell
 /// the user.
@@ -202,9 +202,6 @@ fn settle_ended_in(path: &Path, config: &Config) -> Result<Option<String>> {
     if let Some(provider) = &ended.provider {
         changes.push((vec!["provider"], Change::Text(provider.clone())));
     }
-    if ended.quick {
-        changes.push((vec!["quick_provider"], Change::Remove));
-    }
     if ended.router {
         changes.push((vec!["router", "kind"], Change::Remove));
     }
@@ -215,7 +212,7 @@ fn settle_ended_in(path: &Path, config: &Config) -> Result<Option<String>> {
     edit::save_to(path, &changes)?;
     Ok(Some(match &ended.provider {
         Some(provider) => format!(
-            "{CLOUD_ENDED} It is \u{201c}{provider}\u{201d} now, on the Model page of the settings."
+            "{CLOUD_ENDED} It is \u{201c}{provider}\u{201d} now, on the Models page of the settings."
         ),
         None => CLOUD_ENDED.to_string(),
     }))
@@ -599,14 +596,15 @@ pub fn ensure_config() -> Result<Option<&'static str>> {
     Ok(Some(provider))
 }
 
-/// Downloads an engine and the server that runs it, saying how much that is
+/// Downloads Parakeet and the server that runs it, saying how much that is
 /// first and how far it has come. With `gpu` the server is the build for the
-/// graphics card.
-fn download(wanted: Download, gpu: bool) -> Result<()> {
+/// graphics card, which runs on the processor too.
+fn download(gpu: bool) -> Result<()> {
+    let model = &parakeet::MODEL;
     println!(
         "Downloading {} ({} MB), once...",
-        wanted.title(),
-        wanted.missing_bytes(gpu) / 1_000_000
+        model.name,
+        model.missing_bytes(gpu).div_ceil(1_000_000)
     );
     let http = crate::providers::http_client()?;
     let mut last = 0;
@@ -620,136 +618,72 @@ fn download(wanted: Download, gpu: bool) -> Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(wanted.install(&http, gpu, report))
+        .block_on(model.install(&http, gpu, report))
 }
 
-/// Refuses a larger model this computer cannot run, with the reason.
-pub fn may_fetch(wanted: Download) -> Result<()> {
-    match wanted.fits(crate::hardware::Machine::here()) {
-        crate::hardware::Fit::Yes => Ok(()),
-        crate::hardware::Fit::No(why) => {
-            bail!("{why} Gesit offers it only on a computer that can run it.")
+/// Downloads Parakeet and its server for the graphics card, or else for the
+/// processor.
+fn download_parakeet() -> Result<()> {
+    if let Err(e) = download(true) {
+        if parakeet::MODEL.ready(false) {
+            println!(
+                "The build for the graphics card was not fetched ({e:#}): Parakeet runs on the processor."
+            );
+            return Ok(());
         }
-    }
-}
-
-/// Downloads an engine where it is not here yet, and makes it the speech
-/// engine.
-pub fn fetch_engine(wanted: Download) -> Result<()> {
-    may_fetch(wanted)?;
-    let gpu = Config::load()?.voice.gpu;
-    let name = wanted.title();
-    if let Download::Large(model) = wanted {
-        println!("{name}, {}:", crate::large::licence(model));
-        println!("  {}", crate::large::licence_url(model));
-        println!("  {}", crate::large::note(model));
-    }
-    if wanted.ready(gpu) {
-        println!("{name} is already here.");
-    } else {
-        download(wanted, gpu)?;
-    }
-    let config = edit::save(&wanted.choice())?;
-    println!("Speech to text: {name}, on this computer. Quit Gesit and open it again to use it.");
-    if let Some(gap) = wanted.gap(&config.voice.languages()) {
-        println!("{gap}");
-    }
-    if let Download::Large(_) = wanted
-        && !config.voice.gpu
-    {
         println!(
-            "It is meant for the graphics card: turn that on in the settings, under Voice, or write gpu = true under [voice]."
+            "The build for the graphics card was not fetched ({e:#}); trying the processor's."
         );
+        download(false)?;
     }
     Ok(())
 }
 
-/// Downloads a decision model for the local router, the one in the settings
-/// where none is named, and the server that runs it. Turns nothing on: that
-/// is a line in the config. A larger one this computer cannot run is refused.
-pub fn fetch_router(wanted: Option<route::Decider>) -> Result<()> {
-    let config = Config::load()?;
-    let decider = match wanted {
-        Some(decider) => decider,
-        None => {
-            if let Some(why) = &config.unfit.router {
-                bail!("{why} Gesit offers it only on a computer that can run it.");
-            }
-            match route::Decider::named(&config.router.model) {
-                Some(decider) => decider,
-                None => bail!(
-                    "router.model is a file of your own ({}): there is nothing to download",
-                    config.router.model
-                ),
-            }
-        }
-    };
-    if let crate::hardware::Fit::No(why) = decider.fits(crate::hardware::Machine::here()) {
-        bail!("{why} Gesit offers it only on a computer that can run it.");
-    }
-    let gpu = config.router.gpu;
-    let title = decider.title();
-    println!("{title}, under the {}:", route::LICENCE);
-    println!("  {}", decider.licence_url());
-    println!("  {}", route::LICENCE_LIMIT);
-    if decider.is_large() {
-        println!("  {}", decider.note());
-    }
-    let bytes = route::missing_bytes(decider, gpu);
-    if bytes == 0 {
-        println!("{title} is already here.");
+/// `gesit setup --parakeet`: downloads Parakeet where it is not here yet,
+/// and makes it the speech engine.
+pub fn fetch_parakeet() -> Result<()> {
+    let name = parakeet::MODEL.name;
+    if parakeet::MODEL.ready(true) {
+        println!("{name} is already here.");
     } else {
-        println!("Downloading {title} ({} MB), once...", bytes / 1_000_000);
-        let http = crate::providers::http_client()?;
-        let mut last = 0;
-        let report = |done: u64, total: u64| {
-            let tenth = (done * 10).checked_div(total).unwrap_or(0);
-            if tenth > last {
-                last = tenth;
-                println!("  {}%", tenth * 10);
-            }
-        };
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(route::install(&http, decider, gpu, report))?;
+        download_parakeet()?;
     }
-    let name = decider.name();
-    let also = if config.router.model.trim().eq_ignore_ascii_case(name) {
-        String::new()
-    } else {
-        format!(" and model = \"{name}\"")
-    };
-    println!(
-        "Try it with `gesit route \"go left\" --commands left,right`. To use it, choose it under Decision model on the Model page of the settings, or write kind = \"local\"{also} under [router] in {} and open Gesit again.",
-        config::config_path().display()
-    );
+    edit::save(&[(
+        &["voice", "engine"],
+        Change::Text(config::Engine::Parakeet.key().into()),
+    )])?;
+    println!("Speech to text: {name}, on this computer. Quit Gesit and open it again to use it.");
     Ok(())
 }
 
 /// `gesit setup --embedder`: downloads an embedder, the one in the
-/// settings where none is named, and what runs it. Turns nothing on.
+/// settings where none is named, and what runs it. Gesit downloads the one
+/// in the settings by itself the first time it is needed; this is for doing
+/// that beforehand, or for trying another with `gesit route`.
 pub fn fetch_embedder(wanted: Option<embed::Embedder>) -> Result<()> {
     let router = Config::load()?.router;
     let embedder = match wanted {
         Some(embedder) => embedder,
         None => embed::Embedder::named(&router.embedder)?,
     };
-    let gpu = router.gpu;
     let title = embedder.title();
     println!("{title}, {}:", embedder.licence());
     println!("  {}", embedder.licence_url());
     let runner = if embedder.is_clap() {
         embed::RUNNER_TITLE
     } else {
-        "llama.cpp's server, the one Qwen3-ASR uses"
+        "llama.cpp's server"
     };
     println!("  run by {runner}");
-    let bytes = embed::missing_bytes(embedder, gpu);
+    // The build for the graphics card, which runs on the processor too.
+    let bytes = embed::missing_bytes(embedder, true);
     if bytes == 0 {
         println!("{title} is already here.");
     } else {
-        println!("Downloading {title} ({} MB), once...", bytes / 1_000_000);
+        println!(
+            "Downloading {title} ({} MB), once...",
+            bytes.div_ceil(1_000_000)
+        );
         let http = crate::providers::http_client()?;
         let mut last = 0;
         let report = |done: u64, total: u64| {
@@ -762,51 +696,46 @@ pub fn fetch_embedder(wanted: Option<embed::Embedder>) -> Result<()> {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(embed::install(&http, embedder, gpu, report))?;
+            .block_on(embed::install(&http, embedder, true, report))?;
     }
     let name = embedder.name();
     let also = if router.embedder.trim().eq_ignore_ascii_case(name) {
         String::new()
     } else {
-        format!(" and embedder = \"{name}\"")
+        format!(
+            " To use it, choose it on the Models page of the settings, or write embedder = \"{name}\" under [router] in {} and open Gesit again.",
+            config::config_path().display()
+        )
     };
     println!(
-        "Try it with `gesit route --sound <file.wav> --commands \"new tab,close tab\"`. To use it, choose \"By sound, on this computer\" under Decision model on the Model page of the settings, or write kind = \"embed\"{also} under [router] in {} and open Gesit again.",
-        config::config_path().display()
+        "Try it with `gesit route --sound <file.wav> --commands \"new tab,close tab\"`.{also}"
     );
     Ok(())
 }
 
-/// Fetches the speech engine Gesit starts with now, so the first launch
-/// starts listening at once. Not fatal: Gesit fetches it itself the first
-/// time it listens. Another engine in the config is larger and waits for the
-/// user to ask for it.
+/// Fetches Parakeet now, so the first launch starts listening at once. Not
+/// fatal: Gesit fetches it itself the first time it listens.
 fn fetch_speech_model(config: &Config) {
     let voice = &config.voice;
     if let Some(was) = voice.retired() {
-        println!("{}", stt::retired_note(voice, was));
+        println!("{}", stt::retired_note(was));
     }
     let label = stt::engine_label(voice);
-    let Some(wanted) = Download::of(voice) else {
+    let model = &parakeet::MODEL;
+    if voice.engine() != config::Engine::Parakeet || model.ready(true) {
         println!("Speech to text: {label}");
-        return;
-    };
-    let name = wanted.title();
-    if wanted.ready(false) {
-        println!("Speech to text: {label}");
-    } else if !wanted.available(false) {
+    } else if !model.available(false) {
         println!(
-            "Speech to text: {name} has no ready-made program for this computer; choose another speech engine in the settings window"
+            "Speech to text: {} has no ready-made program for this computer.",
+            model.name
         );
-    } else if wanted != Download::Parakeet {
+    } else if let Err(e) = download_parakeet() {
         println!(
-            "Speech to text: {name} is not downloaded yet. Run `gesit setup {}`, or use the settings window.",
-            wanted.flag()
+            "{} not fetched ({e:#}). Gesit fetches it the first time it listens.",
+            model.name
         );
-    } else if let Err(e) = download(wanted, voice.gpu) {
-        println!("{name} not fetched ({e:#}). Gesit fetches it the first time it listens.");
     } else {
-        println!("Speech to text: {}", stt::engine_label(voice));
+        println!("Speech to text: {label}");
     }
 }
 
@@ -1012,69 +941,39 @@ pub fn provider_check(config: &Config) -> Check {
     }
 }
 
-/// Says so when the graphics card is asked for and the engine in use has
-/// no way to it. Nothing stops working: the processor does the work.
-fn gpu_check(config: &Config) -> Option<Check> {
-    let voice = &config.voice;
-    (voice.gpu && Download::of(voice).is_some()).then(|| {
-        check(
-            stt::gpu_in_reach(voice),
-            false,
-            "voice: speech to text on the graphics card",
-            "download its build for the graphics card in the settings window, under Voice",
-        )
-    })
-}
-
-/// Says so when the engine in use does not understand a language the user
-/// speaks.
-fn language_check(config: &Config) -> Option<Check> {
-    let voice = &config.voice;
-    let wanted = Download::of(voice)?;
-    let gap = wanted.gap(&voice.languages())?;
-    Some(check(
-        false,
-        false,
-        &format!("voice: {} knows the languages you speak", wanted.title()),
-        &format!("{gap} Choose another speech engine in the settings window, under Voice"),
-    ))
-}
-
 fn voice_check(config: &Config) -> Check {
     let voice = &config.voice;
-    let Some(wanted) = Download::of(voice) else {
-        return match voice.engine() {
-            Engine::System => check(
-                system_stt::OFFERED,
-                false,
-                &format!("voice: {}", system_stt::TITLE),
-                "there is none on this system: choose another speech engine in the settings window, under Voice",
-            ),
-            _ => check(true, false, "voice: a speech server is set", ""),
-        };
-    };
-    let title = format!("voice: {}", wanted.title());
-    if !wanted.ready(false) && !wanted.available(false) {
+    if voice.engine() == Engine::System {
+        return check(
+            system_stt::OFFERED,
+            false,
+            &format!("voice: {}", system_stt::TITLE),
+            "there is none on this system: choose Parakeet in the settings window, under Voice",
+        );
+    }
+    let model = &parakeet::MODEL;
+    let title = format!("voice: {}", model.name);
+    if !model.ready(false) && !model.available(false) {
         return check(
             false,
             false,
             &title,
-            "it has no ready-made program for this computer: choose another speech engine in the settings window, under Voice",
+            "it has no ready-made program for this computer",
         );
     }
-    let later = if wanted == Download::Parakeet {
-        " (Gesit also fetches it the first time it listens)"
-    } else {
-        ""
-    };
+    if model.ready(false) && !model.ready(true) {
+        return check(
+            false,
+            false,
+            &format!("{title}, with its build for the graphics card"),
+            "Gesit fetches it the next time it listens; until then the processor works",
+        );
+    }
     check(
-        wanted.ready(false),
+        model.ready(false),
         false,
         &title,
-        &format!(
-            "download it in the settings window, under Voice, or run `gesit setup {}`{later}",
-            wanted.flag()
-        ),
+        "run `gesit setup --parakeet` (Gesit also fetches it the first time it listens)",
     )
 }
 
@@ -1115,89 +1014,24 @@ fn ended_note(config: &Config) -> Option<Check> {
     })
 }
 
-/// What this computer is, and which larger models it is offered. None of
-/// them has been tried by Gesit.
-fn machine_note(machine: &crate::hardware::Machine) -> Check {
-    let speech = crate::large::fitting(machine)
-        .into_iter()
-        .map(crate::large::title);
-    let deciders = route::Decider::ALL
-        .into_iter()
-        .filter(|one| one.is_large() && one.fits(machine).yes())
-        .map(route::Decider::title);
-    let larger: Vec<&str> = speech.chain(deciders).collect();
-    let what = if larger.is_empty() {
-        format!(
-            "this computer: {}; no larger models for it (they need an NVIDIA graphics card with 4 GB of memory or more, or a Mac with an M3 chip or newer)",
-            machine.summary()
-        )
-    } else {
-        format!(
-            "this computer: {}; larger models it can run: {} (not tried by Gesit yet)",
-            machine.summary(),
-            larger.join(", ")
-        )
-    };
-    check(true, false, &what, "")
-}
-
-/// A larger model the settings name that this computer cannot run: the
-/// default of its kind is used instead.
-fn unfit_notes(config: &Config) -> Vec<Check> {
-    let unfit = &config.unfit;
-    let voice = unfit.voice.as_ref().map(|why| {
-        check(
-            false,
-            false,
-            "voice: the speech model in the settings runs on this computer",
-            &format!("{why} Parakeet listens instead; choose another engine in the settings window, under Voice"),
-        )
-    });
-    let router = unfit
-        .router
-        .as_ref()
-        .filter(|_| config.router.kind == config::RouterKind::Local)
-        .map(|why| {
-            check(
-                false,
-                false,
-                "local router: the decision model in the settings runs on this computer",
-                &format!("{why} d1-omni-600M decides instead"),
-            )
-        });
-    voice.into_iter().chain(router).collect()
-}
-
-/// Whether what decides before the model can run, where it is asked for.
+/// Whether the embedder, Gesit's decision step, is here. Until it is,
+/// everything said goes to the user's AI.
 fn router_check(config: &Config) -> Option<Check> {
-    let router = &config.router;
-    if router.kind == config::RouterKind::Embed {
-        let Ok(embedder) = embed::Embedder::named(&router.embedder) else {
-            return None;
-        };
-        let (model, runner) = (embed::has_model(embedder), embed::has_runner(embedder));
-        let here = |yes: bool| if yes { "here" } else { "not here" };
-        let what = format!(
-            "decision by sound (experimental): {}, model {}, runner {}",
-            embedder.title(),
-            here(model),
-            here(runner)
-        );
-        return Some(check(
-            model && runner,
-            false,
-            &what,
-            "download it on the Model page of the settings or with `gesit setup --embedder`",
-        ));
-    }
-    (router.kind == config::RouterKind::Local).then(|| {
-        check(
-            route::ready(router),
-            false,
-            "local router (experimental)",
-            "download its model on the Model page of the settings or with `gesit setup --router`, or write the path of a .gguf file as router.model",
-        )
-    })
+    let embedder = embed::Embedder::named(&config.router.embedder).ok()?;
+    let (model, runner) = (embed::has_model(embedder), embed::has_runner(embedder));
+    let here = |yes: bool| if yes { "here" } else { "not here" };
+    let what = format!(
+        "decision by sound: {}, model {}, runner {}",
+        embedder.title(),
+        here(model),
+        here(runner)
+    );
+    Some(check(
+        model && runner,
+        false,
+        &what,
+        "Gesit fetches it the first time it is needed, or run `gesit setup --embedder`; until then your AI decides",
+    ))
 }
 
 /// The tools a Linux desktop has to have for Gesit to see, hear and act.
@@ -1309,16 +1143,12 @@ pub fn checks() -> Vec<Check> {
             checks.push(check(true, true, "config is valid", ""));
             checks.push(provider_check(config));
             checks.push(voice_check(config));
-            checks.extend(language_check(config));
-            checks.extend(gpu_check(config));
             checks.extend(old_models_note());
             checks.extend(router_check(config));
             checks.extend(ended_note(config));
-            checks.extend(unfit_notes(config));
         }
         Err(e) => checks.push(check(false, true, "config is valid", &format!("{e:#}"))),
     }
-    checks.push(machine_note(crate::hardware::Machine::here()));
     system_checks(&mut checks);
     checks.push(check(
         in_menu(),
@@ -1354,20 +1184,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn doctor_warns_about_a_language_the_engine_lacks() {
-        let with = |voice: &str| {
-            let text = format!(
-                "provider = \"p\"\n[providers.p]\nkind = \"claude-code\"\n[voice]\n{voice}"
-            );
-            language_check(&Config::parse(&text).unwrap())
-        };
-        let lacking = with("engine = \"parakeet\"\nlanguage = \"en,id\"").unwrap();
-        // A warning: the engine still runs.
-        assert!(!lacking.ok && !lacking.required);
-        assert!(lacking.hint.contains("Indonesian"), "{}", lacking.hint);
-        assert_eq!(with("engine = \"parakeet\"\nlanguage = \"en\""), None);
-        assert_eq!(with("engine = \"fun-asr\"\nlanguage = \"en,id\""), None);
-        assert_eq!(with("engine = \"system\"\nlanguage = \"id\""), None);
+    fn doctor_names_the_embedder_of_the_settings() {
+        let config = Config::parse(config::EXAMPLE).unwrap();
+        let said = router_check(&config).unwrap();
+        assert!(said.what.contains("CLAP2 XS"), "{}", said.what);
+        assert!(!said.required);
     }
 
     #[test]
@@ -1384,7 +1205,6 @@ mod tests {
         let now = std::fs::read_to_string(&file).unwrap();
         let after = Config::parse(&now).unwrap();
         assert_eq!(after.provider, "own");
-        assert_eq!(after.router.kind, crate::config::RouterKind::Off);
         assert!(!after.ended.changed(), "it is not told again");
         assert_eq!(settle_ended_in(&file, &after).unwrap(), None);
         // What is left only gets a line in `gesit doctor`.

@@ -160,17 +160,15 @@ mod tests {
             "nothing is done twice"
         );
 
-        for route in [Route::Write, Route::Think, Route::Ignore] {
-            let go = Step::Go(route.clone(), WORDS.into());
-            both.heard(2, None, asking());
-            assert_eq!(both.decided(2, Some(route.clone())), Step::Wait);
-            assert!(!both.needs_no_words(2));
-            assert_eq!(both.words(2, WORDS.into()), go);
-            // The other way round it is the decision that is waited for.
-            both.heard(3, None, asking());
-            assert_eq!(both.words(3, WORDS.into()), Step::Wait);
-            assert_eq!(both.decided(3, Some(route)), go);
-        }
+        let go = Step::Go(Route::Think, WORDS.into());
+        both.heard(2, None, asking());
+        assert_eq!(both.decided(2, Some(Route::Think)), Step::Wait);
+        assert!(!both.needs_no_words(2));
+        assert_eq!(both.words(2, WORDS.into()), go);
+        // The other way round it is the decision that is waited for.
+        both.heard(3, None, asking());
+        assert_eq!(both.words(3, WORDS.into()), Step::Wait);
+        assert_eq!(both.decided(3, Some(Route::Think)), go);
     }
 
     #[tokio::test]
@@ -200,7 +198,7 @@ mod tests {
         // The user went on speaking: an answer that comes late is for nothing.
         both.heard(3, None, asking());
         both.forget(3);
-        assert_eq!(both.decided(3, Some(Route::Write)), Step::Wait);
+        assert_eq!(both.decided(3, Some(Route::Think)), Step::Wait);
         for take in 10..40 {
             both.heard(take, None, None);
         }

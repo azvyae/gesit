@@ -16,15 +16,17 @@ use tokio::task::JoinHandle;
 
 use crate::actions::{Action, shorten};
 use crate::agent::{self, AbortOnDrop, Ctx, Event, Gate, TaskInput, screen_list};
+use crate::bubbles::{self, Bubble};
 use crate::calls::{self, Work};
-use crate::config::{Autonomy, Config, Pace};
+use crate::clauses::{self, Clause, Done, Known, Looks, Target};
+use crate::config::{Autonomy, Config};
 use crate::crossing::{Crossing, Step};
 use crate::desktop::Desktop;
 use crate::echo::{Cleaner, Reference};
 use crate::frames::FrameHub;
-use crate::hearing::{self, Board, Card, CardKind, Help, Meeting, Scribe, Who};
-use crate::ipc::{ListenMode, Reply, Request, State, Want};
-use crate::live::{self, Clip, Next, Said, Takes, after_done};
+use crate::hearing::{self, Board, Card, CardKind, Meeting, Scribe, Who};
+use crate::ipc::{ListenMode, Reply, Request, State};
+use crate::live::{self, Clip, Live, Next, Said, Takes, after_done};
 use crate::media;
 use crate::mic::Microphone;
 use crate::os::Quiet;
@@ -44,15 +46,18 @@ use crate::wishes::{Control, Mode};
 /// arrive.
 const REQUEST_ROOM: u64 = 4 << 20;
 const REQUEST_WAIT: Duration = Duration::from_secs(10);
-/// How long the others have to be quiet before Gesit words an answer to
-/// them: half a question is not answered.
-const REPLY_PAUSE: Duration = Duration::from_millis(900);
+/// The vectors of `bubbles::ANCHORS`, and the model that made them.
+type Anchors = (String, Arc<Vec<Vec<f32>>>);
+
+/// How long the talk has to pause before the bubbles are chosen again.
+const BUBBLE_PAUSE: Duration = Duration::from_millis(700);
+/// How often, with Assist on, Gesit looks which window is in front: the
+/// system sends no word of a change.
+const FRONT_EVERY: Duration = Duration::from_secs(2);
 /// Something said that is no longer than this may be one of the words that
 /// were prepared for the window in front, which are done without asking
 /// anybody. In milliseconds of voice.
 const PREPARED_MS: u64 = 1800;
-/// The same for code, where a problem is rarely stated in one breath.
-const CODE_PAUSE: Duration = Duration::from_millis(2200);
 
 /// How long after the computer's sound stopped coming, or could not be had,
 /// it is asked for again.
@@ -65,8 +70,6 @@ const MOST_WAITING: usize = 3;
 const CALL_WAIT: Duration = Duration::from_secs(300);
 /// How long until it looks again whether that is over, unless it is told.
 const CALL_AGAIN: Duration = Duration::from_millis(500);
-/// The longest answer taken from a browser: a picture of a page.
-const BROWSER_ROOM: u64 = 32 << 20;
 
 /// What became of something that was said, for the log. Never the words.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,10 +84,10 @@ enum Fate {
     NotCalled,
     Nothing,
     Echo,
-    /// The router took it for talk that is not for Gesit.
-    Ignored,
     Short,
     Failed,
+    /// Streaming: all of it was carried out while it was being said.
+    Streamed,
 }
 
 /// The line for a stretch in which the speech model made out more live
@@ -118,6 +121,9 @@ fn thrown_away(done: &[String]) -> Fate {
 enum Road {
     Sound,
     Words,
+    /// In streaming mode, by the embedder from the words of a stretch that
+    /// was not a live command word for word.
+    Streamed,
 }
 
 /// The line for live commands that were carried out, `ms` after what was
@@ -126,9 +132,81 @@ fn acted_line(count: usize, road: Road, ms: u128) -> String {
     let road = match road {
         Road::Sound => "by sound",
         Road::Words => "by words",
+        Road::Streamed => "by streamed words",
     };
     format!("{count} live command(s) {road}, {ms} ms after it was said")
 }
+
+/// Whether the embedder is sent the recording: never in streaming mode,
+/// where every question it gets is words.
+fn asks_by_sound(streaming: bool, hears: bool) -> bool {
+    hears && !streaming
+}
+
+/// Whether, in streaming mode, the words of a stretch go to the embedder's
+/// text side to be matched with the live commands: only when they were no
+/// live command word for word (`exact`), there are commands to match, none
+/// in the stretch was carried out yet (so nothing is done twice) and no
+/// question waits for a yes or a no.
+fn guess_wanted(
+    streaming: bool,
+    exact: bool,
+    commands: bool,
+    nothing_done: bool,
+    asking: bool,
+) -> bool {
+    streaming && !exact && commands && nothing_done && !asking
+}
+
+/// How long after the voice of a stretch began something was done: the
+/// stretch ended at the sample `end`, its voice began at `began`, and it went
+/// to be made out `waited_ms` ago, at about the moment it ended.
+fn since_voice_ms(end: u64, began: u64, waited_ms: u128) -> u128 {
+    u128::from(end.saturating_sub(began)) * 1000 / u128::from(crate::voice::SAMPLE_RATE) + waited_ms
+}
+
+/// The line for a live command carried out by streaming. Never the words.
+fn streamed_line(ms: u128) -> String {
+    format!("streaming: a live command from the words, {ms} ms after the voice began")
+}
+
+/// The line for a clause Gesit carried out by itself in streaming mode
+/// (`clauses.rs`): how long after the voice began, and after the end of the
+/// look in which its last word was first heard. Never the words.
+fn own_line(since_voice_ms: u128, since_word_ms: u128) -> String {
+    format!(
+        "streaming: an action from the words, {since_voice_ms} ms after the voice began, \
+         {since_word_ms} ms after its last word was heard"
+    )
+}
+
+/// A clause of what is being said that Gesit carries out by itself, in the
+/// order it was said (`Daemon::act_own`).
+struct OwnStep {
+    target: Target,
+    /// The clause's words, for the user's AI where the user has to be asked.
+    words: String,
+    /// Where the voice of the utterance began and the look ended that held
+    /// the clause's last word, in samples, and when that look was cut.
+    voice_began: u64,
+    end: u64,
+    cut_at: Instant,
+}
+
+/// Streaming: what a look is besides its stretch.
+#[derive(Clone, Copy)]
+struct LookOf {
+    /// Its place among the looks made out at once.
+    look: clauses::Look,
+    /// It holds the utterance from its beginning.
+    whole: bool,
+    /// Where the utterance's voice began, in samples.
+    voice_began: u64,
+}
+
+/// The names the embedder already matched or did not, so that the looks
+/// that read the same clause again ask it once.
+type Guessed = Arc<Mutex<std::collections::HashMap<String, Option<Target>>>>;
 
 /// Whether a live command may be carried out from its sound alone, before
 /// its words are made out. Not while a question waits, where a yes or a no
@@ -152,9 +230,9 @@ fn heard_line(ms: u64, fate: Fate) -> String {
         Fate::NotCalled => "not addressed to Gesit",
         Fate::Nothing => "nothing recognised",
         Fate::Echo => "echo of the computer",
-        Fate::Ignored => "dropped by the router as talk not meant for Gesit",
         Fate::Short => "too short",
         Fate::Failed => "speech to text failed",
+        Fate::Streamed => "carried out while it was said",
     };
     format!("heard {:.1} s: {fate}", ms as f64 / 1000.0)
 }
@@ -241,6 +319,8 @@ struct Heard {
     event: VadEvent,
     /// With live commands on: what was said, with its place in time.
     clip: Option<Clip>,
+    /// Streaming: the newest of speech that does not pause, to look at.
+    look: Option<Clip>,
     length: Length,
 }
 
@@ -253,6 +333,8 @@ struct Length {
     voiced_ms: u64,
     /// The place in time, as [`Clip::end`] counts it.
     end: u64,
+    /// Where its voice began, counted the same way.
+    began: u64,
 }
 
 impl Length {
@@ -261,6 +343,7 @@ impl Length {
             ms: clip.spoken_ms(),
             voiced_ms: clip.voiced_ms(),
             end: clip.end,
+            began: clip.voiced.first().copied().unwrap_or(clip.end),
         }
     }
 }
@@ -272,6 +355,8 @@ struct Utterance {
     /// It was said while live commands were on: heard whole, it may be one
     /// after all. Those that were carried out already.
     live: Option<Vec<String>>,
+    /// Streaming: the clauses Gesit carried out while it was said.
+    streamed: Done,
 }
 
 /// A stretch that was looked through for live commands.
@@ -285,6 +370,17 @@ struct LookedThrough {
     /// What was made out, and how many commands it was the first time when it
     /// had to be asked for again ([`live::transcript`]).
     result: Result<(String, Option<usize>)>,
+    /// Streaming mode: the command the embedder found in those words, when
+    /// they were no live command word for word.
+    guess: Option<(String, Action)>,
+    /// Where its voice began, in samples.
+    began: u64,
+    /// Streaming: which look it was, and the clauses in its words that Gesit
+    /// may carry out by itself.
+    look: Option<LookOf>,
+    clauses: Vec<Clause>,
+    /// Its words were said to Gesit by name, or no name is needed.
+    called: bool,
 }
 
 /// What the embedder made of the sound of a stretch tried at a pause, while
@@ -305,8 +401,6 @@ enum Settled {
     Talk(String),
     /// The answer to the question of an AI app, if it ends there.
     Answer(String),
-    /// The router took it for talk that is not for Gesit.
-    Ignored(String),
     /// A request that has to wait for the running one.
     Request(Wish),
     /// The router made it out to be this command: done once it is known that
@@ -319,16 +413,11 @@ enum Settled {
 #[derive(Debug, Clone, PartialEq)]
 struct Wish {
     text: String,
-    /// The router took it for a text to be written.
-    writing: bool,
 }
 
 impl Wish {
     fn new(text: String) -> Self {
-        Self {
-            text,
-            writing: false,
-        }
+        Self { text }
     }
 
     fn is_empty(&self) -> bool {
@@ -367,30 +456,29 @@ struct Current {
 /// What Gesit does with what it hears besides requests. It starts as the
 /// config says and changes when the user asks, by voice or with a click.
 struct Ears {
-    /// Listen to what the computer plays.
+    /// Listen to what the computer plays, as the settings or the user say.
     computer: bool,
-    /// Show what is heard on the bar.
-    captions: bool,
-    /// The language captions are put into; empty for none.
-    translate: String,
+    /// Assist's record, while Assist is on. Assist always listens to the
+    /// computer, where it can be heard, whatever `computer` says.
     meeting: Option<Meeting>,
+    /// The computer could not be heard in this Assist: not tried again
+    /// until the next.
+    assist_failed: bool,
 }
 
 impl Ears {
     fn new(config: &crate::config::Hearing) -> Self {
-        let translate = config.translate.trim().to_string();
         Self {
-            // Captions and translations are of what the computer plays.
-            computer: config.computer || config.captions || !translate.is_empty(),
-            captions: config.captions,
-            translate,
+            computer: config.computer,
             meeting: None,
+            assist_failed: false,
         }
     }
 
-    /// Lines are shown on the bar, as they were said or translated.
-    fn shows(&self) -> bool {
-        self.captions || !self.translate.is_empty()
+    /// Whether the computer is to be listened to now.
+    fn wants_computer(&self) -> bool {
+        self.computer
+            || (self.meeting.is_some() && Microphone::HEARS_COMPUTER && !self.assist_failed)
     }
 }
 
@@ -436,34 +524,31 @@ pub struct Daemon {
     engine: tokio::sync::Mutex<Weak<Stt>>,
     /// The speech engine is being downloaded: the bytes so far and all.
     fetching: Mutex<Option<(u64, u64)>>,
-    /// The model at work on captions and notes; made when first needed.
+    /// The user's AI at work on the bubbles of Assist and on the notes;
+    /// made when first needed.
     scribe: Mutex<Option<Arc<Scribe>>>,
-    /// Lines waiting to be translated.
-    to_translate: UnboundedSender<String>,
-    /// An answer is on the bar until then: captions wait for it.
-    answer_until: Mutex<Option<Instant>>,
     /// What the panel shows: the mode, the talk, the help on offer.
     board: Mutex<Board>,
     /// The panel's window, which is a process of its own.
     panel: Mutex<Option<std::process::Child>>,
-    /// The model that helps with code: the one that does everything, in a
-    /// session of its own. Made when first needed.
+    /// The user's AI at work on code, with the screen, in a session of its
+    /// own. Made when first needed.
     coach: Mutex<Option<Arc<Scribe>>>,
-    /// Counts what is heard among people, so that help worded for an
-    /// older line gives way to a newer one.
+    /// Counts what is heard among people and the windows that came to the
+    /// front, so that bubbles chosen for an older moment give way.
     heard_seq: AtomicU64,
     /// How many pieces of help are being worded.
     helping: AtomicU64,
-    /// Counts the questions about code of one sitting.
-    code_turn: AtomicU64,
+    /// The vectors of `bubbles::ANCHORS`, and the model that made them.
+    anchors: Arc<Mutex<Option<Anchors>>>,
+    /// Those vectors are being made.
+    making_anchors: Arc<AtomicBool>,
+    /// The window in front as last seen with Assist on: its application
+    /// and title.
+    front: Mutex<(String, String)>,
     /// What the user said it is about, with what the file or the folder they
     /// named has to say. For the models that help, and nobody else.
     about: Mutex<String>,
-    /// Code is being written for what was heard, and more was heard since.
-    coding: AtomicBool,
-    code_again: AtomicBool,
-    /// Wait for shorter silences before what was said counts as said.
-    fast: AtomicBool,
     /// The last help failed: said once in the log, not for every line.
     help_failed: AtomicBool,
     /// What was asked for by voice while a request was running, oldest
@@ -542,13 +627,6 @@ pub async fn run() -> Result<()> {
     if debug {
         log!("debug logging is on: what is heard and done is written here");
     }
-    // A browser that was connected before gets the companion of this
-    // version, and the path of this program.
-    tokio::task::spawn_blocking(|| {
-        for line in crate::connect::refresh() {
-            log!("{line}");
-        }
-    });
     let http = http_client()?;
     let provider = Provider::new(config.active_provider(), http.clone())?;
     log!("provider: {}", provider.label());
@@ -571,7 +649,6 @@ pub async fn run() -> Result<()> {
         Overlay::off()
     };
     let (control_tx, mut control_rx) = unbounded_channel();
-    let (translate_tx, translate_rx) = unbounded_channel();
     let ctx = Arc::new(Ctx {
         config,
         provider,
@@ -581,7 +658,6 @@ pub async fn run() -> Result<()> {
         pending_confirm: Mutex::new(None),
         pending_answer: Mutex::new(None),
         caller: Default::default(),
-        companions: Default::default(),
         #[cfg(test)]
         pretend: Default::default(),
         task_seq: AtomicU64::new(0),
@@ -601,7 +677,7 @@ pub async fn run() -> Result<()> {
         desk: Default::default(),
         trail: Default::default(),
     });
-    let daemon = Arc::new(Daemon::new(ctx.clone(), http, overlay, translate_tx));
+    let daemon = Arc::new(Daemon::new(ctx.clone(), http, overlay));
     {
         let daemon = daemon.clone();
         tokio::spawn(async move {
@@ -611,7 +687,6 @@ pub async fn run() -> Result<()> {
             }
         });
     }
-    tokio::spawn(daemon.clone().translate_captions(translate_rx));
     {
         // Live commands that end because nobody uses them any more must not
         // leave a key down.
@@ -632,9 +707,13 @@ pub async fn run() -> Result<()> {
         tokio::spawn(async move { ctx.provider.prewarm(SYSTEM).await });
     }
     tell_of_retired_engine(&daemon.ctx.config.voice);
-    tell_of_unfit_models(&daemon.ctx.config);
+
     tell_of_cloud_ended(&daemon.ctx.config);
-    daemon.write_device();
+    {
+        let ctx = ctx.clone();
+        tokio::spawn(async move { ctx.ground(crate::agent::Grounding::IfMissing).await });
+    }
+    tokio::spawn(daemon.clone().keep_memory());
     // A speech server left by the Gesit before this one is used again when
     // this one listens with the same engine, and stopped now when not.
     {
@@ -643,11 +722,8 @@ pub async fn run() -> Result<()> {
             log!("stopped a speech server that was left running");
         }
     }
-    // The router's server is never left for the next Gesit, so one that runs
-    // now is of a Gesit that was killed.
-    if route::reap() {
-        log!("stopped a router's server that was left running");
-    }
+    // The embedder's server is never left for the next Gesit, so one that
+    // runs now is of a Gesit that was killed.
     if crate::embed::reap() {
         log!("stopped an embedder's server that was left running");
     }
@@ -718,7 +794,6 @@ pub async fn run() -> Result<()> {
     ctx.pad.unplug();
     daemon.router.lock().unwrap().take();
     // Also when something still holds it, or it was only starting.
-    route::reap();
     crate::embed::reap();
     // Gone before a new process is started, which wants the same address.
     drop(listener);
@@ -763,19 +838,10 @@ async fn terminated() {
 }
 
 impl Daemon {
-    fn new(
-        ctx: Arc<Ctx>,
-        http: reqwest::Client,
-        overlay: Overlay,
-        to_translate: UnboundedSender<String>,
-    ) -> Self {
+    fn new(ctx: Arc<Ctx>, http: reqwest::Client, overlay: Overlay) -> Self {
         let ears = Ears::new(&ctx.config.hearing);
-        let fast = ctx.config.voice.pace == Pace::Fast;
         let board = Board {
-            transcript: ctx.config.hearing.transcript,
-            replies: ctx.config.hearing.reply,
-            language: ctx.config.hearing.meeting_language.trim().to_string(),
-            on_top: ctx.config.hearing.panel_on_top,
+            on_top: true,
             ..Board::default()
         };
         Self {
@@ -803,18 +869,16 @@ impl Daemon {
             engine: tokio::sync::Mutex::new(Weak::new()),
             fetching: Mutex::new(None),
             scribe: Mutex::new(None),
-            to_translate,
-            answer_until: Mutex::new(None),
             board: Mutex::new(board),
             panel: Mutex::new(None),
             coach: Mutex::new(None),
             heard_seq: AtomicU64::new(0),
             helping: AtomicU64::new(0),
-            code_turn: AtomicU64::new(0),
+            anchors: Arc::default(),
+            making_anchors: Arc::default(),
+            front: Mutex::new(Default::default()),
             about: Mutex::new(String::new()),
-            coding: AtomicBool::new(false),
-            code_again: AtomicBool::new(false),
-            fast: AtomicBool::new(fast),
+
             help_failed: AtomicBool::new(false),
             waiting: Mutex::new(VecDeque::new()),
             turn: tokio::sync::Mutex::new(()),
@@ -835,7 +899,6 @@ impl Daemon {
             listening: false,
             auto_approve: self.ctx.auto_approve.load(Ordering::Relaxed),
             screen_shared: false,
-            captions: false,
             mode: Mode::Assistant,
         };
         let handle = tray::start(shown, self.ctx.provider.label(), commands).await;
@@ -859,9 +922,7 @@ impl Daemon {
         let Some(handle) = self.tray.lock().unwrap().clone() else {
             return;
         };
-        let captions = self.ears.lock().unwrap().shows();
         let shown = tray::Shown {
-            captions,
             mode: self.mode(),
             activity: self.activity(),
             listening: self.listening.load(Ordering::Relaxed),
@@ -888,7 +949,6 @@ impl Daemon {
             TrayCommand::Approve(yes) => {
                 self.answer(yes);
             }
-            TrayCommand::Captions(on) => self.clicked(Control::Captions(on)).await,
             TrayCommand::Mode(mode) => self.clicked(Control::Mode(mode)).await,
             TrayCommand::Panel => self.open_panel(),
             TrayCommand::Settings => open_settings(),
@@ -925,34 +985,6 @@ impl Daemon {
                 }
                 .to_string()
             }
-            Control::Captions(on) => {
-                let mut ears = self.ears.lock().unwrap();
-                ears.captions = on;
-                if on {
-                    ears.computer = true;
-                    "Captions are on.".to_string()
-                } else {
-                    // Off means off: a translation is a caption too. And
-                    // with nothing to show, the computer is listened to
-                    // only if the settings say so, or among people.
-                    ears.translate.clear();
-                    if !self.ctx.in_meeting.load(Ordering::Relaxed) {
-                        ears.computer = self.ctx.config.hearing.computer;
-                    }
-                    "Captions are off.".to_string()
-                }
-            }
-            Control::Translate(language) => {
-                let language = language.trim().to_string();
-                let mut ears = self.ears.lock().unwrap();
-                ears.translate = language.clone();
-                if language.is_empty() {
-                    "Captions are no longer translated.".to_string()
-                } else {
-                    ears.computer = true;
-                    format!("Captions are translated into {language}.")
-                }
-            }
             // As it was asked for while a meeting was a mode of its own.
             Control::Meeting(true) => self.set_mode(Mode::Assist)?,
             Control::Meeting(false) if self.mode() == Mode::Assist => {
@@ -960,44 +992,6 @@ impl Daemon {
             }
             Control::Meeting(false) => "Assist is not on.".to_string(),
             Control::Mode(mode) => self.set_mode(mode)?,
-            Control::Replies(replies) => {
-                let mut board = self.board.lock().unwrap();
-                board.replies = replies;
-                board.touch();
-                match replies {
-                    crate::config::Replies::Suggest => {
-                        "In Assist I show what helps as you go, and word what you say."
-                    }
-                    crate::config::Replies::Translate => {
-                        "In Assist I word what you say or type, and help with the rest when you ask."
-                    }
-                    crate::config::Replies::Off => {
-                        "In Assist I write down what is said, and help only when you ask."
-                    }
-                }
-                .to_string()
-            }
-            Control::Transcript(on) => {
-                let mut board = self.board.lock().unwrap();
-                board.transcript = on;
-                board.touch();
-                if on {
-                    "The panel shows the conversation."
-                } else {
-                    "The panel no longer shows the conversation."
-                }
-                .to_string()
-            }
-            Control::MeetingLanguage(language) => {
-                let language = language.trim().to_string();
-                if language.is_empty() {
-                    bail!("name the language the meeting is held in");
-                }
-                let mut board = self.board.lock().unwrap();
-                board.language = language.clone();
-                board.touch();
-                format!("Meetings are held in {language}.")
-            }
             Control::Context { about, path } => self.set_context(about, path).await?,
             Control::PanelOnTop(on) => {
                 let mut board = self.board.lock().unwrap();
@@ -1007,14 +1001,6 @@ impl Daemon {
                     "The panel stays above the other windows."
                 } else {
                     "The panel is a window like any other."
-                }
-                .to_string()
-            }
-            Control::Pace(pace) => {
-                self.fast.store(pace == Pace::Fast, Ordering::Relaxed);
-                match pace {
-                    Pace::Fast => "Listening faster.",
-                    Pace::Normal => "Listening at the normal pace.",
                 }
                 .to_string()
             }
@@ -1030,7 +1016,8 @@ impl Daemon {
     /// Starts or stops listening to the computer, as was asked for and as
     /// the screen lock allows.
     fn sync_ears(self: &Arc<Self>) {
-        let wanted = self.ears.lock().unwrap().computer && !self.locked.load(Ordering::Relaxed);
+        let wanted =
+            self.ears.lock().unwrap().wants_computer() && !self.locked.load(Ordering::Relaxed);
         let mut task = self.computer.lock().unwrap();
         let running = task.as_ref().is_some_and(|task| !task.is_finished());
         if wanted == running {
@@ -1069,7 +1056,11 @@ impl Daemon {
     fn cannot_hear(&self, error: &anyhow::Error) {
         let text = format!("{error:#}");
         log!("not hearing the computer: {text}");
-        self.ears.lock().unwrap().computer = false;
+        {
+            let mut ears = self.ears.lock().unwrap();
+            ears.computer = false;
+            ears.assist_failed = ears.meeting.is_some();
+        }
         if !self.overlay.say(
             Scene::Error,
             Caption::new(format!("Gesit cannot hear the computer: {text}")),
@@ -1110,9 +1101,8 @@ impl Daemon {
         if let Some(scribe) = &*held {
             return Ok(scribe.clone());
         }
-        // The quick model, where one is named: wording a reply must not
-        // wait for a model that thinks long.
-        let provider = Provider::new(self.ctx.config.quick_provider(), self.http.clone())?;
+        // The one provider does everything, in a session of its own.
+        let provider = Provider::new(self.ctx.config.active_provider(), self.http.clone())?;
         let scribe = Arc::new(Scribe::new(provider));
         *held = Some(scribe.clone());
         Ok(scribe)
@@ -1179,16 +1169,10 @@ impl Daemon {
                 audio = next?;
             }
             // A live command must not wait behind a video: what the
-            // computer plays is left out unless it is being shown, and then
-            // it waits while the user speaks.
+            // computer plays is left out while live commands are on.
             if self.ctx.live().is_some() {
-                if !self.ears.lock().unwrap().shows() {
-                    self.computer_busy.fetch_sub(1, Ordering::Relaxed);
-                    continue;
-                }
-                while self.speaking.load(Ordering::Relaxed) && self.ctx.live().is_some() {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
+                self.computer_busy.fetch_sub(1, Ordering::Relaxed);
+                continue;
             }
             let started = Instant::now();
             let result = stt.transcribe(&voice, audio, None).await;
@@ -1210,97 +1194,16 @@ impl Daemon {
     }
 
     /// Keeps a line that was heard and was not a request: in the record a
-    /// later request can ask about, in a meeting's file, and on the bar.
+    /// later request can ask about, and with Assist on in its file and the
+    /// panel, where the bubbles follow it.
     fn on_heard(self: &Arc<Self>, who: Who, text: &str) {
-        let (shows, translates) = {
-            let mut ears = self.ears.lock().unwrap();
-            if let Some(meeting) = &mut ears.meeting {
-                meeting.heard(who, text);
-            }
-            (ears.shows(), !ears.translate.is_empty())
-        };
+        if let Some(meeting) = &mut self.ears.lock().unwrap().meeting {
+            meeting.heard(who, text);
+        }
         self.ctx.heard.lock().unwrap().push(who, text);
-        // Among people the panel has the talk, and the help that goes
-        // with it.
-        let mode = self.mode();
-        if mode.among_people() {
+        if self.mode() == Mode::Assist {
             self.board.lock().unwrap().heard(who == Who::Mic, text);
-        }
-        if mode == Mode::Assist {
-            self.help_along(who, text);
-        }
-        if !shows && !(translates && mode.among_people()) {
-            return;
-        }
-        // A translated line is shown when its translation is there.
-        if !translates || self.to_translate.send(text.to_string()).is_err() {
-            self.show_caption(hearing::caption(text, None));
-        }
-    }
-
-    /// Puts a caption on the bar, unless a request has it: the request and
-    /// its answer come first, and the line is in the record all the same.
-    fn show_caption(&self, caption: Caption) {
-        // Among people the talk is in the panel, not on the bar as well.
-        if self.mode().among_people() {
-            return;
-        }
-        let answering = self
-            .answer_until
-            .lock()
-            .unwrap()
-            .is_some_and(|until| Instant::now() < until);
-        let busy = answering
-            || self.speaking.load(Ordering::Relaxed)
-            || self.current.lock().unwrap().is_some()
-            || self.ctx.is_waiting();
-        if !busy {
-            self.overlay.say(Scene::Caption, caption);
-        }
-    }
-
-    /// Captions are on the bar while the computer talks: the microphone,
-    /// which may only be hearing the loudspeakers, does not take the bar.
-    fn captioning(&self) -> bool {
-        self.computer_sounding.load(Ordering::Relaxed) && self.ears.lock().unwrap().shows()
-    }
-
-    /// Translates the lines that wait for it, one at a time and the newest
-    /// first: a line that waited behind another is shown as it was said.
-    async fn translate_captions(self: Arc<Self>, mut lines: UnboundedReceiver<String>) {
-        let mut failed = false;
-        while let Some(mut text) = lines.recv().await {
-            while let Ok(newer) = lines.try_recv() {
-                text = newer;
-            }
-            let language = self.ears.lock().unwrap().translate.clone();
-            if language.is_empty() {
-                self.show_caption(hearing::caption(&text, None));
-                continue;
-            }
-            let translated = match self.scribe() {
-                Ok(scribe) => scribe.translate(&text, &language).await,
-                Err(e) => Err(e),
-            };
-            match translated {
-                Ok(translated) => {
-                    failed = false;
-                    if let Some(meeting) = &self.ears.lock().unwrap().meeting {
-                        meeting.translated(&text, &translated);
-                    }
-                    self.board.lock().unwrap().translated(&text, &translated);
-                    self.show_caption(hearing::caption(&text, Some(&translated)));
-                }
-                Err(e) => {
-                    // Once per run of failures: the log is not a transcript
-                    // of what could not be translated.
-                    if !failed {
-                        log!("a caption could not be translated: {e:#}");
-                    }
-                    failed = true;
-                    self.show_caption(hearing::caption(&text, None));
-                }
-            }
+            self.choose_bubbles();
         }
     }
 
@@ -1379,28 +1282,29 @@ impl Daemon {
         }
     }
 
-    /// Assist: everything said is written down as it is said, the panel helps
-    /// with it and with the code on the screen, and Gesit acts only when
-    /// called.
+    /// Assist: the conversation. Everything said, by the user and by the
+    /// computer, is shown in the panel and written down as it is said; the
+    /// panel offers bubbles of help that fit the talk, worded only when one is
+    /// clicked; and Gesit acts only when called.
     fn start_assist(self: &Arc<Self>) -> Result<String> {
         let file = {
             let mut ears = self.ears.lock().unwrap();
             let dir = self.ctx.world.home().join("Documents").join("Gesit");
             let meeting = Meeting::start(&dir, &crate::context::stamp())?;
             let file = meeting.file.display().to_string();
+            // The others are heard through the computer's sound, which
+            // Assist always listens to, where it can be heard at all.
             ears.meeting = Some(meeting);
-            // The others are heard through the computer's sound, where
-            // that can be heard at all.
-            ears.computer |= Microphone::HEARS_COMPUTER;
+            ears.assist_failed = false;
             file
         };
         log!("assist is on");
         self.among_people(Mode::Assist, file);
-        self.code_turn.store(0, Ordering::Relaxed);
-        self.coding.store(false, Ordering::Relaxed);
-        self.code_again.store(false, Ordering::Relaxed);
-        // The quick model is started now, so the first help does not wait
-        // for it. The one for code is started when there is code to write.
+        self.sync_ears();
+        *self.front.lock().unwrap() = Default::default();
+        // The session that words help is started now, so the first click
+        // does not wait for it. The one for code is started when there is
+        // code to write.
         let daemon = self.clone();
         tokio::spawn(async move {
             let about = daemon.about.lock().unwrap().clone();
@@ -1410,9 +1314,10 @@ impl Daemon {
             }
             daemon.ensure_desktop().await;
         });
+        tokio::spawn(self.clone().follow_front());
         let call = self.call_word();
         Ok(format!(
-            "Assist is on: I follow the talk and your screen, show what helps, and write down what is said. Say \"{call}\" first to ask me to do something."
+            "Assist is on: I listen to the talk and the computer's sound, show it in the panel and offer help to click. Say \"{call}\" first to ask me to do something."
         ))
     }
 
@@ -1430,9 +1335,10 @@ impl Daemon {
         let mut board = self.board.lock().unwrap();
         board.mode = mode;
         board.lines.clear();
+        board.bubbles.clear();
         board.card = None;
-        board.now.clear();
         board.busy = false;
+        board.working_on = None;
         board.trouble.clear();
         board.call = call;
         board.file = file;
@@ -1463,9 +1369,10 @@ impl Daemon {
             let mut board = self.board.lock().unwrap();
             board.mode = Mode::Assistant;
             board.lines.clear();
+            board.bubbles.clear();
             board.card = None;
-            board.now.clear();
             board.busy = false;
+            board.working_on = None;
             board.trouble.clear();
             board.file.clear();
             board.touch();
@@ -1510,7 +1417,12 @@ impl Daemon {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .quiet();
-        crate::os::stay_on_top(&mut command);
+        // Always on top: through XWayland, where the desktop honours it.
+        if !crate::os::stay_on_top(&mut command) {
+            log!(
+                "the panel opens as a Wayland window: with no X11 display (DISPLAY) it cannot be kept above the others"
+            );
+        }
         match command.spawn() {
             Ok(child) => *panel = Some(child),
             Err(e) => log!("could not open the panel: {e}"),
@@ -1524,16 +1436,8 @@ impl Daemon {
         }
     }
 
-    /// The language the meeting is held in, and the user's own.
-    fn languages(&self) -> (String, String) {
-        let language = self.board.lock().unwrap().language.clone();
-        let translate = self.ears.lock().unwrap().translate.clone();
-        let own = hearing::own_language(&translate, &self.ctx.config.voice.language, &language);
-        (language, own)
-    }
-
     /// Marks help as being worded, or as done, for the panel.
-    fn busy(&self, starting: bool) {
+    fn busy(&self, starting: bool, on: Option<Bubble>) {
         let now = if starting {
             self.helping.fetch_add(1, Ordering::Relaxed) + 1
         } else {
@@ -1541,6 +1445,12 @@ impl Daemon {
         };
         let mut board = self.board.lock().unwrap();
         board.busy = now > 0;
+        if starting {
+            board.working_on = on;
+            board.trouble.clear();
+        } else if now == 0 {
+            board.working_on = None;
+        }
         board.touch();
     }
 
@@ -1588,110 +1498,96 @@ impl Daemon {
         }
     }
 
-    /// A line was heard while Assist is on: the user's own is put into the
-    /// language the talk is held in, and the others' gets what helps with it.
-    fn help_along(self: &Arc<Self>, who: Who, text: &str) {
-        let replies = self.board.lock().unwrap().replies;
-        match (replies, who) {
-            (crate::config::Replies::Off, _) => {}
-            (_, Who::Mic) => self.word(text.to_string()),
-            (crate::config::Replies::Suggest, Who::Computer) => {
-                self.help(Want::Best, String::new(), false);
-            }
-            (crate::config::Replies::Translate, Who::Computer) => {}
-        }
-    }
-
-    /// Words what the user said in the language the talk is held in.
-    fn word(self: &Arc<Self>, text: String) {
-        // Whoever is speaking now needs no answer suggested to what came
-        // before.
-        self.heard_seq.fetch_add(1, Ordering::Relaxed);
-        let daemon = self.clone();
-        tokio::spawn(async move {
-            let (language, own) = daemon.languages();
-            daemon.busy(true);
-            let result = match daemon.scribe() {
-                Ok(scribe) => scribe.say(&text, &language, &own).await,
-                Err(e) => Err(e),
-            };
-            daemon.busy(false);
-            daemon.helped(result, "");
-        });
-    }
-
-    /// Helps with what was said last, or with what the user `typed`. The quick
-    /// model says what fits; code is worked out by the one that does
-    /// everything. `asked`: it was clicked or typed, so it does not wait for a
-    /// pause and says so when there is nothing to help with.
-    fn help(self: &Arc<Self>, want: Want, typed: String, asked: bool) {
-        if want == Want::Code {
-            self.help_with_code(typed, String::new(), asked);
-            return;
-        }
+    /// Chooses the bubbles again once the talk pauses: a newer line, or
+    /// another window in front, makes this one give way. Never calls a model.
+    fn choose_bubbles(self: &Arc<Self>) {
         let seq = self.heard_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let daemon = self.clone();
         tokio::spawn(async move {
-            if !asked && !daemon.talk_paused(seq, REPLY_PAUSE).await {
+            if !daemon.talk_paused(seq, BUBBLE_PAUSE).await {
                 return;
             }
             let talk = daemon.ctx.heard.lock().unwrap().talk(hearing::TALK_ROOM);
-            if talk.is_empty() && typed.is_empty() {
-                // Nothing was said, but the screen may show something.
-                match want {
-                    Want::Best if asked => daemon.help_with_code(typed, String::new(), true),
-                    _ if asked => daemon.helped(Ok(None), "Nothing was said yet."),
-                    _ => {}
-                }
+            let (app, title) = daemon.front.lock().unwrap().clone();
+            let near = daemon.near(&bubbles::context(&talk, &app, &title)).await;
+            let kinds = bubbles::kinds(near.as_ref(), &talk, &app, &title);
+            let offered = bubbles::bubbles(&kinds);
+            if daemon.mode() != Mode::Assist || daemon.heard_seq.load(Ordering::Relaxed) != seq {
                 return;
             }
-            let (language, own) = daemon.languages();
-            daemon.busy(true);
-            let result = match daemon.scribe() {
-                Ok(scribe) => match want {
-                    Want::Reply => scribe.reply(&talk, &language, &own).await.map(only_card),
-                    Want::Plain => scribe.plain(&talk, &language, &own).await.map(only_card),
-                    Want::Best | Want::Code => scribe.help(&talk, &typed, &language, &own).await,
-                },
-                Err(e) => Err(e),
-            };
-            daemon.busy(false);
-            // Meanwhile the talk went on, or the user spoke: an answer to
-            // what is past would only be in the way.
-            let late = !asked && daemon.heard_seq.load(Ordering::Relaxed) != seq;
-            if daemon.mode() != Mode::Assist || (late && result.is_ok()) {
-                return;
-            }
-            let Help { now, card, code } = match result {
-                Ok(help) => help,
-                Err(e) => return daemon.helped(Err(e), ""),
-            };
-            if !now.is_empty() {
-                let mut board = daemon.board.lock().unwrap();
-                board.now = now;
-                board.touch();
-            }
-            let on_screen = want == Want::Best && asked && typed.is_empty();
-            if !code.is_empty() || (card.is_none() && on_screen) {
-                daemon.help_with_code(typed, code, asked);
-                return;
-            }
-            // Typed on purpose: it gets its card even when it was fine as it
-            // was.
-            let card = card.or_else(|| {
-                (!typed.is_empty()).then(|| Card {
-                    kind: CardKind::Say,
-                    text: typed,
-                    ..Card::default()
-                })
-            });
-            let nothing = match (asked, want) {
-                (false, _) => "",
-                (_, Want::Reply) => "Nothing seems to need an answer from you right now.",
-                _ => "There is nothing to help with right now.",
-            };
-            daemon.helped(Ok(card), nothing);
+            daemon.board.lock().unwrap().offer(offered);
         });
+    }
+
+    /// How near the context is to each kind of help, by the embedder's text
+    /// side, where its server runs and answers within `bubbles::PATIENCE`.
+    /// The anchors' vectors are made once per model, in the background, so
+    /// that a slow first time is not asked for again and again.
+    async fn near(&self, context: &str) -> Option<bubbles::Near> {
+        use crate::memory::vectors;
+        if context.trim().is_empty() {
+            return None;
+        }
+        let (model, mut said) =
+            vectors::embed(&[context.to_string()], true, bubbles::PATIENCE).await?;
+        let said = said.pop()?;
+        let made = self
+            .anchors
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|(of, _)| *of == model);
+        let Some((_, anchors)) = made else {
+            if !self.making_anchors.swap(true, Ordering::Relaxed) {
+                let (slot, making) = (self.anchors.clone(), self.making_anchors.clone());
+                tokio::spawn(async move {
+                    let sentences = bubbles::anchor_sentences();
+                    if let Some((of, vectors)) =
+                        vectors::embed(&sentences, false, vectors::ROWS_WAIT).await
+                    {
+                        *slot.lock().unwrap() = Some((of, Arc::new(vectors)));
+                    }
+                    making.store(false, Ordering::Relaxed);
+                });
+            }
+            return None;
+        };
+        bubbles::Near::of(&model, &anchors, &said)
+    }
+
+    /// Looks which window is in front while Assist is on, and chooses the
+    /// bubbles again when another came: a code editor, a call.
+    async fn follow_front(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(FRONT_EVERY).await;
+            if self.mode() != Mode::Assist {
+                return;
+            }
+            let Some(front) = self.ctx.world.front().await else {
+                continue;
+            };
+            let now = (front.app, front.title);
+            let changed = {
+                let mut seen = self.front.lock().unwrap();
+                std::mem::replace(&mut *seen, now.clone()) != now
+            };
+            if changed {
+                self.choose_bubbles();
+            }
+        }
+    }
+
+    /// The window in front, as the user's AI is told it.
+    fn front_note(&self) -> String {
+        let (app, title) = self.front.lock().unwrap().clone();
+        if app.is_empty() && title.is_empty() {
+            return String::new();
+        }
+        crate::front::front_note(&crate::front::Front {
+            app,
+            title,
+            area: None,
+        })
     }
 
     /// The screen as it is now, as the model is given it.
@@ -1707,63 +1603,62 @@ impl Daemon {
             .map(Arc::new)
     }
 
-    /// Works out the code to write from the talk, the screen and what the
-    /// user typed. `problem` is what it was made out to be, for the card. Not
-    /// `asked`: it follows from what was heard, waits for a pause, and only
-    /// one such answer is worked on at a time.
-    fn help_with_code(self: &Arc<Self>, question: String, problem: String, asked: bool) {
-        let seq = self.heard_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    /// A bubble was clicked: its help is worded by the user's AI, the code
+    /// by the coach with a picture of the screen, and shown in the panel.
+    fn word_bubble(self: &Arc<Self>, bubble: Bubble) {
         let daemon = self.clone();
         tokio::spawn(async move {
-            if !asked {
-                if !daemon.talk_paused(seq, CODE_PAUSE).await {
-                    return;
-                }
-                if daemon.coding.swap(true, Ordering::Relaxed) {
-                    // The answer in the making was asked with less of the
-                    // talk: one more when it is done.
-                    daemon.code_again.store(true, Ordering::Relaxed);
-                    return;
-                }
-            }
             let talk = daemon.ctx.heard.lock().unwrap().talk(hearing::TALK_ROOM);
-            let screen = daemon.screen_now().await;
-            let result = if talk.is_empty() && question.trim().is_empty() && screen.is_none() {
-                Ok(None)
-            } else {
-                let (language, _) = daemon.languages();
-                let turn = daemon.code_turn.fetch_add(1, Ordering::Relaxed);
-                daemon.busy(true);
-                let result = match daemon.coach() {
-                    Ok(coach) => coach.code(turn, &talk, screen, &question, &language).await,
-                    Err(e) => Err(e),
-                };
-                daemon.busy(false);
-                result
-            };
-            let nothing = if asked {
-                "I see nothing to help with yet: nothing was asked, and the screen shows no problem."
-            } else {
-                ""
-            };
-            let result = result.map(|card| {
-                card.map(|mut card| {
-                    if !problem.is_empty() {
-                        card.about = problem;
+            let front = daemon.front_note();
+            daemon.busy(true, Some(bubble));
+            let result = match bubble {
+                Bubble::Code => {
+                    let screen = daemon.screen_now().await;
+                    if talk.is_empty() && screen.is_none() {
+                        Ok(None)
+                    } else {
+                        match daemon.coach() {
+                            Ok(coach) => coach.code(&talk, &front, screen).await,
+                            Err(e) => Err(e),
+                        }
                     }
-                    card
-                })
-            });
-            // Left Assist meanwhile: the answer has nowhere to go.
-            if daemon.mode() == Mode::Assist {
-                daemon.helped(result, nothing);
-            }
-            if !asked {
-                daemon.coding.store(false, Ordering::Relaxed);
-                if daemon.code_again.swap(false, Ordering::Relaxed) && daemon.mode() == Mode::Assist
-                {
-                    daemon.help_with_code(String::new(), String::new(), false);
                 }
+                _ if talk.is_empty() => Ok(None),
+                _ => match daemon.scribe() {
+                    Ok(scribe) => scribe.bubble(bubble, &talk, &front).await,
+                    Err(e) => Err(e),
+                },
+            };
+            daemon.busy(false, None);
+            // Left Assist meanwhile: the answer has nowhere to go.
+            if daemon.mode() != Mode::Assist {
+                return;
+            }
+            let nothing = match bubble {
+                Bubble::Code => "I see no problem to solve yet, in the talk or on the screen.",
+                Bubble::Word => "I could not tell which word you are looking for.",
+                _ if talk.is_empty() => "Nothing was said yet.",
+                _ => "Nothing seems to need an answer from you right now.",
+            };
+            daemon.helped(result, nothing);
+        });
+    }
+
+    /// What the user typed into the panel with Assist on: answered with the
+    /// talk as background.
+    fn answer_typed(self: &Arc<Self>, typed: String) {
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            let talk = daemon.ctx.heard.lock().unwrap().talk(hearing::TALK_ROOM);
+            let front = daemon.front_note();
+            daemon.busy(true, None);
+            let result = match daemon.scribe() {
+                Ok(scribe) => scribe.typed(&talk, &front, &typed).await,
+                Err(e) => Err(e),
+            };
+            daemon.busy(false, None);
+            if daemon.mode() == Mode::Assist {
+                daemon.helped(result, "There is nothing to say to that right now.");
             }
         });
     }
@@ -1798,17 +1693,16 @@ impl Daemon {
                 attachments: Vec::new(),
                 use_screen: true,
                 spoken: false,
-                writing: false,
             };
             self.start_task(input, Gate::Go, None).await;
             return Reply::Done("on it".into());
         }
-        self.help(Want::Best, text, true);
+        self.answer_typed(text);
         Reply::Done("working on it".into())
     }
 
-    /// Help asked for with a click.
-    fn help_now(self: &Arc<Self>, want: Want) -> Reply {
+    /// A bubble that was clicked.
+    fn help_now(self: &Arc<Self>, bubble: Bubble) -> Reply {
         if self.locked.load(Ordering::Relaxed) {
             return Reply::Error("the screen is locked".into());
         }
@@ -1817,7 +1711,7 @@ impl Daemon {
                 "that is for Assist, which is off: say or type what you want done".into(),
             );
         }
-        self.help(want, String::new(), true);
+        self.word_bubble(bubble);
         Reply::Done("working on it".into())
     }
 
@@ -1828,11 +1722,11 @@ impl Daemon {
             let Some(meeting) = ears.meeting.take() else {
                 return "Assist is not on.".into();
             };
-            // Back to what the settings say.
-            let usual = Ears::new(&self.ctx.config.hearing);
-            ears.computer = usual.computer || ears.shows();
+            // The computer is heard again only as the settings say.
+            ears.assist_failed = false;
             meeting
         };
+        self.sync_ears();
         self.ctx.in_meeting.store(false, Ordering::Relaxed);
         log!("assist is off");
         // The model for code is not asked for a while.
@@ -1901,7 +1795,7 @@ impl Daemon {
                 if daemon.ensure_desktop().await.is_none() && wanted && first {
                     notify(
                         "Gesit cannot see the screen",
-                        "Screen sharing was not allowed or is not available. Quit Gesit and open it again to be asked once more.",
+                        "Screen sharing was not allowed or is not available. Open Gesit's window and press \"Ask to share the screen again\" on Home.",
                     );
                 }
                 daemon.refresh_tray().await;
@@ -1920,14 +1814,21 @@ impl Daemon {
 
     /// Returns the screen session, opening it if it is not open or has ended.
     async fn ensure_desktop(&self) -> Option<Arc<Desktop>> {
+        self.connect_desktop().await.ok()
+    }
+
+    /// The same, with why there is no screen session when there is none.
+    /// A session that was refused, lost or ended is asked for anew, as
+    /// often as this is called.
+    async fn connect_desktop(&self) -> Result<Arc<Desktop>> {
         if !self.ctx.config.screen.enabled {
-            return None;
+            bail!("looking at the screen is turned off in the settings");
         }
         let _one_at_a_time = self.connecting.lock().await;
         if let Some(desktop) = self.ctx.desktop.read().await.clone()
             && desktop.is_alive()
         {
-            return Some(desktop);
+            return Ok(desktop);
         }
         // One that has ended may still capture other screens.
         let ended = self.ctx.desktop.write().await.take();
@@ -1939,21 +1840,55 @@ impl Daemon {
                 log!("screen {}", shared_as(&desktop));
                 *self.ctx.desktop.write().await = Some(desktop.clone());
                 self.write_device();
-                Some(desktop)
+                Ok(desktop)
             }
             Err(e) => {
                 log!("screen not shared: {e:#}");
                 *self.ctx.desktop.write().await = None;
-                None
+                Err(e)
             }
         }
     }
 
-    /// Has the file that says what this computer is brought up to date.
-    /// Nobody waits for it.
+    /// Has grounding find again what this computer is, now that its screens
+    /// are known. Nobody waits for it.
     fn write_device(&self) {
         let ctx = self.ctx.clone();
-        tokio::spawn(async move { ctx.refresh_device().await });
+        tokio::spawn(async move { ctx.ground(crate::agent::Grounding::Refresh).await });
+    }
+
+    /// Keeps the memory small and its vectors made, a little at a time and
+    /// only while nothing else goes on: folding needs the user's AI.
+    async fn keep_memory(self: Arc<Self>) {
+        const EVERY: Duration = Duration::from_secs(120);
+        loop {
+            tokio::time::sleep(EVERY).await;
+            if !self.ctx.config.memory.learn
+                || !matches!(self.activity(), Activity::Idle | Activity::Listening)
+            {
+                continue;
+            }
+            let store = self.ctx.world.memory();
+            let over = {
+                let store = self.ctx.world.memory();
+                tokio::task::spawn_blocking(move || {
+                    !crate::memory::compact::over(&store.rows()).is_empty()
+                })
+                .await
+                .unwrap_or(false)
+            };
+            // A model of its own, so that no session of a request is touched.
+            let provider = match over {
+                true => Provider::new(self.ctx.config.active_provider(), self.http.clone()).ok(),
+                false => None,
+            };
+            if let Err(e) = crate::memory::compact::upkeep(&store, provider.as_ref(), true).await {
+                log!("the memory could not be kept small: {e:#}");
+            }
+            if let Some(provider) = provider {
+                provider.rest().await;
+            }
+        }
     }
 
     /// Says which screens there are. With `reshare` the desktop first asks
@@ -1977,15 +1912,14 @@ impl Daemon {
                 old.close().await;
             }
         }
-        let desktop = self.ensure_desktop().await;
+        let desktop = self.connect_desktop().await;
         self.refresh_tray().await;
         match desktop {
-            Some(desktop) => Reply::Done(screen_list(&desktop.screens())),
-            None => Reply::Error(
-                "no screen is shared: it was not allowed or is not available. \
-                 `gesit screens --reshare` asks again"
-                    .into(),
-            ),
+            Ok(desktop) => Reply::Done(screen_list(&desktop.screens())),
+            Err(e) => Reply::Error(format!(
+                "no screen is shared ({e:#}). Ask again from Gesit's window, Home, \
+                 or with `gesit screens --reshare`"
+            )),
         }
     }
 
@@ -2367,42 +2301,6 @@ impl Daemon {
         answered
     }
 
-    /// Serves a browser's companion for as long as it is connected.
-    async fn serve_browser(
-        &self,
-        browser: &str,
-        mut read: impl tokio::io::AsyncBufRead + Unpin,
-        mut write: impl AsyncWriteExt + Unpin,
-    ) {
-        let (connected, mut calls) = self.ctx.companions.connect(browser);
-        log!("a browser is connected");
-        self.write_device();
-        let sending = async {
-            while let Some(mut call) = calls.recv().await {
-                call.push('\n');
-                if write.write_all(call.as_bytes()).await.is_err() {
-                    return;
-                }
-            }
-        };
-        let hearing = async {
-            let mut line = String::new();
-            loop {
-                line.clear();
-                let got = (&mut read).take(BROWSER_ROOM).read_line(&mut line).await;
-                if !matches!(got, Ok(length) if length > 0 && line.ends_with('\n')) {
-                    return;
-                }
-                connected.heard(&line);
-            }
-        };
-        tokio::select! {
-            _ = sending => {}
-            _ = hearing => {}
-        }
-        log!("a browser is gone");
-    }
-
     /// Starts over with the config as it is now, if a change asked for
     /// that. A meeting is not cut short for it: then it waits for the
     /// meeting's end. True when it does start over.
@@ -2425,14 +2323,6 @@ impl Daemon {
     /// notifications where there is no bar.
     fn show(self: &Arc<Self>, event: &Event, heard: &str) {
         let bar = self.overlay.active();
-        if let Event::Say(text) | Event::Done(text) | Event::Error(text) | Event::Noted(text) =
-            event
-            && !text.trim().is_empty()
-        {
-            // Long enough to be read before a caption may take its place.
-            let read = Duration::from_secs_f32((2.0 + 0.05 * text.chars().count() as f32).min(8.0));
-            *self.answer_until.lock().unwrap() = Some(Instant::now() + read);
-        }
         // What Gesit says to a request is on the panel too, where one is
         // open and the request may have been typed.
         if let Event::Say(text) | Event::Done(text) | Event::Error(text) = event
@@ -2666,6 +2556,9 @@ impl Daemon {
     /// first short pause.
     async fn listen(self: Arc<Self>, announce: bool) -> Result<()> {
         let voice = self.ctx.config.voice.clone();
+        // Experimental: the embedder gets words only, and the words of every
+        // look may act at once.
+        let streaming = voice.streaming;
 
         let stt = self.engine().await?;
         self.start_router();
@@ -2717,12 +2610,11 @@ impl Daemon {
                             speaking = vad.in_speech();
                         }
                         if !vad.in_speech() {
+                            // Gesit always listens the quick way.
                             vad.set_manner(if daemon.ctx.live().is_some() {
                                 Manner::Words
-                            } else if daemon.fast.load(Ordering::Relaxed) {
-                                Manner::Fast
                             } else {
-                                Manner::Settings
+                                Manner::Fast
                             });
                         }
                         let event = senses.feed(&mut vad, &frame).await;
@@ -2735,8 +2627,16 @@ impl Daemon {
                         // with its place in time.
                         let live = vad.manner() == Manner::Words;
                         let event = event.map(|mut event| {
+                            // Streaming: a look of its own, whether or not
+                            // live commands are on.
+                            let look = match &mut event {
+                                VadEvent::Going(audio) if streaming => {
+                                    Some(vad.clip(std::mem::take(audio)))
+                                }
+                                _ => None,
+                            };
                             let clip = match &mut event {
-                                _ if !live => None,
+                                _ if !live || look.is_some() => None,
                                 VadEvent::Paused(audio)
                                 | VadEvent::Going(audio)
                                 | VadEvent::Ended { audio, .. } => {
@@ -2748,10 +2648,12 @@ impl Daemon {
                                 ms: vad.spoken_ms(),
                                 voiced_ms: vad.voiced_ms(),
                                 end: vad.place(),
+                                began: vad.began(),
                             };
                             Heard {
                                 event,
                                 clip,
+                                look,
                                 length,
                             }
                         });
@@ -2816,7 +2718,12 @@ impl Daemon {
         let mut crossing = Crossing::default();
         let (decided_tx, mut decided_rx) = unbounded_channel::<(u64, Option<Route>)>();
         let ask_ahead = |crossing: &mut Crossing, take: u64, audio: &[i16], voiced_ms: u64| {
-            let Some(router) = self.asked_router().filter(|router| router.hears()) else {
+            let Some(router) = self
+                .asked_router()
+                .filter(|router| asks_by_sound(streaming, router.hears()))
+            else {
+                // In streaming mode the words are waited for, and the router
+                // is asked with them alone.
                 return;
             };
             let sound = Arc::new(audio.to_vec());
@@ -2847,7 +2754,7 @@ impl Daemon {
         let ask_by_sound = |clip: &Clip, started: Instant| {
             let router = self
                 .asked_router()
-                .filter(|router| router.hears() && router.is_sure());
+                .filter(|router| asks_by_sound(streaming, router.hears()) && router.is_sure());
             let (Some(router), Some(live)) = (router, self.ctx.live()) else {
                 return;
             };
@@ -2871,19 +2778,95 @@ impl Daemon {
                 });
             });
         };
-        let look_through = |clip: Clip, going: bool, started: Instant| {
+        // Streaming: the names Gesit opens by itself, read again at every
+        // utterance (what is installed changes while Gesit runs), and what
+        // the embedder made of names that were not among them.
+        let known = Arc::new(Mutex::new(Arc::new(Known::new(&[]))));
+        let guessed: Guessed = Arc::default();
+        let learn_names = || {
+            if !streaming {
+                return;
+            }
+            let (daemon, known) = (self.clone(), known.clone());
+            tokio::spawn(async move {
+                let names = tokio::task::spawn_blocking(move || {
+                    let apps = daemon.ctx.world.apps();
+                    apps.into_iter().map(|app| app.name).collect::<Vec<_>>()
+                });
+                if let Ok(names) = names.await {
+                    *known.lock().unwrap() = Arc::new(Known::new(&names));
+                }
+            });
+        };
+        learn_names();
+        // The clauses Gesit carries out by itself, one after the other in
+        // the order they were said: the next starts when the one before is
+        // done.
+        let (own_tx, mut own_rx) = unbounded_channel::<OwnStep>();
+        let daemon = self.clone();
+        let _own = AbortOnDrop(tokio::spawn(async move {
+            while let Some(step) = own_rx.recv().await {
+                daemon.act_own(step).await;
+            }
+        }));
+        let queue = |fresh: Vec<Clause>, end: u64, voice_began: u64, cut_at: Instant| {
+            for clause in fresh {
+                if let Some(target) = clause.target {
+                    let _ = own_tx.send(OwnStep {
+                        target,
+                        words: clause.text,
+                        voice_began,
+                        end,
+                        cut_at,
+                    });
+                }
+            }
+        };
+        // The looks made out at once, the one that waits for room, the
+        // clauses carried out in this utterance and whether it was said to
+        // Gesit by name.
+        let mut looks = Looks::default();
+        let mut look_waiting: Option<(Clip, Instant)> = None;
+        let mut streamed = Done::default();
+        let mut called = false;
+
+        let look_through = |clip: Clip, going: bool, started: Instant, of: Option<LookOf>| {
             let live = self.ctx.live();
             let (stt, voice, live_tx) = (stt.clone(), voice.clone(), live_tx.clone());
+            let daemon = self.clone();
+            let known = known.lock().unwrap().clone();
+            let guessed = guessed.clone();
             tokio::spawn(async move {
+                let began = clip.voiced.first().copied().unwrap_or(clip.end);
                 let (length, done) = (Length::of(&clip), clip.done);
                 let (stt, voice, audio) = (&stt, &voice, &clip.audio);
                 let ask = |words: Option<String>| async move {
                     stt.transcribe(voice, audio.clone(), words.as_deref()).await
                 };
                 // The words to expect go along with every look.
-                let result = match live {
-                    Some(live) => live::transcript(&live, length.voiced_ms, ask).await,
+                let result = match &live {
+                    Some(live) => live::transcript(live, length.voiced_ms, ask).await,
                     None => ask(None).await.map(|text| (text, None)),
+                };
+                // Streaming: the same words go to the embedder's text side
+                // when they were no live command word for word.
+                let guess = match (&result, &live) {
+                    (Ok((text, _)), Some(live)) if streaming => {
+                        daemon
+                            .match_words(live, text, length.voiced_ms, &done)
+                            .await
+                    }
+                    _ => None,
+                };
+                // Streaming: what of the words Gesit can do by itself.
+                let (clauses, called) = match (&result, of) {
+                    (Ok((text, _)), Some(of)) => {
+                        let clauses = daemon
+                            .own_clauses(text, &known, of.whole, false, live.as_deref(), &guessed)
+                            .await;
+                        (clauses, daemon.is_called(text))
+                    }
+                    _ => (Vec::new(), false),
                 };
                 let _ = live_tx.send(LookedThrough {
                     length,
@@ -2891,17 +2874,63 @@ impl Daemon {
                     going,
                     started,
                     result,
+                    guess,
+                    began,
+                    look: of,
+                    clauses,
+                    called,
                 });
             });
+        };
+        // Streaming: a look starts at once while fewer than
+        // `clauses::LOOKS_AT_ONCE` are under way; otherwise it waits, the
+        // newest in place of the one before.
+        let start_look = |looks: &mut Looks,
+                          waiting: &mut Option<(Clip, Instant)>,
+                          clip: Clip,
+                          cut_at: Instant,
+                          voice_began: u64| {
+            if !looks.may_start() {
+                *waiting = Some((clip, cut_at));
+                return;
+            }
+            let whole = clip.end.saturating_sub(clip.audio.len() as u64) <= voice_began;
+            let of = LookOf {
+                look: looks.start(),
+                whole,
+                voice_began,
+            };
+            look_through(clip, true, cut_at, Some(of));
         };
 
         'hear: loop {
             tokio::select! {
                 event = vad_rx.recv() => {
                     let Some(heard) = event else { bail!("the microphone reader stopped") };
-                    let Heard { event, clip, length: now } = heard?;
+                    let Heard { event, clip, look, length: now } = heard?;
                     length = now;
-                    if let Some(clip) = clip {
+                    if matches!(event, VadEvent::Ended { .. } | VadEvent::Dropped) {
+                        // Over: the pause's words settle what is left, and a
+                        // look that is still out comes too late.
+                        looks.next_utterance();
+                        look_waiting = None;
+                    }
+                    if matches!(event, VadEvent::Started) {
+                        // A new utterance: what the looks of the last one
+                        // still say counts no more.
+                        looks.next_utterance();
+                        (look_waiting, streamed, called) = (None, Done::default(), false);
+                        learn_names();
+                    }
+                    if let Some(clip) = look {
+                        // Streaming: never while Assist is on or a question
+                        // waits for its answer.
+                        if self.streams()
+                            && let Some(clip) = takes.look_now(clip)
+                        {
+                            start_look(&mut looks, &mut look_waiting, clip, Instant::now(), length.began);
+                        }
+                    } else if let Some(clip) = clip {
                         match event {
                             VadEvent::Started | VadEvent::Resumed => {
                                 if event == VadEvent::Started {
@@ -2929,14 +2958,9 @@ impl Daemon {
                             }
                         }
                     } else { match event {
-                        // While captions run, the microphone may only be
-                        // hearing the loudspeakers: the bar stays theirs
-                        // until a request is made out.
                         VadEvent::Started => {
-                            if !self.captioning() {
-                                self.speaking.store(true, Ordering::Relaxed);
-                                self.overlay.scene(Scene::Listening);
-                            }
+                            self.speaking.store(true, Ordering::Relaxed);
+                            self.overlay.scene(Scene::Listening);
                         }
                         // Only with live commands on.
                         VadEvent::Going(_) => {}
@@ -2945,9 +2969,7 @@ impl Daemon {
                             settled = None;
                             ask_ahead(&mut crossing, take, &audio, length.voiced_ms);
                             send_to_stt(take, audio);
-                            if !self.captioning() {
-                                self.overlay.scene(Scene::Transcribing);
-                            }
+                            self.overlay.scene(Scene::Transcribing);
                         }
                         VadEvent::Resumed => {
                             // The user is still talking: the guess is void.
@@ -2958,10 +2980,8 @@ impl Daemon {
                                 let _ = gate.send(Gate::Abort);
                                 self.stop_generation(generation).await;
                             }
-                            if !self.captioning() {
-                                self.speaking.store(true, Ordering::Relaxed);
-                                self.overlay.scene(Scene::Listening);
-                            }
+                            self.speaking.store(true, Ordering::Relaxed);
+                            self.overlay.scene(Scene::Listening);
                         }
                         VadEvent::Ended { audio, changed_since_pause } => {
                             self.speaking.store(false, Ordering::Relaxed);
@@ -2970,10 +2990,8 @@ impl Daemon {
                                 settled = None;
                                 ask_ahead(&mut crossing, take, &audio, length.voiced_ms);
                                 send_to_stt(take, audio);
-                                awaiting.push(Utterance { take, length, live: None });
-                                if !self.captioning() {
-                                    self.overlay.scene(Scene::Transcribing);
-                                }
+                                awaiting.push(Utterance { take, length, live: None, streamed: streamed.clone() });
+                                self.overlay.scene(Scene::Transcribing);
                             } else if let Some((_, gate)) = speculative.take() {
                                 // The guess was right: let it act.
                                 let _ = gate.send(Gate::Go);
@@ -2994,10 +3012,6 @@ impl Daemon {
                                         let fate = self.take_request(wish).await;
                                         tell(length.ms, fate);
                                     }
-                                    Some(Settled::Ignored(text)) => {
-                                        self.overheard(&text);
-                                        tell(length.ms, Fate::Ignored);
-                                    }
                                     Some(Settled::Direct(command, Some(wish))) => {
                                         let fate = self.take_direct(&command, wish, length).await;
                                         tell(length.ms, fate);
@@ -3005,12 +3019,12 @@ impl Daemon {
                                     // Done below, like one that was decided
                                     // after the end.
                                     Some(Settled::Direct(command, None)) => {
-                                        awaiting.push(Utterance { take, length, live: None });
+                                        awaiting.push(Utterance { take, length, live: None, streamed: streamed.clone() });
                                         send_route(take, None, Route::Direct(command));
                                     }
                                     // The pause's transcript has not arrived
                                     // yet.
-                                    None => awaiting.push(Utterance { take, length, live: None }),
+                                    None => awaiting.push(Utterance { take, length, live: None, streamed: streamed.clone() }),
                                 }
                             }
                         }
@@ -3044,7 +3058,41 @@ impl Daemon {
                     }
                 }
                 Some(looked) = live_rx.recv() => {
-                    let LookedThrough { length: of, done, going, started, result } = looked;
+                    let LookedThrough {
+                        length: of,
+                        done,
+                        going,
+                        started,
+                        result,
+                        guess,
+                        began,
+                        look: look_of,
+                        clauses,
+                        called: said_to_gesit,
+                    } = looked;
+                    if let Some(of) = look_of {
+                        // Room for the look that waits, which starts now.
+                        let newest = looks.ended(of.look);
+                        if let Some((clip, cut_at)) = look_waiting.take()
+                            && self.streams()
+                        {
+                            start_look(&mut looks, &mut look_waiting, clip, cut_at, length.began);
+                        }
+                        if !newest {
+                            // A newer look was handled already.
+                            continue;
+                        }
+                    }
+                    // Streaming: the clauses that are complete are carried
+                    // out now, in order, each once in the utterance. Never
+                    // what was said to somebody else.
+                    called |= said_to_gesit;
+                    if let Some(of_look) = look_of
+                        && called
+                    {
+                        let fresh = streamed.fresh(&clauses);
+                        queue(fresh, of.end, of_look.voice_began, started);
+                    }
                     if !takes.words_wanted(of.end) {
                         // Its sound settled it first: the words are for
                         // nothing.
@@ -3057,7 +3105,28 @@ impl Daemon {
                             None
                         }
                     };
-                    if going && said == Some(Said::TooMany) {
+                    // Streaming: what the embedder found in words that were
+                    // no live command word for word acts like one, and its
+                    // stretch is cut out, so it cannot act twice.
+                    let guessed = match guess {
+                        Some(found) if said.is_none() && self.ctx.live().is_some() => {
+                            self.act_on(std::slice::from_ref(&found), started, Road::Streamed)
+                                .await
+                                > 0
+                        }
+                        _ => false,
+                    };
+                    if guessed {
+                        takes.tried(Some(of.end));
+                        taken.fetch_max(of.end, Ordering::Relaxed);
+                        if !going {
+                            self.speaking.store(false, Ordering::Relaxed);
+                        }
+                        (acted, told) = (true, true);
+                        let waited = started.elapsed().as_millis();
+                        log!("{}", streamed_line(since_voice_ms(of.end, began, waited)));
+                        tell(of.ms, Fate::Live);
+                    } else if going && said == Some(Said::TooMany) {
                         // Not to be believed with the expected words nor
                         // without: this much of the sound is thrown away, or
                         // a longer look would find time for all of them.
@@ -3077,7 +3146,13 @@ impl Daemon {
                         if did > 0 {
                             (acted, told) = (true, false);
                         }
-                        if let Some(upto) = takes.looked(of.end, &commands, did) {
+                        let upto = if streaming {
+                            // Beside a stretch that may be tried at a pause.
+                            takes.looked_beside(of.end, &commands, did)
+                        } else {
+                            takes.looked(of.end, &commands, did)
+                        };
+                        if let Some(upto) = upto {
                             taken.fetch_max(upto, Ordering::Relaxed);
                             (acted, told) = (true, true);
                             tell(of.ms, Fate::Live);
@@ -3094,7 +3169,7 @@ impl Daemon {
                     }
                 }
                 Some((of_take, started, result)) = stt_rx.recv() => {
-                    let ended = awaiting
+                    let mut ended = awaiting
                         .iter()
                         .position(|said| said.take == of_take)
                         .map(|at| awaiting.remove(at));
@@ -3113,6 +3188,10 @@ impl Daemon {
                         awaiting.extend(ended);
                         continue;
                     }
+                    // Streaming: what was carried out while it was said, of
+                    // the utterance that ended or the one in progress.
+                    let mut ended_streamed =
+                        ended.as_mut().map(|said| std::mem::take(&mut said.streamed));
                     let outcome = 'made: {
                         let text = match result {
                             Ok(text) => text,
@@ -3207,6 +3286,31 @@ impl Daemon {
                             self.refresh_tray().await;
                             break 'made Some(Settled::Fate(Fate::Stopped));
                         }
+                        // Streaming: what Gesit can do by itself is done now,
+                        // if the looks did not do it yet; what was done is not
+                        // done again, and only the rest goes to the user's
+                        // AI, with a note of what was. Settled for good only
+                        // at the end: a short pause leaves the last clause
+                        // open.
+                        let request = if streaming && self.streams() {
+                            let done = match ended_streamed.as_mut() {
+                                Some(done) => done,
+                                None => &mut streamed,
+                            };
+                            let known = known.lock().unwrap().clone();
+                            let live = self.ctx.live();
+                            let clauses = self
+                                .own_clauses(&request, &known, true, confirmed, live.as_deref(), &guessed)
+                                .await;
+                            queue(done.fresh(&clauses), of.end, of.began, started);
+                            match (done.note(), clauses::remainder(&clauses)) {
+                                (None, _) => request,
+                                (Some(_), None) => break 'made Some(Settled::Fate(Fate::Streamed)),
+                                (Some(note), Some(rest)) => format!("{rest}. {note}"),
+                            }
+                        } else {
+                            request
+                        };
                         let request = match crossing.words(of_take, request) {
                             Step::Words(request) if self.asked_router().is_none() => request,
                             step => {
@@ -3214,7 +3318,7 @@ impl Daemon {
                                 // answered. Until then it counts as not made
                                 // out yet.
                                 if confirmed {
-                                    awaiting.push(Utterance { take: of_take, length: of, live: None });
+                                    awaiting.push(Utterance { take: of_take, length: of, live: None, streamed: ended_streamed.clone().unwrap_or_default() });
                                 }
                                 match step {
                                     Step::Words(text) => {
@@ -3251,7 +3355,6 @@ impl Daemon {
                         // Taken or kept above.
                         Some(
                             Settled::Told
-                            | Settled::Ignored(_)
                             | Settled::Request(_)
                             | Settled::Answer(_)
                             | Settled::Direct(..),
@@ -3280,8 +3383,7 @@ impl Daemon {
                         // The user went on speaking: more than this was said.
                         continue;
                     }
-                    let writing = route == Route::Write;
-                    let wish = text.map(|text| Wish { text, writing });
+                    let wish = text.map(|text| Wish { text });
                     if let Some(said) = ended {
                         let of = said.length;
                         let fate = match (route, wish) {
@@ -3305,17 +3407,10 @@ impl Daemon {
                                 Fate::Nothing
                             }
                             (_, None) => Fate::Nothing,
-                            (Route::Ignore, Some(wish)) => {
-                                self.rest_bar();
-                                self.overheard(&wish.text);
-                                Fate::Ignored
-                            }
                             (Route::Direct(command), Some(wish)) => {
                                 self.take_direct(&command, wish, of).await
                             }
-                            (Route::Write | Route::Think, Some(wish)) => {
-                                self.take_request(wish).await
-                            }
+                            (Route::Think, Some(wish)) => self.take_request(wish).await,
                         };
                         tell(of.ms, fate);
                     } else {
@@ -3324,11 +3419,7 @@ impl Daemon {
                         settled = match (route, wish) {
                             (Route::Direct(command), wish) => Some(Settled::Direct(command, wish)),
                             (_, None) => None,
-                            (Route::Ignore, Some(wish)) => {
-                                self.rest_bar();
-                                Some(Settled::Ignored(wish.text))
-                            }
-                            (Route::Write | Route::Think, Some(wish)) => {
+                            (Route::Think, Some(wish)) => {
                                 match self.guess(wish).await {
                                     Ok(started) => {
                                         speculative = Some(started);
@@ -3347,11 +3438,13 @@ impl Daemon {
                     if takes.sound_may_settle(clip.end) {
                         ask_by_sound(&clip, started);
                     }
-                    look_through(clip, false, started);
+                    // Its clauses wait for the end: a short pause leaves
+                    // the last one open.
+                    look_through(clip, false, started, None);
                 }
                 // Never by its sound: the last word of a look may be the
                 // start of a sentence.
-                Next::Look(clip) => look_through(clip, true, Instant::now()),
+                Next::Look(clip) => look_through(clip, true, Instant::now(), None),
                 // No live command, but something was said: a request. It was
                 // looked through with the words to expect already, so this
                 // time it is heard without them, as any sentence is.
@@ -3365,6 +3458,7 @@ impl Daemon {
                         take,
                         length,
                         live: Some(clip.done),
+                        streamed: streamed.clone(),
                     });
                     send_to_stt(take, clip.audio);
                     self.overlay.scene(Scene::Transcribing);
@@ -3414,6 +3508,161 @@ impl Daemon {
             log!("{}", doubted_line(heard, voiced_ms, again.is_some(), taken));
         }
         read.map(|(said, _)| said)
+    }
+
+    /// Streaming mode: the live command the embedder's text side finds in
+    /// `text`, a stretch of which nothing was carried out yet (`done`), when
+    /// the words were no live command word for word. Asked with the words
+    /// alone, never the sound. Not while a question waits, nor for what the
+    /// computer itself said.
+    async fn match_words(
+        &self,
+        live: &Live,
+        text: &str,
+        voiced_ms: u64,
+        done: &[String],
+    ) -> Option<(String, Action)> {
+        let commands = live.words();
+        let wanted = guess_wanted(
+            true,
+            live.read(text, voiced_ms).is_some(),
+            !commands.is_empty(),
+            done.is_empty(),
+            self.ctx.is_waiting(),
+        );
+        if !wanted || agent::normalize(text).is_empty() {
+            return None;
+        }
+        if self.hears_computer() && self.ctx.heard.lock().unwrap().is_echo(text) {
+            return None;
+        }
+        let router = self.asked_router()?;
+        let state = RouteState {
+            transcript: text.to_string(),
+            commands,
+            audio: None,
+            ..RouteState::default()
+        };
+        match self.decided(router.as_ref(), &state).await {
+            Route::Direct(command) => live.by_text(&command),
+            Route::Think => None,
+        }
+    }
+
+    /// Streaming: whether speech is looked at and acted on while it is said.
+    /// Not with Assist on, where talk is not a request, and not while a
+    /// question waits for its answer.
+    fn streams(&self) -> bool {
+        !self.ctx.in_meeting.load(Ordering::Relaxed) && !self.ctx.is_waiting()
+    }
+
+    /// Whether words were said to Gesit: by name, where it has one to be
+    /// called by.
+    fn is_called(&self, text: &str) -> bool {
+        let call = self.call_word();
+        call.is_empty() || stt::addressed(text, &call).is_some()
+    }
+
+    /// Streaming: the clauses of `text` (`clauses::read`), each with what
+    /// Gesit can open by itself. None for what the computer itself said, nor
+    /// while Gesit does not stream ([`Daemon::streams`]). A clause that is a
+    /// live command is left to them; a name that is not known is matched by
+    /// the embedder's text side, where it runs.
+    async fn own_clauses(
+        &self,
+        text: &str,
+        known: &Known,
+        whole: bool,
+        at_pause: bool,
+        live: Option<&Live>,
+        guessed: &Guessed,
+    ) -> Vec<Clause> {
+        if !self.streams() || agent::normalize(text).is_empty() {
+            return Vec::new();
+        }
+        if self.hears_computer() && self.ctx.heard.lock().unwrap().is_echo(text) {
+            return Vec::new();
+        }
+        let mut clauses = clauses::read(text, known, whole, at_pause);
+        for clause in &mut clauses {
+            let words = clause.text.split(' ').count() as u64;
+            if live.is_some_and(|live| live.read(&clause.text, 1000 * words).is_some()) {
+                clause.target = None;
+                clause.complete = false;
+                continue;
+            }
+            if let Some(name) = clause.unknown.clone()
+                && let Some(target) = self.name_by_embedder(&name, known, guessed).await
+            {
+                clause.target = Some(target);
+                clause.complete = true;
+            }
+        }
+        clauses
+    }
+
+    /// The application or site the embedder's text side finds for a name
+    /// that is none of them word for word, with "open <name>" for each of
+    /// the nearest names as the commands. Asked once a name.
+    async fn name_by_embedder(
+        &self,
+        name: &str,
+        known: &Known,
+        guessed: &Guessed,
+    ) -> Option<Target> {
+        if let Some(found) = guessed.lock().unwrap().get(name) {
+            return found.clone();
+        }
+        let router = self.asked_router()?;
+        let commands = known.anchors(name, clauses::MOST_ANCHORS);
+        if commands.is_empty() {
+            return None;
+        }
+        let state = RouteState {
+            transcript: format!("open {name}"),
+            commands,
+            audio: None,
+            ..RouteState::default()
+        };
+        let found = match self.decided(router.as_ref(), &state).await {
+            Route::Direct(anchor) => known.by_anchor(&anchor),
+            Route::Think => None,
+        };
+        let mut guessed = guessed.lock().unwrap();
+        if guessed.len() >= clauses::MOST_ANCHORS {
+            guessed.clear();
+        }
+        guessed.insert(name.to_string(), found.clone());
+        found
+    }
+
+    /// Carries out a clause Gesit took from the words by itself, with the
+    /// checks of any action (`agent::act_own`). Its name goes on the bar at
+    /// once, as a live command's word does. One that needs the user's yes
+    /// goes to the user's AI as a request of its own, which asks.
+    async fn act_own(self: &Arc<Self>, step: OwnStep) {
+        let shown = step.target.shown();
+        self.overlay
+            .say_at_once(Scene::Hint, Caption::new(format!("Open {shown}")));
+        match agent::act_own(&self.ctx, &step.target.action()).await {
+            Ok(true) => {
+                let waited = step.cut_at.elapsed().as_millis();
+                let since_voice = since_voice_ms(step.end, step.voice_began, waited);
+                log!("{}", own_line(since_voice, waited));
+            }
+            Ok(false) => {
+                log!("streaming: an action needs a yes and goes to the model");
+                self.rest_bar();
+                let fate = self.take_request(Wish::new(step.words)).await;
+                crate::debug!("streamed action as a request: {fate:?}");
+            }
+            Err(e) => {
+                // Not the error in the log: it holds the name.
+                log!("streaming: an action from the words failed");
+                self.overlay
+                    .say(Scene::Error, Caption::new(format!("{e:#}")));
+            }
+        }
     }
 
     /// Does at once what was said, if it was a live command, also while a
@@ -3525,11 +3774,11 @@ impl Daemon {
 
     // --- The router ---------------------------------------------------------
 
-    /// Gets the router ready, where the settings ask for one. What is said
-    /// meanwhile goes to the model.
+    /// Gets the embedder ready, downloading it first where it is not here
+    /// yet. What is said meanwhile, and whenever it fails, goes to the
+    /// user's AI.
     fn start_router(self: &Arc<Self>) {
-        let off = self.ctx.config.router.kind == crate::config::RouterKind::Off;
-        if off || self.router_started.swap(true, Ordering::Relaxed) {
+        if self.router_started.swap(true, Ordering::Relaxed) {
             return;
         }
         let daemon = self.clone();
@@ -3537,11 +3786,11 @@ impl Daemon {
             let config = &daemon.ctx.config;
             match route::open(&config.router, &daemon.http).await {
                 Ok(router) => {
-                    log!("the router is ready");
-                    *daemon.router.lock().unwrap() = router;
+                    log!("the embedder is ready");
+                    *daemon.router.lock().unwrap() = Some(router);
                 }
                 Err(e) => {
-                    log!("no router, so the model decides: {e:#}");
+                    log!("no embedder, so the user's AI decides: {e:#}");
                     // Listening anew tries again.
                     daemon.router_started.store(false, Ordering::Relaxed);
                 }
@@ -3572,7 +3821,8 @@ impl Daemon {
             return Route::Think;
         };
         let front = self.ctx.world.front().await;
-        let sound = sound.filter(|_| router.hears());
+        let streaming = self.ctx.config.voice.streaming;
+        let sound = sound.filter(|_| asks_by_sound(streaming, router.hears()));
         let state = self.route_state(text, sound, front).await;
         self.decided(router.as_ref(), &state).await
     }
@@ -3637,16 +3887,6 @@ impl Daemon {
         state
     }
 
-    /// Keeps talk that the router found not to be for Gesit, so that a later
-    /// request can ask about it.
-    fn overheard(self: &Arc<Self>, text: &str) {
-        if self.ctx.in_meeting.load(Ordering::Relaxed) {
-            self.on_heard(Who::Mic, text);
-        } else {
-            self.ctx.heard.lock().unwrap().push(Who::Mic, text);
-        }
-    }
-
     /// Carries out a command the router named, like any live command and with
     /// the same checks. False when it is none, or the user has to be asked.
     async fn do_direct(&self, command: &str, voiced_ms: u64) -> bool {
@@ -3655,8 +3895,9 @@ impl Daemon {
             return !self.ctx.is_waiting() && self.recall(command, voiced_ms, started).await;
         };
         // An embedder names it from the sound, any other router from words.
+        let streaming = self.ctx.config.voice.streaming;
         let road = match self.asked_router() {
-            Some(router) if router.hears() => Road::Sound,
+            Some(router) if asks_by_sound(streaming, router.hears()) => Road::Sound,
             _ => Road::Words,
         };
         match live.read(command, voiced_ms) {
@@ -3836,11 +4077,10 @@ impl Daemon {
                     Err(e) => Reply::Error(format!("{e:#}")),
                 }
             }
-            Request::Companions => Reply::Done(self.ctx.companions.browsers().join("\n")),
-            Request::Companion { browser } => {
-                self.serve_browser(&browser, read, write).await;
-                return;
-            }
+            Request::Memory { act } => match self.ctx.ground_memory(act).await {
+                Ok(said) => Reply::Done(said.trim().to_string()),
+                Err(e) => Reply::Error(format!("{e:#}")),
+            },
             Request::Quit => {
                 self.quit.notify_one();
                 Reply::Done("stopping".into())
@@ -3871,7 +4111,6 @@ impl Daemon {
             attachments,
             use_screen: screen,
             spoken: false,
-            writing: false,
         })
     }
 
@@ -3903,12 +4142,6 @@ impl Daemon {
                 }
                 .to_string(),
             ];
-            if ears.captions {
-                parts.push("captions on".into());
-            }
-            if !ears.translate.is_empty() {
-                parts.push(format!("translated into {}", ears.translate));
-            }
             if let Some(meeting) = &ears.meeting {
                 parts.push(format!("written down in {}", meeting.file.display()));
             }
@@ -3946,20 +4179,14 @@ impl Daemon {
             Activity::Asking => "asking",
         };
         let asking = self.ctx.is_waiting();
-        let (captions, translate, meeting) = {
+        let meeting = {
             let ears = self.ears.lock().unwrap();
-            (
-                ears.captions,
-                ears.translate.clone(),
-                ears.meeting
-                    .as_ref()
-                    .map(|meeting| meeting.file.display().to_string()),
-            )
+            ears.meeting
+                .as_ref()
+                .map(|meeting| meeting.file.display().to_string())
         };
         State {
             hears_computer: self.hears_computer(),
-            captions,
-            translate,
             meeting: meeting.is_some(),
             meeting_file: meeting.unwrap_or_default(),
             mode: self.mode(),
@@ -3989,44 +4216,8 @@ fn tell_of_retired_engine(voice: &crate::config::Voice) {
     if first_time(&crate::config::state_dir().join("told-engine-retired"), was) {
         notify(
             "Gesit hears you with another engine now",
-            &stt::retired_note(voice, was),
+            &stt::retired_note(was),
         );
-    }
-}
-
-/// A larger model the settings name that this computer cannot run: the
-/// default of its kind runs instead, and the user is told once for each.
-fn tell_of_unfit_models(config: &Config) {
-    let unfit = &config.unfit;
-    if let Some(why) = &unfit.voice {
-        log!("the settings name a speech model this computer cannot run: using Parakeet");
-        let key = format!("voice {}", config.voice.large_model.key());
-        if first_time(&crate::config::state_dir().join("told-voice-unfit"), &key) {
-            notify(
-                "Gesit hears you with Parakeet",
-                &format!(
-                    "{why} Parakeet listens instead. You can choose another engine in the settings, under Voice."
-                ),
-            );
-        }
-    }
-    if let Some(why) = unfit
-        .router
-        .as_ref()
-        .filter(|_| config.router.kind == crate::config::RouterKind::Local)
-    {
-        log!("the settings name a decision model this computer cannot run: using d1-omni-600M");
-        if first_time(
-            &crate::config::state_dir().join("told-router-unfit"),
-            "router",
-        ) {
-            notify(
-                "Gesit decides with d1-omni-600M",
-                &format!(
-                    "{why} d1-omni-600M decides instead. You can choose another on the Model page of the settings."
-                ),
-            );
-        }
     }
 }
 
@@ -4064,14 +4255,6 @@ fn first_time(file: &Path, what: &str) -> bool {
     true
 }
 
-/// Help that is nothing but a card.
-fn only_card(card: Option<Card>) -> Help {
-    Help {
-        card,
-        ..Help::default()
-    }
-}
-
 /// A spoken request, as a task.
 fn spoken(wish: Wish) -> TaskInput {
     TaskInput {
@@ -4079,7 +4262,6 @@ fn spoken(wish: Wish) -> TaskInput {
         attachments: Vec::new(),
         use_screen: true,
         spoken: true,
-        writing: wish.writing,
     }
 }
 
@@ -4127,8 +4309,9 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(8);
 #[cfg(test)]
 mod tests {
     use super::{
-        Fate, MOST_WAITING, Road, WordsFirst, acted_line, doubted_line, heard_line, keep_waiting,
-        sound_may_decide, spoken_outcome, stops,
+        Fate, MOST_WAITING, Road, WordsFirst, acted_line, asks_by_sound, doubted_line,
+        guess_wanted, heard_line, keep_waiting, since_voice_ms, sound_may_decide, spoken_outcome,
+        stops, streamed_line,
     };
     use crate::agent::screen_list;
 
@@ -4180,7 +4363,6 @@ mod tests {
             "heard 0.8 s: sent to the model"
         );
         assert_eq!(heard_line(40, Fate::Short), "heard 0.0 s: too short");
-        assert!(heard_line(900, Fate::Ignored).contains("dropped by the router"));
         assert_eq!(
             heard_line(1100, Fate::Waiting),
             "heard 1.1 s: waiting behind the running request"
@@ -4193,6 +4375,56 @@ mod tests {
             acted_line(2, Road::Words, 356),
             "2 live command(s) by words, 356 ms after it was said"
         );
+        assert_eq!(
+            acted_line(1, Road::Streamed, 90),
+            "1 live command(s) by streamed words, 90 ms after it was said"
+        );
+        assert_eq!(
+            streamed_line(640),
+            "streaming: a live command from the words, 640 ms after the voice began"
+        );
+    }
+
+    #[test]
+    fn streaming_never_sends_the_embedder_sound() {
+        assert!(asks_by_sound(false, true));
+        assert!(!asks_by_sound(true, true));
+        assert!(!asks_by_sound(false, false));
+        assert!(!asks_by_sound(true, false));
+    }
+
+    #[test]
+    fn only_words_that_were_no_command_exactly_go_to_the_embedder() {
+        // Streaming, no exact match, commands at hand, nothing done, nobody
+        // asked: the words are matched.
+        assert!(guess_wanted(true, false, true, true, false));
+        assert!(
+            !guess_wanted(false, false, true, true, false),
+            "streaming off"
+        );
+        assert!(
+            !guess_wanted(true, true, true, true, false),
+            "matched exactly"
+        );
+        assert!(
+            !guess_wanted(true, false, false, true, false),
+            "no commands"
+        );
+        assert!(
+            !guess_wanted(true, false, true, false, false),
+            "acted on already"
+        );
+        assert!(
+            !guess_wanted(true, false, true, true, true),
+            "a question waits"
+        );
+    }
+
+    #[test]
+    fn the_time_since_the_voice_began_counts_the_stretch_and_the_wait() {
+        // 0.5 s of stretch at 16 kHz, then 140 ms of making it out.
+        assert_eq!(since_voice_ms(16_000, 8_000, 140), 640);
+        assert_eq!(since_voice_ms(100, 200, 30), 30);
     }
 
     #[test]
@@ -4260,24 +4492,27 @@ mod tests {
     }
 
     #[test]
-    fn captions_and_translations_need_the_computer_to_be_heard() {
-        let ears = |computer: bool, captions: bool, translate: &str| {
-            super::Ears::new(&crate::config::Hearing {
-                computer,
-                captions,
-                translate: translate.into(),
-                ..Default::default()
-            })
-        };
-        let off = ears(false, false, " ");
-        assert!(!off.computer && !off.shows() && off.meeting.is_none());
-        let listening = ears(true, false, "");
-        assert!(listening.computer && !listening.shows());
-        let captions = ears(false, true, "");
-        assert!(captions.computer && captions.shows());
-        let translated = ears(false, false, " English ");
-        assert!(translated.computer && translated.shows());
-        assert_eq!(translated.translate, "English");
+    fn assist_always_hears_the_computer_and_then_goes_back_to_the_setting() {
+        let mut ears = super::Ears::new(&crate::config::Hearing::default());
+        assert!(!ears.computer && !ears.wants_computer());
+        let dir = std::env::temp_dir().join(format!("gesit-ears-test-{}", std::process::id()));
+        ears.meeting = Some(crate::hearing::Meeting::start(&dir, "2026-12-18 10.00").unwrap());
+        assert_eq!(
+            ears.wants_computer(),
+            crate::mic::Microphone::HEARS_COMPUTER
+        );
+        // It could not be heard: not tried again in this Assist.
+        ears.assist_failed = true;
+        assert!(!ears.wants_computer());
+        ears.meeting = None;
+        ears.assist_failed = false;
+        assert!(!ears.wants_computer());
+        let on = super::Ears::new(&crate::config::Hearing {
+            computer: true,
+            ..Default::default()
+        });
+        assert!(on.wants_computer());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4301,12 +4536,11 @@ mod tests {
     }
 }
 
-/// What AI apps and browsers ask of Gesit, over a connection like theirs.
+/// What AI apps ask of Gesit, over a connection like theirs.
 #[cfg(all(test, unix))]
 mod app_tests {
     use super::*;
     use crate::agent::tests::{Rig, rig};
-    use crate::companion::tests::browse;
     use crate::config::Autonomy;
     use crate::hands::Seen;
     use serde_json::{Value, json};
@@ -4328,7 +4562,7 @@ mod app_tests {
         ctx.config.agent.confirm_timeout_s = 2;
         *ctx.pretend.lock().unwrap() = Some(rig.hands.clone());
         let http = reqwest::Client::new();
-        let daemon = Daemon::new(rig.ctx.clone(), http, Overlay::off(), unbounded_channel().0);
+        let daemon = Daemon::new(rig.ctx.clone(), http, Overlay::off());
         (rig, Arc::new(daemon))
     }
 
@@ -4515,7 +4749,6 @@ mod app_tests {
             ("screen", json!({})),
             ("act", json!({"steps": [{"do": "key", "keys": "a"}]})),
             ("recall", json!({})),
-            ("browser_tabs_list", json!({})),
         ] {
             let e = call(&daemon, name, arguments).await.unwrap_err();
             assert!(e.contains("locked"), "{name}: {e}");
@@ -4627,96 +4860,5 @@ mod app_tests {
         call(&daemon, "tell", json!({"text": "Done with it"}))
             .await
             .unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_browser_comes_is_used_and_goes() {
-        let (_rig, daemon) = gesit("browser");
-        let open = async || match ask(&daemon, Request::Companions).await {
-            Reply::Done(name) => name,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(open().await, "");
-        let e = call(&daemon, "browser_tabs_list", json!({}))
-            .await
-            .unwrap_err();
-        assert!(e.contains("no browser is connected"), "{e}");
-
-        let hello = Request::Companion {
-            browser: "Chrome".into(),
-        };
-        let stream = connection(&daemon, &hello).await;
-        until(|| daemon.ctx.companions.browser().is_some()).await;
-        assert_eq!(open().await, "Chrome");
-        let page = tokio::spawn(async move {
-            let (read, mut write) = stream.into_split();
-            let mut lines = BufReader::new(read).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let sent: Value = serde_json::from_str(&line).unwrap();
-                if sent["type"] != "tool" {
-                    continue;
-                }
-                let answer =
-                    json!({"type": "result", "id": sent["id"], "ok": true, "text": "42  Example"});
-                write
-                    .write_all(format!("{answer}\n").as_bytes())
-                    .await
-                    .unwrap();
-            }
-        });
-        let seen = call(&daemon, "browser_tabs_list", json!({})).await.unwrap();
-        assert_eq!(seen.text, "42  Example");
-        page.abort();
-        until(|| daemon.ctx.companions.browser().is_none()).await;
-        assert_eq!(open().await, "");
-    }
-
-    #[tokio::test]
-    async fn pressing_what_buys_in_a_page_is_asked_about() {
-        presses_pay_now("buys", Autonomy::Ask).await;
-        presses_pay_now("buys-auto", Autonomy::Auto).await;
-    }
-
-    async fn presses_pay_now(name: &str, autonomy: Autonomy) {
-        let (_rig, daemon) = gesit_that(name, autonomy);
-        let pressed = Arc::new(Mutex::new(Vec::new()));
-        let (_connected, calls) = daemon.ctx.companions.connect("Chrome");
-        let page = {
-            let pressed = pressed.clone();
-            move |tool: &str, args: &Value| {
-                if tool == "describe" {
-                    let target = json!({"label": "Pay now", "kind": "button", "submits": true, "site": "shop.example", "mark": "m1"});
-                    return Ok(target.to_string());
-                }
-                pressed.lock().unwrap().push(args.clone());
-                Ok("Clicked".to_string())
-            }
-        };
-        let click = || call(&daemon, "browser_click", json!({"ref": "r1"}));
-        let work = async {
-            let (seen, ()) = tokio::join!(click(), async {
-                until(|| confirming(&daemon)).await;
-                daemon.answer(false);
-            });
-            assert!(seen.unwrap_err().contains("did not approve"));
-            let form = json!({"ref": "r2", "text": "50", "submit": true});
-            let sent = refused(&daemon, "browser_type", form).await;
-            assert!(sent.unwrap_err().contains("did not approve"));
-            assert!(pressed.lock().unwrap().is_empty());
-            let (seen, ()) = tokio::join!(click(), async {
-                until(|| confirming(&daemon)).await;
-                daemon.answer(true);
-            });
-            assert_eq!(seen.unwrap().text, "Clicked");
-            // With what was asked about, for the page to compare.
-            assert_eq!(
-                *pressed.lock().unwrap(),
-                [json!({"ref": "r1", "mark": "m1"})]
-            );
-        };
-        tokio::select! {
-            () = work => {}
-            () = browse(&daemon.ctx.companions, calls, page) => panic!("the browser went"),
-        }
     }
 }

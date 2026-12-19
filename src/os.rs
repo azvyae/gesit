@@ -38,16 +38,26 @@ impl Quiet for tokio::process::Command {
 
 /// Prepares the command of a window that is to stay above the others. On
 /// Linux such a window has to be an X11 one: Wayland gives a program no
-/// way to ask for that, while the desktops honour X11's own request for
-/// windows that come in through XWayland. Elsewhere the window asks itself.
-pub fn stay_on_top(command: &mut std::process::Command) {
+/// way to ask for that (winit ignores the window level there), while the
+/// desktops honour X11's own request for windows that come in through
+/// XWayland. Elsewhere the window asks itself. False when the window will
+/// be a Wayland one all the same: there is no X11 display to send it to.
+pub fn stay_on_top(command: &mut std::process::Command) -> bool {
     #[cfg(target_os = "linux")]
-    if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty()) {
-        command.env_remove("WAYLAND_DISPLAY");
-        command.env_remove("WAYLAND_SOCKET");
+    {
+        let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        if set("DISPLAY") {
+            command.env_remove("WAYLAND_DISPLAY");
+            command.env_remove("WAYLAND_SOCKET");
+            return true;
+        }
+        !set("WAYLAND_DISPLAY") && !set("WAYLAND_SOCKET")
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = command;
+    {
+        let _ = command;
+        true
+    }
 }
 
 /// A command for a program the settings name, such as `claude`. It is looked

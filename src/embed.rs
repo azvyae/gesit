@@ -1,15 +1,18 @@
-//! The embedder, `router.kind = "embed"`: a router on this computer that
-//! compares the sound of what was said with the commands at hand. An
-//! embedding model turns the recording into a vector, and each command into
-//! one made from a sentence about it; a command is named when its vector is
-//! close enough and clearly ahead of the next one. Everything else is left
-//! to the user's own AI. It never writes, never drops talk, and asks no
-//! decision model.
+//! The embedder: Gesit's decision step, on this computer, which compares
+//! the sound of what was said with the commands at hand. An embedding model
+//! turns the recording into a vector, and each command into one made from a
+//! sentence about it; a command is named when its vector is close enough
+//! and clearly ahead of the next one. Everything else is left to the user's
+//! own AI. It never writes and never drops talk.
+//!
+//! It is downloaded the first time it is needed; until it is here and
+//! running, and whenever it fails, everything goes to the user's AI.
 //!
 //! Two runners, each a server on the loopback interface (`sidecar.rs`):
 //! clap.cpp for LAION's CLAP2 models, one fixed release with checksums, and
-//! llama.cpp's server, the one Gesit has for Qwen3-ASR, for Google's
-//! EmbeddingGemma 2.
+//! llama.cpp's server (`llama.rs`) for Google's EmbeddingGemma 2. The build
+//! for the graphics card is always tried, and the processor works where the
+//! card cannot be used.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,7 +24,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::config::{self, Routing};
-use crate::qwen;
+use crate::llama;
 use crate::route::{Attached, Decision, Route, RouteState, Router, offered};
 use crate::sidecar::{self, GGUF_MAGIC, Ready, Server};
 use crate::stt::{Expect, download};
@@ -57,6 +60,15 @@ const GEMMA_SOUND: Limits = Limits {
 const GEMMA_WORDS: Limits = Limits {
     least: 0.71,
     margin: 0.0,
+};
+/// CLAP2 on the words. A first guess, not measured: EmbeddingGemma 2's limit
+/// on the words (0.71) scaled to CLAP2's lower similarities (0.25 against
+/// 0.70 on the sound) comes to about 0.25. A little above that, and with the
+/// lead its sound needs, since its numbers lie closer together. Measure with
+/// `gesit route "<words>" --commands ...` before trusting it.
+const CLAP_WORDS: Limits = Limits {
+    least: 0.26,
+    margin: 0.02,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -319,11 +331,12 @@ impl Embedder {
     }
 
     /// The limits for a recording, or for the words where there is none.
-    /// CLAP2 cannot go by the words.
+    /// Every embedder has both; CLAP2's for the words are a guess
+    /// ([`CLAP_WORDS`]).
     fn limits(self, sound: bool) -> Option<Limits> {
         match (self.is_clap(), sound) {
             (true, true) => Some(CLAP_SOUND),
-            (true, false) => None,
+            (true, false) => Some(CLAP_WORDS),
             (false, true) => Some(GEMMA_SOUND),
             (false, false) => Some(GEMMA_WORDS),
         }
@@ -344,7 +357,7 @@ fn file_path(file: &File) -> PathBuf {
 /// which device to use.
 fn runner_path(embedder: Embedder, gpu: bool) -> Option<(PathBuf, bool)> {
     if !embedder.is_clap() {
-        return qwen::server_path(gpu).map(|path| (path, gpu));
+        return llama::server_path(gpu).map(|path| (path, gpu));
     }
     let own = |gpu: bool| {
         let path = dir().join(here(gpu).ok()?.name);
@@ -355,14 +368,6 @@ fn runner_path(embedder: Embedder, gpu: bool) -> Option<(PathBuf, bool)> {
     } else {
         own(false).or_else(|| own(true))
     }
-}
-
-/// The model and a program to run it are on this computer.
-pub fn ready(config: &Routing) -> bool {
-    let Ok(embedder) = Embedder::named(&config.embedder) else {
-        return false;
-    };
-    has_model(embedder) && runner_path(embedder, false).is_some()
 }
 
 pub fn has_model(embedder: Embedder) -> bool {
@@ -393,8 +398,8 @@ fn runner_bytes(embedder: Embedder, gpu: bool) -> u64 {
             Ok(build) if !dir().join(build.name).is_file() => build.bytes,
             _ => 0,
         }
-    } else if qwen::server_path(gpu).is_none() {
-        qwen::server_bytes(gpu)
+    } else if llama::server_path(gpu).is_none() {
+        llama::server_bytes(gpu)
     } else {
         0
     }
@@ -426,7 +431,8 @@ pub async fn install(
             .with_context(|| format!("could not download {}", build.name))?;
             runnable(&path)?;
         } else {
-            qwen::install_server(http, gpu, &mut |done, _| progress(done.min(size), total)).await?;
+            llama::install_server(http, gpu, &mut |done, _| progress(done.min(size), total))
+                .await?;
         }
         before = size;
     }
@@ -447,6 +453,32 @@ pub async fn install(
         before += file.bytes;
     }
     Ok(())
+}
+
+/// Downloads what the embedder lacks, the first time it is needed: the
+/// build for the graphics card, which runs on the processor too, and where
+/// that cannot be had, the processor's.
+async fn fetch(http: &reqwest::Client, embedder: Embedder) -> Result<()> {
+    let missing = missing_bytes(embedder, true);
+    if missing == 0 {
+        return Ok(());
+    }
+    log!(
+        "downloading {} ({} MB)",
+        embedder.title(),
+        missing.div_ceil(1_000_000)
+    );
+    let Err(e) = install(http, embedder, true, |_, _| {}).await else {
+        return Ok(());
+    };
+    if has_model(embedder) && has_runner(embedder) {
+        log!("the embedder's build for the graphics card was not downloaded: {e:#}");
+        return Ok(());
+    }
+    log!(
+        "the embedder's build for the graphics card was not downloaded, the processor's is tried: {e:#}"
+    );
+    install(http, embedder, false, |_, _| {}).await
 }
 
 /// A downloaded program may be run.
@@ -686,8 +718,8 @@ pub struct Embed {
 }
 
 impl Embed {
-    /// Starts the server, on the graphics card first where the settings ask
-    /// for it, and has it embed a sentence and a moment of silence: the
+    /// Downloads what is not here yet, starts the server, on the graphics
+    /// card first, and has it embed a sentence and a moment of silence: the
     /// first of each is the slow one.
     pub async fn open(
         config: &Routing,
@@ -695,23 +727,15 @@ impl Embed {
         record: Option<PathBuf>,
     ) -> Result<Self> {
         let embedder = Embedder::named(&config.embedder)?;
-        if !has_model(embedder) {
-            bail!(
-                "{} is not here: run `gesit setup --embedder`, or download it on the Model page",
-                embedder.title()
-            );
-        }
-        let on_processor = || start_server(http, embedder, false, record.clone());
-        let server = if config.gpu {
-            match start_server(http, embedder, true, record.clone()).await {
-                Ok(server) => server,
-                Err(e) => {
-                    log!("the embedder does not run on the graphics card: {e:#}");
-                    on_processor().await?
-                }
+        fetch(http, embedder)
+            .await
+            .with_context(|| format!("{} could not be downloaded", embedder.title()))?;
+        let server = match start_server(http, embedder, true, record.clone()).await {
+            Ok(server) => server,
+            Err(e) => {
+                log!("the embedder does not run on the graphics card: {e:#}");
+                start_server(http, embedder, false, record).await?
             }
-        } else {
-            on_processor().await?
         };
         let base = server.base_url();
         let base = base.trim_end_matches("/v1").to_string();
@@ -874,19 +898,23 @@ impl Router for Embed {
     }
 }
 
-/// `gesit route --sound`: asks the embedder named in the settings about a
-/// recording, whatever kind of router is in use, and prints what it would do.
-/// Nothing is carried out.
-pub fn command(file: &Path, state: RouteState) -> Result<()> {
+/// `gesit route`: asks the embedder named in the settings about a
+/// recording, or about words where there is none, and prints what it would
+/// do. Nothing is carried out.
+pub fn command(file: Option<&Path>, state: RouteState) -> Result<()> {
     let config = config::Config::load()?.router;
-    let wav = std::fs::read(file).with_context(|| format!("could not read {}", file.display()))?;
-    if !wav.starts_with(b"RIFF") {
-        bail!("{} is not a WAV file", file.display());
-    }
-    let state = RouteState {
-        audio: Some(Attached::new(wav)),
-        ..state
+    let audio = match file {
+        Some(file) => {
+            let wav = std::fs::read(file)
+                .with_context(|| format!("could not read {}", file.display()))?;
+            if !wav.starts_with(b"RIFF") {
+                bail!("{} is not a WAV file", file.display());
+            }
+            Some(Attached::new(wav))
+        }
+        None => None,
     };
+    let state = RouteState { audio, ..state };
     let http = crate::providers::http_client()?;
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
@@ -913,7 +941,10 @@ pub fn command(file: &Path, state: RouteState) -> Result<()> {
                 started.elapsed().as_millis()
             );
             let started = Instant::now();
-            let scores = embed.scores(&state).await?.context("nothing to compare")?;
+            let scores = embed
+                .scores(&state)
+                .await?
+                .context("nothing to compare: give it words, or a recording with --sound")?;
             let ms = started.elapsed().as_millis();
             for (command, score) in scores.ranked.iter().take(2) {
                 println!("  {command}: similarity {score:.3}");
@@ -929,7 +960,7 @@ pub fn command(file: &Path, state: RouteState) -> Result<()> {
             );
             if ms > u128::from(config.timeout_ms) {
                 println!(
-                    "that is over router.timeout_ms ({}): the model would decide",
+                    "that is over router.timeout_ms ({}): the user's AI would decide",
                     config.timeout_ms
                 );
             }
@@ -1130,8 +1161,11 @@ mod tests {
     }
 
     #[test]
-    fn clap2_cannot_go_by_the_words() {
-        assert_eq!(Embedder::Clap2Xs.limits(false), None);
+    fn every_embedder_goes_by_the_words_too() {
+        assert_eq!(Embedder::Clap2Xs.limits(false), Some(CLAP_WORDS));
+        assert_eq!(Embedder::Clap2Xxs.limits(false), Some(CLAP_WORDS));
+        // Lower than EmbeddingGemma 2's, as CLAP2's numbers are.
+        const { assert!(CLAP_WORDS.least < GEMMA_WORDS.least) };
         assert_eq!(Embedder::Clap2Xs.limits(true), Some(CLAP_SOUND));
         assert_eq!(Embedder::Gemma2.limits(true), Some(GEMMA_SOUND));
         assert_eq!(Embedder::Gemma2.limits(false), Some(GEMMA_WORDS));
@@ -1181,8 +1215,6 @@ mod tests {
         let embed = embed(base, Embedder::Clap2Xs);
         let config = Routing {
             timeout_ms: if pause.is_zero() { 10_000 } else { 50 },
-            // Its own limits, never this one.
-            threshold: 0.99,
             ..Routing::default()
         };
         let decision =
@@ -1286,14 +1318,33 @@ mod tests {
         let clap = embed(base.clone(), Embedder::Clap2Xs);
         let none = clap.ask(&heard(&[])).await.unwrap();
         assert_eq!(none.route, Route::Think);
-        // CLAP2 with the words alone.
-        let words = RouteState {
-            transcript: "new tab".into(),
+        // Neither words nor a recording.
+        let empty = RouteState {
             commands: vec!["new tab".into()],
             ..RouteState::default()
         };
-        assert_eq!(clap.ask(&words).await.unwrap().route, Route::Think);
+        assert_eq!(clap.ask(&empty).await.unwrap().route, Route::Think);
         assert!(seen.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn clap2_may_go_by_the_words_too() {
+        let (base, mut seen) = fake::server(vec![
+            answer(&[&[1.0, 0.0], &[0.0, 1.0]]),
+            answer(&[&[0.0, 1.0]]),
+        ])
+        .await;
+        let clap = embed(base, Embedder::Clap2Xs);
+        let words = RouteState {
+            transcript: "close the tab".into(),
+            commands: vec!["new tab".into(), "close tab".into()],
+            ..RouteState::default()
+        };
+        assert_eq!(clap.ask(&words).await.unwrap(), direct("close tab", 1.0));
+        let anchors = seen.recv().await.unwrap();
+        assert!(anchors.contains("A person says"), "{anchors}");
+        let said = seen.recv().await.unwrap();
+        assert!(said.contains("close the tab"), "{said}");
     }
 
     #[tokio::test]

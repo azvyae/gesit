@@ -29,7 +29,7 @@ pub enum Request {
     },
     /// The config changed: start over with it.
     Reload,
-    /// Change what is done with what is heard: captions, Assist.
+    /// Change what is done with what is heard: the computer's sound, Assist.
     Hear {
         control: crate::wishes::Control,
     },
@@ -40,10 +40,10 @@ pub enum Request {
     Tell {
         text: String,
     },
-    /// Asked for with a click: what helps now, or one kind of help.
+    /// A bubble of Assist was clicked: word that help now.
     Help {
         #[serde(default)]
-        want: Want,
+        want: crate::bubbles::Bubble,
     },
     /// Open the panel, or bring it to the front.
     Panel,
@@ -71,30 +71,21 @@ pub enum Request {
         #[serde(default)]
         arguments: serde_json::Value,
     },
-    /// The names of the browsers that are connected, one a line, the one in
-    /// use last; empty for none.
-    Companions,
-    /// A browser's companion is here: from now on this connection carries
-    /// tool calls to it and what came of them (see `crate::companion`).
-    Companion {
-        browser: String,
+    /// Empty the memory or ground it again (`crate::memory`).
+    Memory {
+        act: MemoryAct,
     },
     Quit,
 }
 
-/// The help that is asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+/// What is done to the memory from the settings window or `gesit memory`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Want {
-    /// Whatever fits what is going on.
-    #[default]
-    Best,
-    /// Words to say.
-    Reply,
-    /// What was just said, in plain words.
-    Plain,
-    /// The code for what is asked or on the screen.
-    Code,
+pub enum MemoryAct {
+    /// Empties it, keeps one backup, and grounds it again.
+    Clear,
+    /// Finds again what this computer is and how it is used.
+    Ground,
 }
 
 /// What Gesit is doing, for the settings window.
@@ -119,9 +110,6 @@ pub struct State {
     pub version: String,
     /// What the computer plays is being listened to.
     pub hears_computer: bool,
-    pub captions: bool,
-    /// The language captions are put into; empty for none.
-    pub translate: String,
     pub meeting: bool,
     /// Where the running meeting is being written down.
     pub meeting_file: String,
@@ -180,18 +168,13 @@ mod tests {
         use crate::wishes::Control;
         for control in [
             Control::Meeting(true),
-            Control::Captions(false),
             Control::HearComputer(true),
-            Control::Translate("Bahasa Indonesia".into()),
             Control::Mode(crate::wishes::Mode::Assist),
             Control::Context {
                 about: "The weekly".into(),
                 path: "~/agenda.md".into(),
             },
             Control::PanelOnTop(false),
-            Control::Replies(crate::config::Replies::Translate),
-            Control::Transcript(false),
-            Control::MeetingLanguage("English".into()),
         ] {
             let request = Request::Hear { control };
             let line = serde_json::to_string(&request).unwrap();
@@ -222,7 +205,9 @@ mod tests {
         // As the panel and scripts sent them while there were three modes.
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"cmd":"help"}"#).unwrap(),
-            Request::Help { want: Want::Best }
+            Request::Help {
+                want: crate::bubbles::Bubble::Reply
+            }
         );
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"cmd":"hear","control":{"mode":"coding"}}"#)

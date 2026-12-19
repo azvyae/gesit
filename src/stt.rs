@@ -1,197 +1,21 @@
-//! Speech to text. The engines that run on this machine are programs beside
-//! Gesit, downloaded once: Parakeet (`parakeet.rs`), which Gesit starts with,
-//! Qwen3-ASR (`qwen.rs`), Fun-ASR (`funasr.rs`) and, on a computer that can
-//! run them, the larger models of `large.rs`. `voice.engine` picks one
-//! of them, the recognizer of the system (`system_stt.rs`, Windows and macOS)
-//! or any OpenAI-compatible speech-to-text endpoint.
+//! Speech to text. Gesit hears English, with one of two engines:
+//! Parakeet (`parakeet.rs`), a program beside Gesit downloaded once, which
+//! it starts with everywhere, or, where `voice.engine` names it, the
+//! recognizer of the system (`system_stt.rs`, Windows and macOS).
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{self, Engine, LargeAsr, QwenSize, Voice};
-use crate::edit::Change;
-use crate::{crisp, funasr, large, parakeet, qwen, sidecar, system_stt};
-
-/// An engine that Gesit downloads and runs beside itself.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Download {
-    Parakeet,
-    Qwen(QwenSize),
-    FunAsr,
-    /// Only where it fits (`large::fits`).
-    Large(LargeAsr),
-}
-
-impl Download {
-    /// What the engine in the settings runs on, when it is such a one.
-    pub fn of(voice: &Voice) -> Option<Self> {
-        match voice.engine() {
-            Engine::Parakeet => Some(Download::Parakeet),
-            Engine::Qwen => Some(Download::Qwen(voice.qwen_model)),
-            Engine::FunAsr => Some(Download::FunAsr),
-            Engine::Large => Some(Download::Large(voice.large_model)),
-            Engine::System | Engine::Endpoint => None,
-        }
-    }
-
-    pub fn engine(self) -> Engine {
-        match self {
-            Download::Parakeet => Engine::Parakeet,
-            Download::Qwen(_) => Engine::Qwen,
-            Download::FunAsr => Engine::FunAsr,
-            Download::Large(_) => Engine::Large,
-        }
-    }
-
-    /// The model CrispASR's server runs. None: llama.cpp's server it is.
-    fn model(self) -> Option<&'static crisp::Model> {
-        match self {
-            Download::Parakeet => Some(&parakeet::MODEL),
-            Download::FunAsr => Some(&funasr::MODEL),
-            Download::Qwen(_) | Download::Large(_) => None,
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Download::Parakeet => parakeet::MODEL.name,
-            Download::FunAsr => funasr::MODEL.name,
-            Download::Qwen(size) => qwen::title(size),
-            Download::Large(model) => large::title(model),
-        }
-    }
-
-    /// The `gesit setup` flag that downloads it.
-    pub fn flag(self) -> &'static str {
-        match self {
-            Download::Parakeet => "--parakeet",
-            Download::Qwen(QwenSize::Small) => "--qwen",
-            Download::Qwen(QwenSize::Large) => "--qwen-1.7b",
-            Download::FunAsr => "--fun-asr",
-            Download::Large(LargeAsr::VibeVoice) => "--vibevoice-asr",
-            Download::Large(LargeAsr::QwenOmni) => "--qwen3-omni",
-        }
-    }
-
-    /// Everything it needs is on this machine: with `gpu`, a server that can
-    /// use the graphics card.
-    pub fn ready(self, gpu: bool) -> bool {
-        match self {
-            Download::Qwen(size) => qwen::ready(size, gpu),
-            Download::Large(model) => large::ready(model, gpu),
-            _ => self.model().is_some_and(|model| model.ready(gpu)),
-        }
-    }
-
-    /// It can run here, or be made to with a download.
-    pub fn available(self, gpu: bool) -> bool {
-        self.model().is_none_or(|model| model.available(gpu))
-    }
-
-    /// The bytes still to download before it can run.
-    pub fn missing_bytes(self, gpu: bool) -> u64 {
-        match self {
-            Download::Qwen(size) => qwen::missing_bytes(size, gpu),
-            Download::Large(model) => large::missing_bytes(model, gpu),
-            _ => self.model().map_or(0, |model| model.missing_bytes(gpu)),
-        }
-    }
-
-    /// Downloads whatever it still lacks. `progress` gets the bytes so far
-    /// and the total.
-    pub async fn install(
-        self,
-        http: &reqwest::Client,
-        gpu: bool,
-        progress: impl FnMut(u64, u64),
-    ) -> Result<()> {
-        match self {
-            Download::Qwen(size) => qwen::install(http, size, gpu, progress).await,
-            Download::Parakeet => parakeet::MODEL.install(http, gpu, progress).await,
-            Download::FunAsr => funasr::MODEL.install(http, gpu, progress).await,
-            Download::Large(model) => large::install(http, model, gpu, progress).await,
-        }
-    }
-
-    /// What the settings have to say for Gesit to listen with it.
-    pub fn choice(self) -> Vec<(&'static [&'static str], Change)> {
-        let engine = Change::Text(self.engine().key().into());
-        let mut changes: Vec<(&'static [&'static str], Change)> =
-            vec![(&["voice", "engine"], engine)];
-        match self {
-            Download::Qwen(size) => {
-                changes.push((&["voice", "qwen_model"], Change::Text(size.key().into())));
-            }
-            Download::Large(model) => {
-                changes.push((&["voice", "large_model"], Change::Text(model.key().into())));
-            }
-            _ => {}
-        }
-        changes
-    }
-
-    /// Whether this computer can run it: the larger models only where they
-    /// fit, the others everywhere.
-    pub fn fits(self, machine: &crate::hardware::Machine) -> crate::hardware::Fit {
-        match self {
-            Download::Large(model) => large::fits(model, machine),
-            _ => crate::hardware::Fit::Yes,
-        }
-    }
-
-    /// Which of the languages the user speaks it does not know, in words.
-    pub fn gap(self, spoken: &[String]) -> Option<String> {
-        match self {
-            Download::Large(model) => missing(large::languages(model), spoken),
-            _ => gap(self.engine(), spoken),
-        }
-    }
-}
-
-/// What the user has to know before relying on an engine: which of their
-/// languages it does not understand. None when it knows them all, or is not
-/// known to lack one.
-pub fn gap(engine: Engine, spoken: &[String]) -> Option<String> {
-    let known: &[&str] = match engine {
-        Engine::Parakeet => &parakeet::LANGUAGES,
-        Engine::FunAsr => &funasr::LANGUAGES,
-        // Each of its models has its own: see `Download::gap`.
-        Engine::Large | Engine::Qwen | Engine::System | Engine::Endpoint => return None,
-    };
-    missing(known, spoken)
-}
-
-/// The languages of `spoken` that are not `known`, in words.
-fn missing(known: &[&str], spoken: &[String]) -> Option<String> {
-    let missing: Vec<&str> = spoken
-        .iter()
-        .filter(|code| !known.contains(&code.as_str()))
-        .map(|code| qwen::language_name(code).unwrap_or(code))
-        .collect();
-    let (last, rest) = missing.split_last()?;
-    let names = if rest.is_empty() {
-        (*last).to_string()
-    } else {
-        format!("{} or {last}", rest.join(", "))
-    };
-    let it = if rest.is_empty() { "it" } else { "them" };
-    Some(format!(
-        "Does not know {names}: what you say in {it} comes out wrong."
-    ))
-}
+use crate::config::{self, Engine, Voice};
+use crate::{crisp, parakeet, sidecar, system_stt};
 
 /// What the user is told when the engine in their settings is one Gesit no
 /// longer has (`was`).
-pub fn retired_note(voice: &Voice, was: &str) -> String {
-    let mut note = format!(
+pub fn retired_note(was: &str) -> String {
+    format!(
         "{was} is no longer part of Gesit. Parakeet, which is made for English, turns your voice into text now."
-    );
-    if let Some(gap) = gap(Engine::Parakeet, &voice.languages()) {
-        note.push_str(&format!(" {gap}"));
-    }
-    note.push_str(" You can choose another engine in the settings, under Voice.");
-    note
+    )
 }
 
 /// The Whisper models an earlier Gesit downloaded: their folder and what
@@ -521,7 +345,7 @@ pub fn entry_name(entry: &str) -> Option<String> {
 /// Reads a few folders, so not for an async thread.
 pub fn hint(voice: &Voice) -> String {
     let mut own: Vec<String> = vec![voice.vocabulary.trim().trim_end_matches('.').to_string()];
-    own.extend(crate::memory::Memory::load().words);
+    own.extend(crate::memory::terms());
     own.retain(|term| !term.is_empty());
     let apps: Vec<String> = crate::context::apps()
         .into_iter()
@@ -572,30 +396,14 @@ pub fn vocabulary(own: &str, apps: &[String]) -> String {
 
 /// The speech-to-text engine in use.
 pub enum Stt {
-    /// A speech service, and the hint it is given with every request.
-    Remote(reqwest::Client, String),
-    /// An engine that runs as its own program beside Gesit, how it reads
-    /// to the user, and the languages whose letters its text has to be in.
-    /// None: any.
-    Beside(Box<sidecar::Server>, reqwest::Client, String, Vec<String>),
-    /// Qwen3-ASR in its server, how it reads to the user, and what it is
-    /// told before it listens: the languages to keep to, the names to
-    /// expect.
-    Qwen(Box<sidecar::Server>, reqwest::Client, String, qwen::Speech),
-    /// A larger model in llama.cpp's server, the same way.
-    Large(
-        Box<sidecar::Server>,
-        reqwest::Client,
-        String,
-        LargeAsr,
-        qwen::Speech,
-    ),
+    /// Parakeet in its server, beside Gesit, and how it reads to the user.
+    Beside(Box<sidecar::Server>, reqwest::Client, String),
     /// The recognizer of Windows or macOS.
     System(std::sync::Arc<system_stt::Recognizer>),
 }
 
 /// How an engine that was started reads: where it runs, and why not on the
-/// graphics card when that was asked for.
+/// graphics card.
 pub fn running_label(name: &str, on_gpu: bool, missed: Option<&str>) -> String {
     match (on_gpu, missed) {
         (true, _) => format!("{name} on this machine's graphics card"),
@@ -606,22 +414,19 @@ pub fn running_label(name: &str, on_gpu: bool, missed: Option<&str>) -> String {
     }
 }
 
-/// Starts an engine's server: on the graphics card when that is asked for
-/// and its build is here, and on the processor when the card does not work
-/// out. Being heard matters more than being quick.
+/// Starts an engine's server: on the graphics card where its build is here,
+/// and on the processor when the card does not work out. Being heard
+/// matters more than being quick.
 async fn start_beside<F>(
     name: &str,
-    want_gpu: bool,
     have_gpu: bool,
     start: impl Fn(bool) -> F,
 ) -> Result<(Box<sidecar::Server>, String)>
 where
     F: Future<Output = Result<sidecar::Server>>,
 {
-    let missed = if !want_gpu {
-        None
-    } else if !have_gpu {
-        Some("its build for the graphics card is not downloaded yet (settings, Voice)".to_string())
+    let missed = if !have_gpu {
+        Some("its build for the graphics card is not here".to_string())
     } else {
         match start(true).await {
             Ok(server) => return Ok((Box::new(server), running_label(name, true, None))),
@@ -638,46 +443,30 @@ where
 impl Stt {
     /// Fails fast, before anything slow, when voice cannot work here.
     pub fn check(voice: &Voice) -> Result<()> {
-        if let Some(download) = Download::of(voice) {
-            // Any build will do to be heard: one for the graphics card that
-            // is missing is made up for in `open`.
-            if !download.ready(false) {
-                let title = download.title();
-                if !download.available(false) {
-                    bail!(
-                        "{title} has no ready-made program for this computer: choose another speech engine in the settings, Voice"
-                    );
-                }
-                // The engine Gesit starts with is fetched by `open`. Others
-                // are larger, and wait for the user to ask for them.
-                if download != Download::Parakeet {
-                    bail!(
-                        "{title} is not downloaded yet: open the settings, Voice, and press Download (or run `gesit setup {}`)",
-                        download.flag()
-                    );
-                }
-            }
-        }
         match voice.engine() {
-            Engine::Qwen => qwen::Speech::new(&voice.languages(), "").map(|_| ()),
-            Engine::System if !system_stt::OFFERED => bail!(
-                "this system has no speech recognition that Gesit can use: choose another speech engine in the settings, Voice"
-            ),
-            Engine::Endpoint if voice.stt_base_url.is_none() => {
-                bail!("the speech endpoint has no address: set it in the settings, Voice")
+            Engine::Parakeet => {
+                let model = &parakeet::MODEL;
+                if !model.ready(false) && !model.available(false) {
+                    bail!("{} has no ready-made program for this computer", model.name);
+                }
+                Ok(())
             }
-            _ => Ok(()),
+            Engine::System if !system_stt::OFFERED => bail!(
+                "this system has no speech recognition that Gesit can use: choose Parakeet in the settings, Voice"
+            ),
+            Engine::System => Ok(()),
         }
     }
 
-    /// Gets the engine ready. For the engines that run beside Gesit it means
-    /// starting their server and waiting until the model is loaded; with
-    /// `lasting`, a server that is running already is used instead, and it
-    /// can be left for the Gesit that starts in this one's place.
+    /// Gets the engine ready. For Parakeet it means starting its server and
+    /// waiting until the model is loaded; with `lasting`, a server that is
+    /// running already is used instead, and it can be left for the Gesit
+    /// that starts in this one's place.
     ///
-    /// Parakeet is downloaded first when it is not here: `on_download` is
-    /// told the bytes so far and the total, the first time with 0 and before
-    /// anything is fetched.
+    /// Parakeet is downloaded first when it is not here, with the build of
+    /// its server for the graphics card, which runs on the processor too:
+    /// `on_download` is told the bytes so far and the total, the first time
+    /// with 0 and before anything is fetched.
     pub async fn open(
         voice: &Voice,
         http: &reqwest::Client,
@@ -692,60 +481,39 @@ impl Stt {
                 .await
                 .unwrap_or_default()
         };
-        let engine = match voice.engine() {
-            Engine::Endpoint => return Ok(Stt::Remote(http.clone(), hint)),
-            Engine::System => {
-                let languages = voice.languages();
-                let recognizer = tokio::task::spawn_blocking(move || {
-                    system_stt::Recognizer::open(&languages, &hint)
-                })
-                .await
-                .context("starting the system's speech recognition was interrupted")??;
-                return Ok(Stt::System(std::sync::Arc::new(recognizer)));
-            }
-            Engine::Qwen => {
-                let size = voice.qwen_model;
-                let speech = qwen::Speech::new(&voice.languages(), &hint)?;
-                let have = qwen::ready(size, true);
-                let (server, label) = start_beside(qwen::title(size), voice.gpu, have, |gpu| {
-                    qwen::start(http, size, gpu, lasting)
-                })
-                .await?;
-                return Ok(Stt::Qwen(server, http.clone(), label, speech));
-            }
-            Engine::Large => {
-                let model = voice.large_model;
-                let speech = large::speech(&voice.languages(), &hint);
-                let have = large::ready(model, true);
-                let (server, label) = start_beside(large::title(model), voice.gpu, have, |gpu| {
-                    large::start(http, model, gpu, lasting)
-                })
-                .await?;
-                return Ok(Stt::Large(server, http.clone(), label, model, speech));
-            }
-            engine => engine,
-        };
-        // The two that run in CrispASR's server.
-        let (model, args, letters) = if engine == Engine::FunAsr {
-            (&funasr::MODEL, funasr::own_args(), voice.languages())
-        } else {
-            (&parakeet::MODEL, Vec::new(), Vec::new())
-        };
+        if voice.engine() == Engine::System {
+            let recognizer =
+                tokio::task::spawn_blocking(move || system_stt::Recognizer::open(&hint))
+                    .await
+                    .context("starting the system's speech recognition was interrupted")??;
+            return Ok(Stt::System(std::sync::Arc::new(recognizer)));
+        }
+        let model = &parakeet::MODEL;
+        if !model.ready(true)
+            && let Err(e) = fetch(model, http, true, &mut on_download).await
+        {
+            // The processor's build will do to be heard: it is fetched
+            // below where it is not here either.
+            crate::log!(
+                "the build of {} for the graphics card was not downloaded: {e:#}",
+                model.name
+            );
+        }
         if !model.ready(false) {
-            fetch(model, http, voice.gpu, &mut on_download).await?;
+            fetch(model, http, false, &mut on_download).await?;
         }
         let (card, have) = (voice.gpu_device, model.ready(true));
-        let (server, label) = start_beside(model.name, voice.gpu, have, |gpu| {
-            model.start(http, gpu.then_some(card), &args, lasting)
+        let (server, label) = start_beside(model.name, have, |gpu| {
+            model.start(http, gpu.then_some(card), &[], lasting)
         })
         .await?;
-        Ok(Stt::Beside(server, http.clone(), label, letters))
+        Ok(Stt::Beside(server, http.clone(), label))
     }
 
     /// Keeps an engine's server running after this is dropped: for a Gesit
     /// that starts over, whose next process then hears at once.
     pub fn leave(&self) {
-        if let Stt::Beside(server, ..) | Stt::Qwen(server, ..) | Stt::Large(server, ..) = self {
+        if let Stt::Beside(server, ..) = self {
             server.leave();
         }
     }
@@ -753,15 +521,12 @@ impl Stt {
     /// The engine in these settings runs as a server that a Gesit starting
     /// over could take from the one before it.
     pub fn lasts(voice: &Voice) -> bool {
-        Download::of(voice).is_some()
+        voice.engine() == Engine::Parakeet
     }
 
     pub fn label(&self) -> String {
         match self {
-            Stt::Remote(..) => "speech-to-text endpoint".into(),
-            Stt::Beside(_, _, label, _)
-            | Stt::Qwen(_, _, label, _)
-            | Stt::Large(_, _, label, ..) => label.clone(),
+            Stt::Beside(_, _, label) => label.clone(),
             Stt::System(recognizer) => recognizer.label(),
         }
     }
@@ -770,35 +535,12 @@ impl Stt {
     /// live commands on, `words` are the ones to expect.
     pub async fn transcribe(
         &self,
-        voice: &Voice,
+        _voice: &Voice,
         samples: Vec<i16>,
         words: Option<&str>,
     ) -> Result<String> {
         let text = match self {
-            Stt::Remote(http, hint) => {
-                crate::voice::transcribe(http, voice, words.unwrap_or(hint), &samples).await?
-            }
-            Stt::Beside(server, http, _, letters) => {
-                let text = server.transcribe(http, &samples).await?;
-                if funasr::in_their_letters(&text, letters) {
-                    text
-                } else {
-                    String::new()
-                }
-            }
-            Stt::Qwen(server, http, _, speech) => match words {
-                Some(words) => {
-                    qwen::transcribe(server, http, &samples, &speech.expecting(words)).await?
-                }
-                None => qwen::transcribe(server, http, &samples, speech).await?,
-            },
-            Stt::Large(server, http, _, model, speech) => {
-                let speech = match words {
-                    Some(words) => speech.expecting(words),
-                    None => speech.clone(),
-                };
-                large::transcribe(server, http, *model, &samples, &speech).await?
-            }
+            Stt::Beside(server, http, _) => server.transcribe(http, &samples).await?,
             Stt::System(recognizer) => {
                 let recognizer = recognizer.clone();
                 tokio::task::spawn_blocking(move || recognizer.transcribe(&samples))
@@ -815,7 +557,8 @@ impl Stt {
     }
 }
 
-/// Downloads the engine Gesit starts with, telling how far it is.
+/// Downloads the engine Gesit starts with, telling how far it is. With
+/// `gpu`, its server is the build for the graphics card.
 async fn fetch(
     model: &crisp::Model,
     http: &reqwest::Client,
@@ -840,22 +583,10 @@ async fn fetch(
 
 /// How the engine in the config reads to the user.
 pub fn engine_label(voice: &Voice) -> String {
-    let card = if gpu_in_reach(voice) {
-        ", on the graphics card"
-    } else {
-        ""
-    };
-    match (Download::of(voice), voice.engine()) {
-        (Some(download), _) => format!("{} on this computer{card}", download.title()),
-        (None, Engine::System) => system_stt::TITLE.to_string(),
-        (None, _) => "the speech server in the settings".to_string(),
+    match voice.engine() {
+        Engine::Parakeet => format!("{} on this computer", parakeet::MODEL.name),
+        Engine::System => system_stt::TITLE.to_string(),
     }
-}
-
-/// The graphics card is asked for, and the engine in use has what it takes
-/// to try it.
-pub fn gpu_in_reach(voice: &Voice) -> bool {
-    voice.gpu && Download::of(voice).is_some_and(|download| download.ready(true))
 }
 
 #[cfg(test)]
@@ -885,37 +616,10 @@ mod tests {
     }
 
     #[test]
-    fn a_language_the_engine_lacks_is_named_plainly() {
-        let codes = config::languages;
-        assert_eq!(gap(Engine::Parakeet, &codes("")), None);
-        assert_eq!(gap(Engine::Parakeet, &codes("en")), None);
-        assert_eq!(
-            gap(Engine::Parakeet, &codes("en,id")).unwrap(),
-            "Does not know Indonesian: what you say in it comes out wrong."
-        );
-        assert_eq!(
-            gap(Engine::Parakeet, &codes("id,ms,en,jv")).unwrap(),
-            "Does not know Indonesian, Malay or jv: what you say in them comes out wrong."
-        );
-        assert_eq!(gap(Engine::FunAsr, &codes("en,id")), None);
-        assert!(
-            gap(Engine::FunAsr, &codes("en,de"))
-                .unwrap()
-                .contains("German")
-        );
-        assert_eq!(gap(Engine::Qwen, &codes("en,id")), None);
-    }
-
-    #[test]
     fn a_retired_engine_is_named_with_what_comes_after_it() {
-        let mut voice = Voice::default();
-        let note = retired_note(&voice, "Whisper");
+        let note = retired_note("Whisper");
         assert!(note.starts_with("Whisper is no longer part of Gesit. Parakeet"));
-        assert!(!note.contains("Does not know"), "{note}");
-        voice.language = "id,en".into();
-        let note = retired_note(&voice, "Whisper");
-        assert!(note.contains("Does not know Indonesian"), "{note}");
-        assert!(note.ends_with("under Voice."));
+        assert!(note.ends_with("into text now."));
     }
 
     #[test]
@@ -934,24 +638,11 @@ mod tests {
     }
 
     #[test]
-    fn every_download_has_a_flag_and_a_choice_of_its_own() {
-        let all = [
-            Download::Parakeet,
-            Download::Qwen(QwenSize::Small),
-            Download::Qwen(QwenSize::Large),
-            Download::FunAsr,
-            Download::Large(LargeAsr::VibeVoice),
-            Download::Large(LargeAsr::QwenOmni),
-        ];
-        for (at, one) in all.iter().enumerate() {
-            let mut text = config::EXAMPLE.to_string();
-            for (path, change) in one.choice() {
-                text = crate::edit::apply(&text, path, &change).unwrap();
-            }
-            let voice = config::Config::parse(&text).unwrap().voice;
-            assert_eq!(Download::of(&voice), Some(*one));
-            assert!(all[..at].iter().all(|other| other.flag() != one.flag()));
-        }
+    fn the_engine_is_parakeet_unless_the_system_is_named() {
+        let voice = Voice::default();
+        assert_eq!(voice.engine(), Engine::Parakeet);
+        assert!(Stt::lasts(&voice));
+        assert!(engine_label(&voice).starts_with("Parakeet"));
     }
 
     #[tokio::test]
@@ -985,19 +676,14 @@ mod tests {
     }
 
     #[test]
-    fn the_graphics_card_counts_only_where_the_engine_can_use_it() {
-        let mut voice = Voice {
-            gpu: true,
-            stt_base_url: Some("http://127.0.0.1:1/v1".into()),
-            ..Voice::default()
-        };
-        assert_eq!(voice.engine(), Engine::Endpoint);
-        assert!(!gpu_in_reach(&voice));
-        assert!(!engine_label(&voice).contains("graphics"));
-        voice.stt_base_url = None;
-        assert_eq!(gpu_in_reach(&voice), Download::Parakeet.ready(true));
-        voice.gpu = false;
-        assert!(!gpu_in_reach(&voice));
+    fn nothing_is_left_of_the_settings_of_old_engines() {
+        let voice = config::Config::parse(
+            "provider = \"c\"\n[providers.c]\nkind = \"claude-code\"\n[voice]\nengine = \"fun-asr\"\ngpu = false\nlanguage = \"id\"\n",
+        )
+        .unwrap()
+        .voice;
+        assert_eq!(voice.engine(), Engine::Parakeet);
+        assert_eq!(engine_label(&voice), "Parakeet on this computer");
     }
 
     #[test]
