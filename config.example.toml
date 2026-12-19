@@ -155,9 +155,13 @@ detector = "level"
 # for silence_ms; if not, it waits up to twice as long, 3 seconds at most.
 # Needs speculate = true. Not used while live commands are on.
 smart_turn = false
-# Experimental, not tried live yet: streaming. While live commands are on,
-# the speech engine reads your speech at every 20 ms and the embedding model
-# matches those words to the commands, without waiting for a pause. The
+# Experimental, not tried live yet: streaming. Gesit acts on your words as
+# you say them. Your speech is read every 20 ms, three reads at a time, and
+# each part that opens an installed app or a known website ("open Google
+# Chrome, open Instagram and open X") or is a live command is done the moment
+# its name is clear, in order, without waiting for the next part or for the
+# pause. At the pause only what is left ("and write a post about cats") goes
+# to your AI, with a note of what was done. Not while Assist is on. The
 # embedding model then gets text only, never sound.
 streaming = false
 

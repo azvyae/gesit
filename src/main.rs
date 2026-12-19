@@ -43,6 +43,7 @@ mod actions;
 mod agent;
 mod bubbles;
 mod calls;
+mod clauses;
 mod config;
 mod context;
 mod crisp;

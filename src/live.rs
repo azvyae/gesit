@@ -755,6 +755,32 @@ impl Takes {
         end.min(most)
     }
 
+    /// Streaming mode: a look that is made out beside others, not in turn
+    /// (`clauses::Looks`). What was settled is cut from it, and it knows the
+    /// commands carried out before it, as [`Takes::next`] does for a look.
+    pub fn look_now(&mut self, clip: Clip) -> Option<Clip> {
+        let clip = clip.after(self.taken)?;
+        self.looking.clone_from(&clip.voiced);
+        Some(Clip {
+            done: self.done.clone(),
+            ..clip
+        })
+    }
+
+    /// [`Takes::looked`] for such a look, which leaves the stretch tried at a
+    /// pause, if one is being made out, as it is.
+    pub fn looked_beside(
+        &mut self,
+        end: u64,
+        commands: &[(String, Action)],
+        did: usize,
+    ) -> Option<u64> {
+        let trying = self.trying;
+        let upto = self.looked(end, commands, did);
+        self.trying = trying;
+        upto
+    }
+
     /// The stretch that was tried is done with; `settled` names its end when
     /// it was a command, or when it is to be thrown away. A look that is
     /// thrown away ends here as well.

@@ -1754,6 +1754,24 @@ pub async fn act_live(ctx: &Ctx, action: &Action) -> Result<bool> {
     Ok(true)
 }
 
+/// Carries out a step Gesit took from the words by itself, in streaming
+/// mode (`clauses.rs`): like a live command, with the same checks, and an
+/// application or an address is opened the way a request opens it. False
+/// when the user has to be asked first.
+pub async fn act_own(ctx: &Arc<Ctx>, action: &Action) -> Result<bool> {
+    if !matches!(action, Action::Open { .. }) {
+        return act_live(ctx, action).await;
+    }
+    if live_needs_yes(ctx, action) {
+        return Ok(false);
+    }
+    // Opening asks nothing: nobody listens to its events.
+    let (events, _) = mpsc::unbounded_channel();
+    beyond_the_screen(ctx, action, &events).await?;
+    ctx.watch.lock().unwrap().did(action);
+    Ok(true)
+}
+
 /// Why Gesit itself wants the user asked before this action.
 fn own_reason(ctx: &Ctx, action: &Action) -> Option<String> {
     if let Action::Open {
@@ -3239,6 +3257,30 @@ pub(crate) mod tests {
             "{}",
             rig2.prompt()
         );
+    }
+
+    #[tokio::test]
+    async fn a_streamed_clause_opens_the_way_a_request_does() {
+        let rig = rig("own", "true", Autonomy::Ask);
+        let known = crate::clauses::Known::new(&["Google Chrome".to_string()]);
+        let clauses =
+            crate::clauses::read("open google chrome and open instagram", &known, true, true);
+        for clause in &clauses {
+            let action = clause.target.as_ref().unwrap().action();
+            assert!(act_own(&rig.ctx, &action).await.unwrap());
+        }
+        assert_eq!(
+            rig.opened(),
+            ["app Google Chrome", "open https://www.instagram.com/"]
+        );
+        // The same checks: no address but the web's.
+        let file = Action::Open {
+            app: None,
+            path: None,
+            url: Some("file:///etc/passwd".into()),
+        };
+        assert!(act_own(&rig.ctx, &file).await.is_err());
+        assert_eq!(rig.opened().len(), 2);
     }
 
     #[tokio::test]

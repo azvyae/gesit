@@ -18,6 +18,7 @@ use crate::actions::{Action, shorten};
 use crate::agent::{self, AbortOnDrop, Ctx, Event, Gate, TaskInput, screen_list};
 use crate::bubbles::{self, Bubble};
 use crate::calls::{self, Work};
+use crate::clauses::{self, Clause, Done, Known, Looks, Target};
 use crate::config::{Autonomy, Config};
 use crate::crossing::{Crossing, Step};
 use crate::desktop::Desktop;
@@ -85,6 +86,8 @@ enum Fate {
     Echo,
     Short,
     Failed,
+    /// Streaming: all of it was carried out while it was being said.
+    Streamed,
 }
 
 /// The line for a stretch in which the speech model made out more live
@@ -167,6 +170,44 @@ fn streamed_line(ms: u128) -> String {
     format!("streaming: a live command from the words, {ms} ms after the voice began")
 }
 
+/// The line for a clause Gesit carried out by itself in streaming mode
+/// (`clauses.rs`): how long after the voice began, and after the end of the
+/// look in which its last word was first heard. Never the words.
+fn own_line(since_voice_ms: u128, since_word_ms: u128) -> String {
+    format!(
+        "streaming: an action from the words, {since_voice_ms} ms after the voice began, \
+         {since_word_ms} ms after its last word was heard"
+    )
+}
+
+/// A clause of what is being said that Gesit carries out by itself, in the
+/// order it was said (`Daemon::act_own`).
+struct OwnStep {
+    target: Target,
+    /// The clause's words, for the user's AI where the user has to be asked.
+    words: String,
+    /// Where the voice of the utterance began and the look ended that held
+    /// the clause's last word, in samples, and when that look was cut.
+    voice_began: u64,
+    end: u64,
+    cut_at: Instant,
+}
+
+/// Streaming: what a look is besides its stretch.
+#[derive(Clone, Copy)]
+struct LookOf {
+    /// Its place among the looks made out at once.
+    look: clauses::Look,
+    /// It holds the utterance from its beginning.
+    whole: bool,
+    /// Where the utterance's voice began, in samples.
+    voice_began: u64,
+}
+
+/// The names the embedder already matched or did not, so that the looks
+/// that read the same clause again ask it once.
+type Guessed = Arc<Mutex<std::collections::HashMap<String, Option<Target>>>>;
+
 /// Whether a live command may be carried out from its sound alone, before
 /// its words are made out. Not while a question waits, where a yes or a no
 /// is in the words, nor while the computer is playing speech: the words of
@@ -191,6 +232,7 @@ fn heard_line(ms: u64, fate: Fate) -> String {
         Fate::Echo => "echo of the computer",
         Fate::Short => "too short",
         Fate::Failed => "speech to text failed",
+        Fate::Streamed => "carried out while it was said",
     };
     format!("heard {:.1} s: {fate}", ms as f64 / 1000.0)
 }
@@ -277,6 +319,8 @@ struct Heard {
     event: VadEvent,
     /// With live commands on: what was said, with its place in time.
     clip: Option<Clip>,
+    /// Streaming: the newest of speech that does not pause, to look at.
+    look: Option<Clip>,
     length: Length,
 }
 
@@ -289,6 +333,8 @@ struct Length {
     voiced_ms: u64,
     /// The place in time, as [`Clip::end`] counts it.
     end: u64,
+    /// Where its voice began, counted the same way.
+    began: u64,
 }
 
 impl Length {
@@ -297,6 +343,7 @@ impl Length {
             ms: clip.spoken_ms(),
             voiced_ms: clip.voiced_ms(),
             end: clip.end,
+            began: clip.voiced.first().copied().unwrap_or(clip.end),
         }
     }
 }
@@ -308,6 +355,8 @@ struct Utterance {
     /// It was said while live commands were on: heard whole, it may be one
     /// after all. Those that were carried out already.
     live: Option<Vec<String>>,
+    /// Streaming: the clauses Gesit carried out while it was said.
+    streamed: Done,
 }
 
 /// A stretch that was looked through for live commands.
@@ -326,6 +375,12 @@ struct LookedThrough {
     guess: Option<(String, Action)>,
     /// Where its voice began, in samples.
     began: u64,
+    /// Streaming: which look it was, and the clauses in its words that Gesit
+    /// may carry out by itself.
+    look: Option<LookOf>,
+    clauses: Vec<Clause>,
+    /// Its words were said to Gesit by name, or no name is needed.
+    called: bool,
 }
 
 /// What the embedder made of the sound of a stretch tried at a pause, while
@@ -2572,8 +2627,16 @@ impl Daemon {
                         // with its place in time.
                         let live = vad.manner() == Manner::Words;
                         let event = event.map(|mut event| {
+                            // Streaming: a look of its own, whether or not
+                            // live commands are on.
+                            let look = match &mut event {
+                                VadEvent::Going(audio) if streaming => {
+                                    Some(vad.clip(std::mem::take(audio)))
+                                }
+                                _ => None,
+                            };
                             let clip = match &mut event {
-                                _ if !live => None,
+                                _ if !live || look.is_some() => None,
                                 VadEvent::Paused(audio)
                                 | VadEvent::Going(audio)
                                 | VadEvent::Ended { audio, .. } => {
@@ -2585,10 +2648,12 @@ impl Daemon {
                                 ms: vad.spoken_ms(),
                                 voiced_ms: vad.voiced_ms(),
                                 end: vad.place(),
+                                began: vad.began(),
                             };
                             Heard {
                                 event,
                                 clip,
+                                look,
                                 length,
                             }
                         });
@@ -2713,10 +2778,64 @@ impl Daemon {
                 });
             });
         };
-        let look_through = |clip: Clip, going: bool, started: Instant| {
+        // Streaming: the names Gesit opens by itself, read again at every
+        // utterance (what is installed changes while Gesit runs), and what
+        // the embedder made of names that were not among them.
+        let known = Arc::new(Mutex::new(Arc::new(Known::new(&[]))));
+        let guessed: Guessed = Arc::default();
+        let learn_names = || {
+            if !streaming {
+                return;
+            }
+            let (daemon, known) = (self.clone(), known.clone());
+            tokio::spawn(async move {
+                let names = tokio::task::spawn_blocking(move || {
+                    let apps = daemon.ctx.world.apps();
+                    apps.into_iter().map(|app| app.name).collect::<Vec<_>>()
+                });
+                if let Ok(names) = names.await {
+                    *known.lock().unwrap() = Arc::new(Known::new(&names));
+                }
+            });
+        };
+        learn_names();
+        // The clauses Gesit carries out by itself, one after the other in
+        // the order they were said: the next starts when the one before is
+        // done.
+        let (own_tx, mut own_rx) = unbounded_channel::<OwnStep>();
+        let daemon = self.clone();
+        let _own = AbortOnDrop(tokio::spawn(async move {
+            while let Some(step) = own_rx.recv().await {
+                daemon.act_own(step).await;
+            }
+        }));
+        let queue = |fresh: Vec<Clause>, end: u64, voice_began: u64, cut_at: Instant| {
+            for clause in fresh {
+                if let Some(target) = clause.target {
+                    let _ = own_tx.send(OwnStep {
+                        target,
+                        words: clause.text,
+                        voice_began,
+                        end,
+                        cut_at,
+                    });
+                }
+            }
+        };
+        // The looks made out at once, the one that waits for room, the
+        // clauses carried out in this utterance and whether it was said to
+        // Gesit by name.
+        let mut looks = Looks::default();
+        let mut look_waiting: Option<(Clip, Instant)> = None;
+        let mut streamed = Done::default();
+        let mut called = false;
+
+        let look_through = |clip: Clip, going: bool, started: Instant, of: Option<LookOf>| {
             let live = self.ctx.live();
             let (stt, voice, live_tx) = (stt.clone(), voice.clone(), live_tx.clone());
             let daemon = self.clone();
+            let known = known.lock().unwrap().clone();
+            let guessed = guessed.clone();
             tokio::spawn(async move {
                 let began = clip.voiced.first().copied().unwrap_or(clip.end);
                 let (length, done) = (Length::of(&clip), clip.done);
@@ -2739,6 +2858,16 @@ impl Daemon {
                     }
                     _ => None,
                 };
+                // Streaming: what of the words Gesit can do by itself.
+                let (clauses, called) = match (&result, of) {
+                    (Ok((text, _)), Some(of)) => {
+                        let clauses = daemon
+                            .own_clauses(text, &known, of.whole, false, live.as_deref(), &guessed)
+                            .await;
+                        (clauses, daemon.is_called(text))
+                    }
+                    _ => (Vec::new(), false),
+                };
                 let _ = live_tx.send(LookedThrough {
                     length,
                     done,
@@ -2747,17 +2876,61 @@ impl Daemon {
                     result,
                     guess,
                     began,
+                    look: of,
+                    clauses,
+                    called,
                 });
             });
+        };
+        // Streaming: a look starts at once while fewer than
+        // `clauses::LOOKS_AT_ONCE` are under way; otherwise it waits, the
+        // newest in place of the one before.
+        let start_look = |looks: &mut Looks,
+                          waiting: &mut Option<(Clip, Instant)>,
+                          clip: Clip,
+                          cut_at: Instant,
+                          voice_began: u64| {
+            if !looks.may_start() {
+                *waiting = Some((clip, cut_at));
+                return;
+            }
+            let whole = clip.end.saturating_sub(clip.audio.len() as u64) <= voice_began;
+            let of = LookOf {
+                look: looks.start(),
+                whole,
+                voice_began,
+            };
+            look_through(clip, true, cut_at, Some(of));
         };
 
         'hear: loop {
             tokio::select! {
                 event = vad_rx.recv() => {
                     let Some(heard) = event else { bail!("the microphone reader stopped") };
-                    let Heard { event, clip, length: now } = heard?;
+                    let Heard { event, clip, look, length: now } = heard?;
                     length = now;
-                    if let Some(clip) = clip {
+                    if matches!(event, VadEvent::Ended { .. } | VadEvent::Dropped) {
+                        // Over: the pause's words settle what is left, and a
+                        // look that is still out comes too late.
+                        looks.next_utterance();
+                        look_waiting = None;
+                    }
+                    if matches!(event, VadEvent::Started) {
+                        // A new utterance: what the looks of the last one
+                        // still say counts no more.
+                        looks.next_utterance();
+                        (look_waiting, streamed, called) = (None, Done::default(), false);
+                        learn_names();
+                    }
+                    if let Some(clip) = look {
+                        // Streaming: never while Assist is on or a question
+                        // waits for its answer.
+                        if self.streams()
+                            && let Some(clip) = takes.look_now(clip)
+                        {
+                            start_look(&mut looks, &mut look_waiting, clip, Instant::now(), length.began);
+                        }
+                    } else if let Some(clip) = clip {
                         match event {
                             VadEvent::Started | VadEvent::Resumed => {
                                 if event == VadEvent::Started {
@@ -2817,7 +2990,7 @@ impl Daemon {
                                 settled = None;
                                 ask_ahead(&mut crossing, take, &audio, length.voiced_ms);
                                 send_to_stt(take, audio);
-                                awaiting.push(Utterance { take, length, live: None });
+                                awaiting.push(Utterance { take, length, live: None, streamed: streamed.clone() });
                                 self.overlay.scene(Scene::Transcribing);
                             } else if let Some((_, gate)) = speculative.take() {
                                 // The guess was right: let it act.
@@ -2846,12 +3019,12 @@ impl Daemon {
                                     // Done below, like one that was decided
                                     // after the end.
                                     Some(Settled::Direct(command, None)) => {
-                                        awaiting.push(Utterance { take, length, live: None });
+                                        awaiting.push(Utterance { take, length, live: None, streamed: streamed.clone() });
                                         send_route(take, None, Route::Direct(command));
                                     }
                                     // The pause's transcript has not arrived
                                     // yet.
-                                    None => awaiting.push(Utterance { take, length, live: None }),
+                                    None => awaiting.push(Utterance { take, length, live: None, streamed: streamed.clone() }),
                                 }
                             }
                         }
@@ -2885,8 +3058,41 @@ impl Daemon {
                     }
                 }
                 Some(looked) = live_rx.recv() => {
-                    let LookedThrough { length: of, done, going, started, result, guess, began } =
-                        looked;
+                    let LookedThrough {
+                        length: of,
+                        done,
+                        going,
+                        started,
+                        result,
+                        guess,
+                        began,
+                        look: look_of,
+                        clauses,
+                        called: said_to_gesit,
+                    } = looked;
+                    if let Some(of) = look_of {
+                        // Room for the look that waits, which starts now.
+                        let newest = looks.ended(of.look);
+                        if let Some((clip, cut_at)) = look_waiting.take()
+                            && self.streams()
+                        {
+                            start_look(&mut looks, &mut look_waiting, clip, cut_at, length.began);
+                        }
+                        if !newest {
+                            // A newer look was handled already.
+                            continue;
+                        }
+                    }
+                    // Streaming: the clauses that are complete are carried
+                    // out now, in order, each once in the utterance. Never
+                    // what was said to somebody else.
+                    called |= said_to_gesit;
+                    if let Some(of_look) = look_of
+                        && called
+                    {
+                        let fresh = streamed.fresh(&clauses);
+                        queue(fresh, of.end, of_look.voice_began, started);
+                    }
                     if !takes.words_wanted(of.end) {
                         // Its sound settled it first: the words are for
                         // nothing.
@@ -2940,7 +3146,13 @@ impl Daemon {
                         if did > 0 {
                             (acted, told) = (true, false);
                         }
-                        if let Some(upto) = takes.looked(of.end, &commands, did) {
+                        let upto = if streaming {
+                            // Beside a stretch that may be tried at a pause.
+                            takes.looked_beside(of.end, &commands, did)
+                        } else {
+                            takes.looked(of.end, &commands, did)
+                        };
+                        if let Some(upto) = upto {
                             taken.fetch_max(upto, Ordering::Relaxed);
                             (acted, told) = (true, true);
                             tell(of.ms, Fate::Live);
@@ -2957,7 +3169,7 @@ impl Daemon {
                     }
                 }
                 Some((of_take, started, result)) = stt_rx.recv() => {
-                    let ended = awaiting
+                    let mut ended = awaiting
                         .iter()
                         .position(|said| said.take == of_take)
                         .map(|at| awaiting.remove(at));
@@ -2976,6 +3188,10 @@ impl Daemon {
                         awaiting.extend(ended);
                         continue;
                     }
+                    // Streaming: what was carried out while it was said, of
+                    // the utterance that ended or the one in progress.
+                    let mut ended_streamed =
+                        ended.as_mut().map(|said| std::mem::take(&mut said.streamed));
                     let outcome = 'made: {
                         let text = match result {
                             Ok(text) => text,
@@ -3070,6 +3286,31 @@ impl Daemon {
                             self.refresh_tray().await;
                             break 'made Some(Settled::Fate(Fate::Stopped));
                         }
+                        // Streaming: what Gesit can do by itself is done now,
+                        // if the looks did not do it yet; what was done is not
+                        // done again, and only the rest goes to the user's
+                        // AI, with a note of what was. Settled for good only
+                        // at the end: a short pause leaves the last clause
+                        // open.
+                        let request = if streaming && self.streams() {
+                            let done = match ended_streamed.as_mut() {
+                                Some(done) => done,
+                                None => &mut streamed,
+                            };
+                            let known = known.lock().unwrap().clone();
+                            let live = self.ctx.live();
+                            let clauses = self
+                                .own_clauses(&request, &known, true, confirmed, live.as_deref(), &guessed)
+                                .await;
+                            queue(done.fresh(&clauses), of.end, of.began, started);
+                            match (done.note(), clauses::remainder(&clauses)) {
+                                (None, _) => request,
+                                (Some(_), None) => break 'made Some(Settled::Fate(Fate::Streamed)),
+                                (Some(note), Some(rest)) => format!("{rest}. {note}"),
+                            }
+                        } else {
+                            request
+                        };
                         let request = match crossing.words(of_take, request) {
                             Step::Words(request) if self.asked_router().is_none() => request,
                             step => {
@@ -3077,7 +3318,7 @@ impl Daemon {
                                 // answered. Until then it counts as not made
                                 // out yet.
                                 if confirmed {
-                                    awaiting.push(Utterance { take: of_take, length: of, live: None });
+                                    awaiting.push(Utterance { take: of_take, length: of, live: None, streamed: ended_streamed.clone().unwrap_or_default() });
                                 }
                                 match step {
                                     Step::Words(text) => {
@@ -3197,11 +3438,13 @@ impl Daemon {
                     if takes.sound_may_settle(clip.end) {
                         ask_by_sound(&clip, started);
                     }
-                    look_through(clip, false, started);
+                    // Its clauses wait for the end: a short pause leaves
+                    // the last one open.
+                    look_through(clip, false, started, None);
                 }
                 // Never by its sound: the last word of a look may be the
                 // start of a sentence.
-                Next::Look(clip) => look_through(clip, true, Instant::now()),
+                Next::Look(clip) => look_through(clip, true, Instant::now(), None),
                 // No live command, but something was said: a request. It was
                 // looked through with the words to expect already, so this
                 // time it is heard without them, as any sentence is.
@@ -3215,6 +3458,7 @@ impl Daemon {
                         take,
                         length,
                         live: Some(clip.done),
+                        streamed: streamed.clone(),
                     });
                     send_to_stt(take, clip.audio);
                     self.overlay.scene(Scene::Transcribing);
@@ -3302,6 +3546,122 @@ impl Daemon {
         match self.decided(router.as_ref(), &state).await {
             Route::Direct(command) => live.by_text(&command),
             Route::Think => None,
+        }
+    }
+
+    /// Streaming: whether speech is looked at and acted on while it is said.
+    /// Not with Assist on, where talk is not a request, and not while a
+    /// question waits for its answer.
+    fn streams(&self) -> bool {
+        !self.ctx.in_meeting.load(Ordering::Relaxed) && !self.ctx.is_waiting()
+    }
+
+    /// Whether words were said to Gesit: by name, where it has one to be
+    /// called by.
+    fn is_called(&self, text: &str) -> bool {
+        let call = self.call_word();
+        call.is_empty() || stt::addressed(text, &call).is_some()
+    }
+
+    /// Streaming: the clauses of `text` (`clauses::read`), each with what
+    /// Gesit can open by itself. None for what the computer itself said, nor
+    /// while Gesit does not stream ([`Daemon::streams`]). A clause that is a
+    /// live command is left to them; a name that is not known is matched by
+    /// the embedder's text side, where it runs.
+    async fn own_clauses(
+        &self,
+        text: &str,
+        known: &Known,
+        whole: bool,
+        at_pause: bool,
+        live: Option<&Live>,
+        guessed: &Guessed,
+    ) -> Vec<Clause> {
+        if !self.streams() || agent::normalize(text).is_empty() {
+            return Vec::new();
+        }
+        if self.hears_computer() && self.ctx.heard.lock().unwrap().is_echo(text) {
+            return Vec::new();
+        }
+        let mut clauses = clauses::read(text, known, whole, at_pause);
+        for clause in &mut clauses {
+            let words = clause.text.split(' ').count() as u64;
+            if live.is_some_and(|live| live.read(&clause.text, 1000 * words).is_some()) {
+                clause.target = None;
+                clause.complete = false;
+                continue;
+            }
+            if let Some(name) = clause.unknown.clone()
+                && let Some(target) = self.name_by_embedder(&name, known, guessed).await
+            {
+                clause.target = Some(target);
+                clause.complete = true;
+            }
+        }
+        clauses
+    }
+
+    /// The application or site the embedder's text side finds for a name
+    /// that is none of them word for word, with "open <name>" for each of
+    /// the nearest names as the commands. Asked once a name.
+    async fn name_by_embedder(
+        &self,
+        name: &str,
+        known: &Known,
+        guessed: &Guessed,
+    ) -> Option<Target> {
+        if let Some(found) = guessed.lock().unwrap().get(name) {
+            return found.clone();
+        }
+        let router = self.asked_router()?;
+        let commands = known.anchors(name, clauses::MOST_ANCHORS);
+        if commands.is_empty() {
+            return None;
+        }
+        let state = RouteState {
+            transcript: format!("open {name}"),
+            commands,
+            audio: None,
+            ..RouteState::default()
+        };
+        let found = match self.decided(router.as_ref(), &state).await {
+            Route::Direct(anchor) => known.by_anchor(&anchor),
+            Route::Think => None,
+        };
+        let mut guessed = guessed.lock().unwrap();
+        if guessed.len() >= clauses::MOST_ANCHORS {
+            guessed.clear();
+        }
+        guessed.insert(name.to_string(), found.clone());
+        found
+    }
+
+    /// Carries out a clause Gesit took from the words by itself, with the
+    /// checks of any action (`agent::act_own`). Its name goes on the bar at
+    /// once, as a live command's word does. One that needs the user's yes
+    /// goes to the user's AI as a request of its own, which asks.
+    async fn act_own(self: &Arc<Self>, step: OwnStep) {
+        let shown = step.target.shown();
+        self.overlay
+            .say_at_once(Scene::Hint, Caption::new(format!("Open {shown}")));
+        match agent::act_own(&self.ctx, &step.target.action()).await {
+            Ok(true) => {
+                let waited = step.cut_at.elapsed().as_millis();
+                let since_voice = since_voice_ms(step.end, step.voice_began, waited);
+                log!("{}", own_line(since_voice, waited));
+            }
+            Ok(false) => {
+                log!("streaming: an action needs a yes and goes to the model");
+                self.rest_bar();
+                let fate = self.take_request(Wish::new(step.words)).await;
+                crate::debug!("streamed action as a request: {fate:?}");
+            }
+            Err(e) => {
+                // Not the error in the log: it holds the name.
+                log!("streaming: an action from the words failed");
+                self.overlay
+                    .say(Scene::Error, Caption::new(format!("{e:#}")));
+            }
         }
     }
 

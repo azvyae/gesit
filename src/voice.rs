@@ -36,11 +36,11 @@ const WORD_PAUSE_MS: u64 = 100;
 /// often, and only the newest stretch of it: a show playing in the room can
 /// keep the pause away for as long as it likes.
 const LOOK_EVERY_MS: u64 = 350;
-/// The same in streaming mode (`voice.streaming`), where the words of each
-/// look may act at once: every frame, no timer. A look that comes while the
-/// one before is still being made out waits and is made out the moment the
-/// engine is free (`live::Takes::going`); the newest waiting look holds all
-/// the sound of the ones before it, so nothing said is left out.
+/// The same in streaming mode (`voice.streaming`), with or without live
+/// commands, where the words of each look may act at once: every frame, no
+/// timer. Up to `clauses::LOOKS_AT_ONCE` looks are made out at once; one that
+/// comes while that many are under way waits, the newest in place of the
+/// one before, and starts the moment one ends.
 const STREAMING_LOOK_EVERY_MS: u64 = FRAME_MS;
 const LOOK_BACK_MS: u64 = 2_500;
 
@@ -128,8 +128,8 @@ pub enum VadEvent {
     },
     /// It was over before it was long enough to be speech.
     Dropped,
-    /// Live commands are on and the voice goes on without a pause: the
-    /// newest of it, to look for one all the same.
+    /// Live commands or streaming are on and the voice goes on without a
+    /// pause: the newest of it, to look at all the same.
     Going(Vec<i16>),
 }
 
@@ -247,6 +247,9 @@ pub struct Vad {
     looked: u64,
     /// How often that is done ([`look_every_ms`]).
     look_every: u64,
+    /// Streaming mode: speech that does not pause is looked at whether or
+    /// not live commands are on.
+    streaming: bool,
 }
 
 /// How long something was said for: from the first place the voice was heard
@@ -308,6 +311,7 @@ impl Vad {
             patience: None,
             looked: 0,
             look_every: samples(look_every_ms(config.streaming)),
+            streaming: config.streaming,
         }
     }
 
@@ -320,6 +324,8 @@ impl Vad {
             silence_frames: CAPTION_SILENCE_MS / FRAME_MS,
             max_ms: CAPTION_MAX_MS,
             breath: Some((CAPTION_BREATH_AFTER_MS, CAPTION_BREATH_MS / FRAME_MS)),
+            // What the computer says is never acted on.
+            streaming: false,
             ..Self::new(config)
         }
     }
@@ -379,6 +385,14 @@ impl Vad {
     /// How long the voice was heard in the utterance so far.
     pub fn voiced_ms(&self) -> u64 {
         self.voiced.len() as u64 * FRAME_MS
+    }
+
+    /// Where the voice of the utterance in progress began, in samples since
+    /// the microphone was opened.
+    pub fn began(&self) -> u64 {
+        self.voiced
+            .first()
+            .map_or(self.clock, |&end| end.saturating_sub(FRAME as u64))
     }
 
     /// Where the microphone is now, in samples since it was opened.
@@ -536,7 +550,7 @@ impl Vad {
                     return Some(VadEvent::Paused(self.audio.clone()));
                 }
                 let due = self.clock - self.looked >= self.look_every;
-                if self.manner == Manner::Words
+                if (self.manner == Manner::Words || self.streaming)
                     && self.phase == Phase::Speaking
                     && due
                     && self.voiced_ms() >= MIN_WORD_MS
@@ -957,6 +971,34 @@ mod tests {
             Some(VadEvent::Going(audio)) => assert!(audio.len() as u64 <= samples(600)),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn streaming_looks_without_live_commands_too() {
+        let mut vad = Vad::new(&Voice {
+            streaming: true,
+            ..config()
+        });
+        vad.set_manner(Manner::Fast);
+        assert!(feed(&mut vad, &quiet(), 25).is_empty());
+        let events = feed(&mut vad, &loud(), 40);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, VadEvent::Going(_)))
+        );
+        // What the computer plays is never looked at.
+        let mut captions = Vad::captions(&Voice {
+            streaming: true,
+            ..config()
+        });
+        assert!(feed(&mut captions, &quiet(), 25).is_empty());
+        let events = feed(&mut captions, &loud(), 40);
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, VadEvent::Going(_)))
+        );
     }
 
     #[test]
