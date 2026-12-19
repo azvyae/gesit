@@ -37,10 +37,11 @@ const WORD_PAUSE_MS: u64 = 100;
 /// keep the pause away for as long as it likes.
 const LOOK_EVERY_MS: u64 = 350;
 /// The same in streaming mode (`voice.streaming`), where the words of each
-/// look may act at once. A look that comes while the one before is still
-/// being made out is skipped (`live::Takes::going`), so the speech engine
-/// runs back to back at most.
-const STREAMING_LOOK_EVERY_MS: u64 = 150;
+/// look may act at once: every frame, no timer. A look that comes while the
+/// one before is still being made out waits and is made out the moment the
+/// engine is free (`live::Takes::going`); the newest waiting look holds all
+/// the sound of the ones before it, so nothing said is left out.
+const STREAMING_LOOK_EVERY_MS: u64 = FRAME_MS;
 const LOOK_BACK_MS: u64 = 2_500;
 
 /// How often speech that does not pause is looked at.
@@ -961,7 +962,7 @@ mod tests {
     #[test]
     fn streaming_looks_more_often_at_the_tail_alone() {
         assert_eq!(look_every_ms(false), 350);
-        assert_eq!(look_every_ms(true), 150);
+        assert_eq!(look_every_ms(true), FRAME_MS);
         let mut vad = Vad::new(&Voice {
             streaming: true,
             ..config()
@@ -980,9 +981,9 @@ mod tests {
                 other => panic!("{other:?}"),
             })
             .collect();
-        // Five seconds: about one look every 150 ms, never longer than the
-        // same bound as ever.
-        assert!((30..=34).contains(&lengths.len()), "{}", lengths.len());
+        // Five seconds: a look every frame, never longer than the same
+        // bound as ever.
+        assert!((245..=250).contains(&lengths.len()), "{}", lengths.len());
         assert!(
             lengths
                 .iter()

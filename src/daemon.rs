@@ -2677,7 +2677,7 @@ impl Daemon {
 
         // Live commands: the stretches they are looked for in, and what was
         // made of each.
-        let mut takes = Takes::streaming(streaming);
+        let mut takes = Takes::default();
         let (live_tx, mut live_rx) = unbounded_channel::<LookedThrough>();
         // Something of the utterance in progress was a live command, and the
         // log has that already.

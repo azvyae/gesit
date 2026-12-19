@@ -156,7 +156,7 @@ detector = "level"
 # Needs speculate = true. Not used while live commands are on.
 smart_turn = false
 # Experimental, not tried live yet: streaming. While live commands are on,
-# the speech engine reads your speech every 150 ms and the embedding model
+# the speech engine reads your speech at every 20 ms and the embedding model
 # matches those words to the commands, without waiting for a pause. The
 # embedding model then gets text only, never sound.
 streaming = false

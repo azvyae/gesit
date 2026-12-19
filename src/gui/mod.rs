@@ -2375,7 +2375,7 @@ impl Window {
             // Saved like any row: Gesit starts over with it by itself.
             g.row(
                 "Streaming (experimental)",
-                "Acts on the words as you say them: the speech engine reads your speech every 150 ms and the embedding model matches those words to commands, without waiting for a pause. The embedding model gets text only, never sound.",
+                "Acts on the words as you say them: the speech engine reads your speech every 20 ms, one read after the other with none dropped, and the embedding model matches the words to commands at once, without waiting for a pause. The embedding model gets text only, never sound.",
                 |ui| {
                     let mut on = config.voice.streaming;
                     let label = "Streaming (experimental)";

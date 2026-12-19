@@ -339,7 +339,7 @@ pub struct Voice {
     /// and end there or wait longer. Needs `speculate`, whose pause it is.
     pub smart_turn: bool,
     /// Experimental: act on the words as they are said. With live commands
-    /// on, speech is looked at every 150 ms, and the words of each look that
+    /// on, speech is looked at every 20 ms frame, and the words of each look that
     /// name no live command exactly go to the embedder's text side, which may
     /// carry one out at once. The embedder is never sent sound.
     pub streaming: bool,
