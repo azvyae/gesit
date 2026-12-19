@@ -369,7 +369,7 @@ ${list([c.ran_1, c.ran_2, c.ran_3, c.ran_4, c.ran_5])}
 <div class="not">
 <h3>${escapeHtml(c.not_h3)}</h3>
 <ul>
-${list([c.not_6, c.not_8, c.not_7, c.not_5, c.not_2, c.not_9, c.not_1, c.not_3, c.not_4])}
+${list([c.not_6, c.not_8, c.not_11, c.not_7, c.not_10, c.not_5, c.not_2, c.not_9, c.not_1, c.not_3, c.not_4])}
 </ul>
 </div>
 </div>

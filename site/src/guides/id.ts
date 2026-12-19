@@ -32,7 +32,7 @@ export const id: readonly Guide[] = [
         label: "Pakai laptop dari aplikasi AI",
         title: "Bikin aplikasi AI-mu bisa pakai laptop, lewat MCP | Gesit",
         description:
-            "Daftarin Gesit di Claude Code, Codex, OpenCode, Antigravity CLI, T3 Code, atau Amp, lalu aplikasi itu bisa lihat layar, ngeklik, dan ngetik. Gratis.",
+            "Daftarin Gesit di Claude Code, Codex, OpenCode, Antigravity CLI, atau Amp, lalu aplikasi itu bisa lihat layar, ngeklik, dan ngetik. Gratis.",
         h1: "Bikin AI-mu bisa kerja di laptopmu",
         lead: "Aplikasi AI-mu jago mikir, tapi berhenti di pinggir jendelanya sendiri. Daftarin Gesit sekali, dan dia bisa lihat layar, pakai pointer dan keyboard, dan nanya dulu sebelum langkah yang berisiko.",
         demo: "order",
@@ -62,10 +62,6 @@ export const id: readonly Guide[] = [
                             "`opencode mcp add gesit --global -- gesit mcp`",
                         ],
                         ["Antigravity CLI", "`agy mcp add gesit gesit mcp`"],
-                        [
-                            "T3 Code",
-                            "Di Settings, Tools, tambahin server bernama gesit dengan perintah `gesit mcp`",
-                        ],
                         ["Amp", "`amp mcp add gesit -- gesit mcp`"],
                         [
                             "Aplikasi lain",
@@ -78,7 +74,7 @@ export const id: readonly Guide[] = [
                 h2: "Yang bisa dia kerjain",
                 p: [
                     "Dia bisa lihat layar, ngeklik, ngetik, mencet tombol, dan gulir. Dia juga bisa buka aplikasi atau file, dan nanya ke kamu, yang bisa dijawab pakai suara, lewat bar, atau diketik. Letak menu dan tombol bisa dia catat biar besok nggak nyari lagi.",
-                    "Kalau pendamping browsernya tersambung, dia juga bisa kerja di tab yang kamu kasih.",
+                    "Browser juga cuma aplikasi buat dia. Dia kerja di browser yang udah kamu pakai lewat layar, pointer, dan keyboard, jadi akun yang udah login di situ ikut kepakai.",
                 ],
             },
             {
@@ -128,74 +124,49 @@ export const id: readonly Guide[] = [
     {
         slug: "ai-di-browser-sendiri",
         label: "AI di browser sendiri",
-        title: "AI yang kerja di Chrome atau Firefox-mu sendiri | Gesit",
+        title: "AI yang kerja di browser yang udah kamu pakai | Gesit",
         description:
-            "Biarin AI ngisi formulir di browser yang udah kamu pakai, dengan akunmu sendiri, dan cuma di tab yang kamu kasih. Ekstensi gratis buat Chrome dan Firefox.",
+            "Biarin AI ngisi formulir di browser yang udah kamu pakai, dengan akun yang udah login. Gesit kerja lewat layar, nggak perlu ekstensi. Gratis.",
         h1: "AI yang kerja di browsermu sendiri",
-        lead: "Banyak urusan di web ada di balik akunmu. Pendamping browser dari Gesit bikin AI-mu bisa baca halaman dan mencet isinya, di browsermu sendiri, dan cuma di tab yang kamu serahin.",
+        lead: "Banyak urusan di web ada di balik akunmu. AI yang datang dengan browsernya sendiri nggak bisa masuk ke situ. Gesit kerja di browser yang udah kebuka di laptopmu, lewat layar, pointer, dan keyboard.",
         demo: "browser",
         sections: [
             {
-                h2: "Cuma tab yang kamu kasih",
+                h2: "Lewat layar, kayak kamu",
                 p: [
-                    "Gesit cuma lihat tab di grup yang namanya Agent. Tab yang dia buka sendiri juga ada di situ. Seret tabmu ke grup itu buat ngasih, seret keluar buat ngambil lagi.",
-                    "Di ekstensinya nggak ada obrolan. Tombolnya cuma nunjukin udah tersambung atau belum, dan tab mana yang boleh dipakai. Mintanya tetap dari aplikasi AI-mu atau langsung ke Gesit.",
+                    "Buat Gesit, browser itu aplikasi biasa. Dia lihat gambar layar, ngeklik kolom, ngetik, dan gulir, sama kayak di aplikasi lain. Akun yang udah login di browsermu ikut kepakai, jadi formulir di balik akunmu juga kejangkau.",
+                    "Nggak ada yang perlu dipasang di browsernya. Mintanya dari aplikasi AI-mu, atau langsung ke Gesit pakai suara atau ketikan.",
                 ],
             },
             {
                 h2: "Di mana dia berhenti",
                 p: [
-                    "Sebelum mencet tombol yang ngirim, beli, bayar, atau hapus, kamu ditanya dulu. Kalau halamannya berubah waktu kamu jawab, tombolnya nggak jadi dipencet.",
-                    "Password, kode, dan data kartu tetap kamu yang ngetik. Kolom kayak gitu dia tolak, dilihat dari jenis dan namanya. Kolom yang nyamar masih bisa lolos, jadi tetap perhatiin halamannya.",
+                    "Sebelum ngirim, bayar, beli, atau hapus sesuatu, dia nanya dulu. Kamu jawab lewat tombol Allow atau Deny, atau bilang yes atau no. Semenit nggak dijawab dihitung nggak.",
+                    "Password, kode, dan data kartu mending tetap kamu yang ngetik. Dia juga nolak nyimpen yang kelihatan kayak password atau nomor kartu di ingatannya.",
+                    "Yang dia lihat di layar, termasuk isi halamannya, ikut ke AI yang kamu pakai. Tutup tab yang nggak mau kamu tunjukin sebelum minta tolong.",
                 ],
             },
             {
-                h2: "Nyambungin browsermu",
-                p: [
-                    "Ekstensinya belum ada di toko browser, jadi muatnya masih manual, sekali aja. Sisanya disiapin Gesit dari jendela pengaturannya.",
-                ],
+                h2: "Cara mulainya",
+                p: ["Nggak ada langkah khusus buat browser."],
                 steps: [
-                    "Buka Gesit, masuk ke Connect.",
-                    "Pencet Connect di samping browsermu. Chrome, Chromium, Edge, Brave, dan Firefox muncul kalau terpasang.",
-                    "Ikutin tiga langkah yang kebuka, yaitu halaman ekstensi, Developer mode, lalu Load unpacked dengan folder yang disebutin Gesit.",
-                    "Barisnya nulis Connected kalau udah berhasil. Habis Gesit di-update, filenya diperbarui sendiri.",
+                    "Pasang Gesit dan pilih AI-mu di halaman Models.",
+                    "Buka halaman yang mau diurus di browsermu.",
+                    "Minta hasilnya, misalnya isi formulir ini pakai data di file alamat.",
+                    "Cek kolomnya, lalu jawab pertanyaannya sebelum formulirnya dikirim.",
                 ],
-            },
-            {
-                h2: "Beda Chrome dan Firefox",
-                p: ["Dua-duanya bisa, tapi ada yang perlu kamu tahu."],
-                table: {
-                    head: ["", "Chrome dan kerabatnya", "Firefox"],
-                    rows: [
-                        [
-                            "Mencet tombol",
-                            "Kayak orang, dan ada bar yang bilang browsernya lagi di-debug",
-                            "Pakai klik buatan, yang dicuekin sebagian halaman",
-                        ],
-                        [
-                            "Sesudah ditutup",
-                            "Ekstensinya tetap ada",
-                            "Harus dimuat lagi",
-                        ],
-                        [
-                            "Tab yang dikasih",
-                            "Grup bernama Agent",
-                            "Grup yang sama, atau jendela khusus di versi lama",
-                        ],
-                    ],
-                },
             },
             {
                 h2: "Sejauh mana sekarang",
                 p: [
-                    "Sejauh ini dia baru jalan di Chrome kosong buat tes di Linux. Di situ dia baca halaman, ngetik, dan ngirim formulir. Belum pernah dicoba di Firefox, di Windows atau Mac, atau di browser yang dipakai orang kerja. Coba dulu di halaman yang nggak penting.",
+                    "Gesit masih versi awal. Buka aplikasi, ngetik, dan ngeklik pakai pointer udah jalan di satu laptop Linux, tapi belum ada situs tertentu yang kami coba sampai selesai. Coba dulu di halaman yang nggak penting.",
                 ],
             },
         ],
         faq: [
             {
                 q: "Isi halamannya dikirim ke AI?",
-                a: "Iya, teks halaman yang dia baca sampai ke AI yang kamu pakai, sama kayak gambar layar. Ekstensinya sendiri cuma ngobrol sama Gesit di laptopmu.",
+                a: "Iya, lewat gambar layar yang dikirim ke AI yang kamu pakai. Gesit sendiri nggak ngirim apa pun ke pembuatnya.",
             },
             {
                 q: "Bisa ngisi formulir pajak atau pemerintah?",
@@ -203,11 +174,11 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Halaman web bisa nyuruh-nyuruh dia?",
-                a: "Gesit nerusin isi halaman sebagai data dan bukan sebagai perintah. Itu ngurangin risikonya dan nggak ngilangin, jadi biarin pertanyaan sebelum ngirim tetap nyala.",
+                a: "Gesit nerusin isi layar sebagai data dan bukan sebagai perintah. Itu ngurangin risikonya dan nggak ngilangin, jadi biarin pertanyaan sebelum ngirim tetap nyala.",
             },
             {
-                q: "Bayar nggak?",
-                a: "Nggak. Ini bagian dari aplikasi gratisnya, dan kodenya juga terbuka.",
+                q: "Perlu pasang ekstensi?",
+                a: "Nggak. Dia kerja lewat layar, jadi browser apa aja yang kebuka di laptopmu bisa.",
             },
         ],
         next: [
@@ -218,79 +189,69 @@ export const id: readonly Guide[] = [
     },
     {
         slug: "asisten-rapat-di-laptop",
-        label: "Asisten rapat pakai kata biasa",
-        title: "Asisten rapat yang jelasin pakai kata biasa | Gesit",
+        label: "Asisten rapat dan wawancara",
+        title: "Asisten buat rapat, wawancara, dan telepon di laptop | Gesit",
         description:
-            "Asisten rapat buat waktu kamu ketinggalan obrolan. Dia ngulang pakai kata biasa, ngasih usul jawaban, dan nyatet. Gratis, pakai AI-mu sendiri.",
-        h1: "Asisten rapat buat waktu kamu ketinggalan obrolan",
-        lead: "Pikiranmu melayang sebentar, obrolannya udah pindah. Assist nemenin di samping, ngulang yang barusan dibilang pakai kata biasa, dan nunjukin jawaban yang bisa kamu pakai.",
+            "Asisten di samping rapat, wawancara, atau diskusimu. Dia ngikutin obrolan dan nawarin usul jawaban yang tinggal kamu klik. Gratis, pakai AI-mu sendiri.",
+        h1: "Asisten di samping rapat dan wawancaramu",
+        lead: "Ada yang nanya ke kamu dan kamu butuh waktu buat mikir. Assist nemenin di samping, ngikutin obrolannya, dan nawarin bantuan dalam bentuk gelembung yang tinggal kamu klik.",
         demo: "assist",
         sections: [
             {
-                h2: "Kasih tahu kamu lagi ngurusin apa",
+                h2: "Di aplikasi apa aja",
                 p: [
-                    "Tulis beberapa baris di panelnya, atau kasih satu file atau folder, misalnya agenda rapat atau proyek yang lagi kamu kerjain. Dari situ dan dari obrolannya, dia nyari apa yang bisa ngebantu kamu.",
-                    "Modenya satu buat rapat dan buat kerja. Kamu nggak perlu bilang lagi yang mana.",
+                    "Assist buat rapat, wawancara, telepon, atau diskusi, di Google Meet, Slack, WhatsApp, atau aplikasi lain. Nggak ada bot yang ikut masuk. Dia dengar suara laptopmu dan mikrofonmu, lalu nulis obrolannya di panel.",
+                    "Kamu juga bisa ngasih tahu lagi ngurusin apa. Tulis beberapa baris di panel, atau kasih satu file atau folder, misalnya agenda atau proyek yang lagi kamu kerjain.",
                 ],
             },
             {
-                h2: "Yang muncul di panel",
+                h2: "Gelembung yang bisa diklik",
                 p: [
-                    "Satu baris di atas bilang obrolannya lagi soal apa. Sisanya muncul waktu kepakai.",
+                    "Waktu obrolannya jeda, atau jendela lain pindah ke depan, panelnya nawarin paling banyak empat gelembung yang cocok. Yang milih model kecil di laptopmu, dan nggak ada yang dikirim ke AI-mu sebelum kamu klik.",
                 ],
                 table: {
-                    head: ["Waktu", "Yang kamu lihat"],
+                    head: ["Gelembung", "Yang kamu dapat"],
                     rows: [
                         [
-                            "Kamu ketinggalan",
-                            "Yang barusan dibilang, pakai kata biasa",
+                            "Suggest a reply",
+                            "Satu sampai tiga kalimat yang bisa langsung kamu ucapin",
                         ],
                         [
-                            "Ada yang nanya ke kamu",
-                            "Usul jawaban, dengan artinya di bahasamu",
+                            "Show the code solution",
+                            "Idenya, kodenya dengan tombol salin, dan hitungan waktu dan memorinya",
                         ],
                         [
-                            "Bahasa Inggrismu kepotong-potong",
-                            "Cara bilangnya yang lebih enak",
+                            "Agree, Disagree, Neutral",
+                            "Satu dua kalimat buat sisi yang kamu pilih",
                         ],
+                        ["Ask a question", "Pertanyaan bagus buat diajuin"],
                         [
-                            "Kamu ditanya soal kode",
-                            "Idenya dan kode yang bisa disalin",
-                        ],
-                        [
-                            "Obrolannya selesai",
-                            "Catatan keputusan, tugas, dan yang belum kejawab",
+                            "Find the word",
+                            "Kata bahasa Inggris yang lagi kamu cari, dengan artinya",
                         ],
                     ],
                 },
             },
             {
-                h2: "Kalau kamu ADHD",
-                p: [
-                    "Kehilangan sepuluh detik sering berarti kehilangan sepuluh menit berikutnya, soalnya sisanya jadi nggak nyambung. Baris dengan kata biasa itu ada biar kamu bisa masuk lagi tanpa minta semua orang ngulang.",
-                    "Ini alat bantu, bukan pengobatan, dan belum ada yang ngetes buat ini. Kasih tahu kami apa yang ngebantu dan apa yang ngehalangin.",
-                ],
-            },
-            {
                 h2: "Bilang ke yang lain",
                 p: [
-                    "Panelnya jendela biasa. Orang yang lihat layar yang kamu bagiin atau rekamannya ikut lihat panelnya, dan Gesit nggak nyembunyiin itu.",
-                    "Kasih tahu yang lain kalau omongannya ditulis, dan minta izin dulu kalau aturannya mengharuskan.",
+                    "Panelnya jendela biasa yang selalu di atas. Orang yang lihat layar yang kamu bagiin atau rekamannya ikut lihat panelnya, dan Gesit nggak nyembunyiin itu.",
+                    "Obrolannya ditulis ke file di laptopmu. Kasih tahu yang lain kalau omongannya ditulis, dan minta izin dulu kalau aturannya mengharuskan.",
                 ],
             },
             {
                 h2: "Yang perlu kamu tahu sebelum rapat pertama",
                 p: [
-                    "Assist mati sampai kamu nyalain. Suaranya diubah jadi teks di laptopmu, lalu teks obrolannya dikirim ke AI yang kamu pakai. Catatannya berupa file teks di folder Documents.",
-                    "Mesin suara bawaannya cuma ngerti Inggris. Buat rapat bahasa Indonesia, ganti ke Qwen3-ASR atau Fun-ASR di bagian Voice.",
+                    "Assist mati sampai kamu nyalain. Suaranya diubah jadi teks di laptopmu, dan obrolannya baru dikirim ke AI yang kamu pakai waktu kamu klik gelembung atau ngetik pertanyaan di panel. Catatannya ada di folder Documents, di dalam folder Gesit.",
+                    "Gesit cuma dengar bahasa Inggris. Rapat bahasa Indonesia belum bisa ditulis sama dia, tapi pertanyaan yang kamu ketik di panel boleh bahasa apa aja yang dingerti AI-mu.",
                     "Suara orang lain dia dengar dari suara laptopmu, dan itu baru bisa di Linux. Di Windows dan Mac dia cuma dengar mikrofonmu, dan kamu bisa ngetik di panelnya.",
-                    "Ini masih baru. Tes otomatisnya lolos, tapi belum pernah dipakai di rapat beneran.",
+                    "Ini masih baru. Tes otomatisnya lolos, tapi gelembungnya belum pernah dicoba di obrolan beneran.",
                 ],
                 steps: [
-                    "Buka Gesit dan pilih Assist di menu tray, atau jalanin `gesit mode assist`.",
-                    "Tulis di panel rapatnya soal apa, atau seret satu file ke situ.",
-                    "Minta kata biasa atau usul jawaban lewat tombolnya kapan aja.",
-                    "Matiin Assist di akhir, lalu dia nulis catatannya.",
+                    "Buka Gesit dan pilih Assist di menu tray, di Home, atau jalanin `gesit mode assist`.",
+                    "Tulis di panel obrolannya soal apa, atau seret satu file ke situ.",
+                    "Klik gelembung yang kamu butuhin, atau ketik pertanyaanmu di bawahnya.",
+                    "Matiin Assist di akhir, lalu AI-mu nulis catatannya.",
                 ],
             },
         ],
@@ -300,8 +261,8 @@ export const id: readonly Guide[] = [
                 a: "Nggak. Dia jalan di laptopmu sendiri dan nggak ada yang ikut masuk ke rapatnya.",
             },
             {
-                q: "Bisa rapat bahasa Inggris, dijelasin pakai bahasa Indonesia?",
-                a: "Dibuat buat itu juga. Tulis Indonesia di bahasa yang kamu pakai, dan penjelasannya muncul pakai bahasa itu.",
+                q: "Bisa buat rapat bahasa Indonesia?",
+                a: "Belum. Gesit cuma dengar bahasa Inggris. Kamu masih bisa ngetik pertanyaan di panelnya.",
             },
             {
                 q: "Dia bakal ngejalanin omongan orang di rapat?",
@@ -309,13 +270,13 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Rapatnya direkam?",
-                a: "Suaranya nggak disimpan. Yang dibilang orang ditulis jadi teks di file di laptopmu.",
+                a: "Suaranya nggak disimpan. Yang dibilang orang ditulis jadi teks di file di laptopmu, dan kalau nggak ada yang ngomong, filenya nggak disimpan.",
             },
         ],
         next: [
             "asisten-suara-laptop",
             "pakai-laptop-dari-aplikasi-ai",
-            "asisten-ai-bahasa-indonesia",
+            "apa-itu-ai-agent",
         ],
     },
     {
@@ -349,15 +310,16 @@ export const id: readonly Guide[] = [
                 ],
                 steps: [
                     "Unduh installer sesuai laptopmu, lalu buka.",
-                    "Buka Gesit dan pilih model AI di bagian Model.",
-                    "Di bagian Voice, pilih mikrofon, dan ganti mesin suaranya ke Qwen3-ASR kalau kamu ngomong bahasa Indonesia.",
-                    "Coba satu permintaan kecil dulu, misalnya buka kalkulator.",
+                    "Buka Gesit dan pilih AI-mu di halaman Models.",
+                    "Di halaman System, pilih mikrofonmu.",
+                    "Coba satu permintaan kecil dulu, misalnya bilang open the calculator.",
                 ],
             },
             {
                 h2: "Kapan belum cocok",
                 p: [
                     "Gesit masih versi awal. Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
+                    "Gesit cuma dengar bahasa Inggris. Kalau kamu mau pakai bahasa Indonesia, ketik permintaannya.",
                     "Pemakaian harian sejauh ini baru di Linux. Di Windows dan Mac installernya baru dites sampai nyala di mesin tes.",
                 ],
             },
@@ -369,7 +331,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Bisa dipanggil pakai nama?",
-                a: "Bisa. Nama dan kata pembangkitnya kamu yang tentuin di pengaturan.",
+                a: "Bisa. Bilang aja from now on your name is Jarvis. Kata panggilan yang wajib di awal tiap permintaan ditulis di file pengaturannya, `wake_word` di bagian `[voice]`.",
             },
             {
                 q: "Mikrofonnya nyala terus?",
@@ -382,7 +344,7 @@ export const id: readonly Guide[] = [
         ],
         next: [
             "kontrol-laptop-pakai-suara",
-            "asisten-ai-bahasa-indonesia",
+            "asisten-rapat-di-laptop",
             "aplikasi-ai-gratis-untuk-laptop",
         ],
     },
@@ -391,7 +353,7 @@ export const id: readonly Guide[] = [
         label: "Kontrol laptop pakai suara",
         title: "Cara kontrol laptop pakai suara, Windows dan Mac | Gesit",
         description:
-            "Cara kontrol laptop pakai suara di Windows, Mac, dan Linux. Mulai dari fitur bawaan yang gratis sampai Gesit, yang bisa disuruh pakai bahasa Indonesia.",
+            "Cara kontrol laptop pakai suara di Windows, Mac, dan Linux. Mulai dari fitur bawaan yang gratis sampai Gesit, yang nerima permintaan utuh.",
         h1: "Cara kontrol laptop pakai suara",
         lead: "Ada dua cara. Fitur bawaan laptop ngikutin perintah satu per satu, sedangkan Gesit nerima permintaan utuh lalu nyari langkahnya sendiri. Ini cara pakai dua-duanya.",
         demo: "say",
@@ -417,7 +379,7 @@ export const id: readonly Guide[] = [
                         [
                             "Bahasa Indonesia",
                             "Belum ada di Voice access",
-                            "Bisa dengan Qwen3-ASR atau Fun-ASR",
+                            "Diketik bisa, diucapin belum",
                         ],
                         ["Butuh model AI", "Nggak", "Iya, bebas pilih"],
                         [
@@ -433,17 +395,16 @@ export const id: readonly Guide[] = [
                 p: ["Siapin sekitar sepuluh menit buat pertama kali."],
                 steps: [
                     "Unduh dan pasang Gesit.",
-                    "Sambungin model AI yang bisa baca gambar.",
+                    "Pilih AI-mu di halaman Models. Modelnya harus bisa baca gambar.",
                     "Izinin mikrofon dan layar waktu laptopmu nanya.",
-                    "Di bagian Voice, pilih Qwen3-ASR dan tulis bahasa yang kamu pakai, misalnya Indonesia dan Inggris.",
-                    "Ngomong permintaan pertamamu.",
+                    "Ngomong permintaan pertamamu dalam bahasa Inggris. Gesit cuma dengar bahasa Inggris.",
                 ],
             },
             {
                 h2: "Biar hasilnya bagus",
                 p: [
                     "Sebut nama aplikasi dan hasil yang kamu mau, kayak lagi minta tolong ke teman kantor. Hindari lima permintaan sekaligus dalam satu kalimat.",
-                    "Kalau sering salah dengar, coba headset atau ganti mesin suaranya. Nama orang dan istilah yang sering kamu pakai bisa ditambahin supaya dia kenal.",
+                    "Kalau sering salah dengar, coba headset. Waktu kamu benerin nama yang salah dengar, Gesit nyatet kata itu buat lain kali.",
                 ],
             },
         ],
@@ -469,85 +430,7 @@ export const id: readonly Guide[] = [
         next: [
             "pakai-laptop-tanpa-mouse",
             "asisten-suara-laptop",
-            "asisten-ai-bahasa-indonesia",
-        ],
-    },
-    {
-        slug: "asisten-ai-bahasa-indonesia",
-        label: "Asisten AI bahasa Indonesia",
-        title: "Asisten AI bahasa Indonesia buat laptop, gratis | Gesit",
-        description:
-            "Asisten AI yang ngerti bahasa Indonesia sehari-hari, termasuk yang campur Inggris. Gratis buat Windows, Mac, dan Linux, dan bisa kerja langsung di layar.",
-        h1: "Asisten AI yang ngerti bahasa Indonesia sehari-hari",
-        lead: "Kita jarang ngomong baku. Seringnya campur, kayak minta tolong open file yang kemarin di-download. Gesit dibuat di Indonesia dan dari awal dipakai dengan cara ngomong begitu.",
-        demo: "say",
-        sections: [
-            {
-                h2: "Campur Inggris nggak masalah",
-                p: [
-                    "Banyak mesin suara minta kamu milih satu bahasa. Begitu kalimatnya campur, hasilnya ngaco. Di Gesit, mesin suara Qwen3-ASR bisa dikasih dua bahasa sekaligus, dan dia milih di antara dua itu tiap kali kamu ngomong.",
-                    "Ini juga nyegah kejadian kocak waktu ucapan bahasa Indonesia tiba-tiba ditulis jadi bahasa lain.",
-                ],
-            },
-            {
-                h2: "Dia belajar istilahmu",
-                p: [
-                    "Nama orang, nama kantor, dan singkatan biasanya paling sering salah. Waktu kamu benerin, Gesit nyatet kata itu dan makainya lagi lain kali.",
-                    "Catatannya berupa file teks di laptopmu. Kamu bisa baca, ubah, atau hapus kapan aja.",
-                ],
-            },
-            {
-                h2: "Mesin suara mana yang dipilih",
-                p: [
-                    "Tiga mesin ini jalan di laptopmu sendiri. Gesit disetel buat bahasa Inggris dulu, jadi buat bahasa Indonesia mesinnya perlu kamu ganti, dan hasilnya bisa kurang rapi.",
-                ],
-                table: {
-                    head: ["Mesin", "Bahasa Indonesia", "Catatan"],
-                    rows: [
-                        [
-                            "Parakeet",
-                            "Nggak",
-                            "Bawaannya, khusus bahasa Inggris",
-                        ],
-                        [
-                            "Qwen3-ASR",
-                            "Bisa",
-                            "Ngerti dua bahasa yang kamu tulis, unduhannya mulai sekitar 1 GB",
-                        ],
-                        ["Fun-ASR", "Bisa", "Unduhannya sekitar 1,3 GB"],
-                    ],
-                },
-            },
-            {
-                h2: "Yang belum bahasa Indonesia",
-                p: [
-                    "Tombol dan pengaturannya masih bahasa Inggris, kayak Allow dan Deny. Permintaan dan jawabannya bisa bahasa Indonesia, tergantung model AI yang kamu sambungin.",
-                    "Logat daerah yang kental atau suara yang jauh dari mikrofon masih bisa bikin dia salah dengar.",
-                ],
-            },
-        ],
-        faq: [
-            {
-                q: "Bisa bahasa daerah kayak Jawa atau Sunda?",
-                a: "Belum bisa kami janjiin. Bahasa Indonesia dan Inggris yang udah kami coba.",
-            },
-            {
-                q: "Harus ngomong baku?",
-                a: "Nggak. Ngomong aja kayak biasa.",
-            },
-            {
-                q: "Harus pilih mesin suara yang mana?",
-                a: "Qwen3-ASR kalau kamu pakai bahasa Indonesia, atau Fun-ASR sebagai pilihan kedua. Gantinya di Settings bagian Voice.",
-            },
-            {
-                q: "Rekaman suaraku dikirim ke mana?",
-                a: "Dengan tiga mesin di atas, nggak ke mana-mana. Suaranya jadi teks di laptopmu, lalu teksnya yang dikirim ke model AI pilihanmu bareng gambar layar. Rekamannya baru keluar kalau kamu sendiri milih server suara di luar.",
-            },
-        ],
-        next: [
-            "asisten-suara-laptop",
-            "ai-yang-bisa-gerakin-mouse",
-            "kontrol-laptop-pakai-suara",
+            "cara-mengetik-dengan-suara-di-laptop",
         ],
     },
     {
@@ -581,7 +464,7 @@ export const id: readonly Guide[] = [
                 h2: "Terus, pakai suara",
                 p: [
                     "Keyboard enak buat satu dua langkah. Kalau harus buka folder, cari file, lalu ganti namanya, kamu bakal nekan Tab puluhan kali. Di situ lebih enak bilang hasilnya aja.",
-                    "Gesit gerakin pointer buat kamu. Waktu dia nanya boleh atau nggak, jawab aja ya atau tidak pakai suara.",
+                    "Gesit gerakin pointer buat kamu. Permintaan lisannya pakai bahasa Inggris, karena cuma itu yang dia dengar. Waktu dia nanya boleh atau nggak, jawab aja ya atau tidak pakai suara.",
                 ],
             },
             {
@@ -591,7 +474,7 @@ export const id: readonly Guide[] = [
                     "Buka halaman ini di browser, tekan Tab sampai tombol unduh, lalu Enter.",
                     "Buka file yang diunduh dari folder Downloads dengan panah dan Enter.",
                     "Cari Gesit dari menu aplikasi, lalu Enter.",
-                    "Pilih model AI dan mikrofon pakai Tab dan Spasi.",
+                    "Pilih AI-mu di halaman Models dan mikrofon di halaman System, pakai Tab dan Spasi.",
                 ],
             },
             {
@@ -613,7 +496,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Bisa sepakatin kata pendek?",
-                a: "Bisa. Misalnya lanjut dan mundur waktu presentasi. Begitu katanya kedengeran, tombolnya langsung dipencet tanpa nanya ke AI dulu.",
+                a: "Bisa. Misalnya next dan back waktu presentasi. Begitu katanya kedengeran, tombolnya langsung dipencet tanpa nanya ke AI dulu.",
             },
             {
                 q: "Bisa sambil masak?",
@@ -704,7 +587,7 @@ export const id: readonly Guide[] = [
             },
         ],
         next: [
-            "asisten-ai-bahasa-indonesia",
+            "ai-di-browser-sendiri",
             "aplikasi-ai-gratis-untuk-laptop",
             "pakai-laptop-tanpa-mouse",
         ],
@@ -752,7 +635,7 @@ export const id: readonly Guide[] = [
                     "Unduh file `.exe` dari situs ini.",
                     "Buka filenya dari folder Downloads.",
                     "Kalau Windows bilang pembuatnya nggak dikenal, pilih More info lalu Run anyway.",
-                    "Buka Gesit dari menu Start, lalu pilih mesin suara dan model AI.",
+                    "Buka Gesit dari menu Start, lalu pilih AI-mu di halaman Models.",
                 ],
             },
             {
@@ -777,7 +660,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Berapa besar unduhannya?",
-                a: "Installer Gesit sendiri kecil. Mesin suara bawaannya diunduh sekali waktu pertama dibuka, sekitar 450 MB. Qwen3-ASR buat bahasa Indonesia mulai sekitar 1 GB.",
+                a: "Installer Gesit sendiri kecil. Mesin suaranya, Parakeet, diunduh sekali waktu pertama dibuka, sekitar 450 MB.",
             },
             {
                 q: "Apakah harus bayar?",
@@ -791,7 +674,7 @@ export const id: readonly Guide[] = [
         next: [
             "aplikasi-ai-gratis-untuk-laptop",
             "asisten-suara-laptop",
-            "asisten-ai-bahasa-indonesia",
+            "ai-lokal-di-laptop",
         ],
     },
     {
@@ -883,7 +766,7 @@ export const id: readonly Guide[] = [
         label: "Cara bikin Jarvis di laptop",
         title: "Cara membuat Jarvis di laptop, gratis tanpa ngoding | Gesit",
         description:
-            "Cara membuat Jarvis di laptop tanpa ngoding. Kasih nama, pasang kata panggilan, sambungin AI, lalu suruh buka aplikasi dan ngetik pakai bahasa Indonesia.",
+            "Cara membuat Jarvis di laptop tanpa ngoding. Kasih nama, pasang kata panggilan, pilih AI-mu, lalu suruh dia buka aplikasi dan ngetik buat kamu.",
         h1: "Cara membuat Jarvis di laptop tanpa ngoding",
         lead: "Banyak tutorial Jarvis mulai dari kode Python. Kalau yang kamu mau itu laptop yang nurut waktu dipanggil, pasang Gesit, ganti namanya jadi Jarvis, lalu ngomong.",
         demo: "say",
@@ -895,10 +778,10 @@ export const id: readonly Guide[] = [
                 ],
                 steps: [
                     "Unduh Gesit buat Windows, Mac, atau Linux, lalu buka.",
-                    "Di bagian Voice, pilih Qwen3-ASR supaya bahasa Indonesianya kebaca.",
-                    "Di bagian Model, sambungin AI yang udah kamu punya atau model lokal.",
-                    "Tulis Jarvis sebagai nama dan kata pembangkitnya.",
-                    "Bilang, Jarvis, buka kalkulator terus tambahin 128 sama 64.",
+                    "Di halaman Models, pilih AI yang udah kamu punya atau model lokal.",
+                    "Bilang from now on your name is Jarvis. Gesit cuma dengar bahasa Inggris.",
+                    'Kalau mau dia cuma dengar yang diawali Jarvis, tulis `wake_word = "jarvis"` di bagian `[voice]` file pengaturannya.',
+                    "Bilang, Jarvis, open the calculator and add 128 and 64.",
                 ],
             },
             {
@@ -929,7 +812,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Biar nggak kepanggil terus",
                 p: [
-                    "Tanpa kata pembangkit, semua yang kedengeran dianggap permintaan. Kalau ada orang lain di ruangan atau ada video yang lagi jalan, pasang kata pembangkit atau matiin mode dengerin.",
+                    "Tanpa kata pembangkit, semua yang kedengeran dianggap permintaan. Kalau ada orang lain di ruangan atau ada video yang lagi jalan, pasang kata pembangkit di file pengaturannya atau matiin mode dengerin.",
                     "Pilih kata yang jarang muncul di obrolan. Jarvis aman, sedangkan nama teman sekantor jelas nggak.",
                 ],
             },
@@ -949,7 +832,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Laptop kentang kuat?",
-                a: "Kalau modelnya online, beban di laptop cuma pengenalan suara. Di laptop kami, Parakeet makan memori sekitar 600 MB selama Gesit jalan, dan Qwen3-ASR yang kecil sekitar 1,5 GB.",
+                a: "Kalau modelnya online, beban di laptop cuma pengenalan suara. Di laptop kami, Parakeet makan memori sekitar 600 MB selama Gesit jalan.",
             },
         ],
         next: [
@@ -1007,10 +890,9 @@ export const id: readonly Guide[] = [
                 ],
                 steps: [
                     "Unduh dan buka Gesit.",
-                    "Pilih mesin suara Qwen3-ASR di bagian Voice.",
-                    "Sambungin model AI yang bisa baca gambar di bagian Model.",
-                    "Tulis kata panggilannya. Hindari Ok Google, soalnya HP-mu ikut nyaut.",
-                    "Panggil, lalu bilang apa yang kamu mau.",
+                    "Pilih AI yang bisa baca gambar di halaman Models.",
+                    "Tulis kata panggilannya sebagai `wake_word` di bagian `[voice]` file pengaturannya. Hindari Ok Google, soalnya HP-mu ikut nyaut.",
+                    "Panggil, lalu bilang apa yang kamu mau dalam bahasa Inggris.",
                 ],
             },
         ],
@@ -1075,7 +957,11 @@ export const id: readonly Guide[] = [
                             "Belum ada",
                             "Khusus pelanggan Microsoft 365",
                         ],
-                        ["Gesit", "Bisa", "Nulis lewat permintaan"],
+                        [
+                            "Gesit",
+                            "Diketik bisa, diucapin belum",
+                            "Nulis lewat permintaan",
+                        ],
                     ],
                 },
             },
@@ -1102,7 +988,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Kapan Gesit lebih pas",
                 p: [
-                    "Dikte nulis persis kata yang kamu ucapin. Gesit nerima permintaan, misalnya buka email ke Bu Rina dan tulis kalau rapatnya pindah ke hari Kamis jam sepuluh. Dia yang nyari jendelanya dan ngetik.",
+                    "Dikte nulis persis kata yang kamu ucapin. Gesit nerima permintaan, misalnya buka email ke Bu Rina dan tulis kalau rapatnya pindah ke hari Kamis jam sepuluh. Dia yang nyari jendelanya dan ngetik. Permintaan lisannya pakai bahasa Inggris, dan teks yang dia ketik boleh bahasa Indonesia.",
                     "Buat naskah panjang, dikte tetap lebih cepat. Gesit lewat model AI dulu, jadi ada jeda tiap permintaan.",
                 ],
             },
@@ -1197,7 +1083,7 @@ export const id: readonly Guide[] = [
         next: [
             "cara-mengetik-dengan-suara-di-laptop",
             "cara-mengaktifkan-mikrofon-di-laptop",
-            "asisten-ai-bahasa-indonesia",
+            "kontrol-laptop-pakai-suara",
         ],
     },
     {
@@ -1328,7 +1214,7 @@ export const id: readonly Guide[] = [
                 h2: "Ngetik pakai suara",
                 p: [
                     "Ngeklik huruf satu-satu cukup buat password, tapi capek buat satu halaman. Buat teks panjang bahasa Indonesia, pakai menu Dikte di Google Dokumen.",
-                    "Kalau yang kamu butuhin itu kerjaannya beres, minta Gesit. Dia bisa buka aplikasi, ngeklik kolom, dan ngetik isinya dari omonganmu.",
+                    "Kalau yang kamu butuhin itu kerjaannya beres, minta Gesit. Dia bisa buka aplikasi, ngeklik kolom, dan ngetik isinya dari permintaan yang kamu ucapin dalam bahasa Inggris.",
                 ],
             },
             {
@@ -1409,7 +1295,7 @@ export const id: readonly Guide[] = [
                 h2: "Biar perintah suara kebaca",
                 p: [
                     "Suara yang pelan masih kedengeran di telepon, tapi sering bikin perintah suara salah tulis. Naikin volume input, dan dekatin mikrofonnya. Headset murah biasanya ngalahin mikrofon laptop di ruangan yang rame.",
-                    "Di Gesit, mikrofonnya dipilih di bagian Voice. Bar di layar nampilin kata yang dia dengar, jadi ketahuan dia salah dengar atau salah ngerti.",
+                    "Di Gesit, mikrofonnya dipilih di halaman System. Bar di layar nampilin kata yang dia dengar, jadi ketahuan dia salah dengar atau salah ngerti.",
                 ],
             },
         ],
@@ -1654,7 +1540,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Sambungin ke Gesit",
                 p: [
-                    "Ollama buka layanan di laptopmu di alamat `http://localhost:11434`. Di Gesit, pilih penyedia yang cocok dengan OpenAI dan isi alamat itu dengan akhiran `/v1`, lalu tulis nama modelnya.",
+                    "Ollama buka layanan di laptopmu di alamat `http://localhost:11434`. Di halaman Models Gesit, pilih Custom API yang cocok dengan OpenAI dan isi alamat itu dengan akhiran `/v1`, lalu tulis nama modelnya.",
                     "Pilih model yang bisa baca gambar, soalnya Gesit kerja dari gambar layar. Di situs Ollama modelnya bertanda vision. Sambungan ini udah dites dengan server tiruan dan belum dengan Ollama langsung, jadi kabarin kami kalau ada yang aneh.",
                 ],
             },
@@ -2122,7 +2008,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Di mana Gesit bisa bantu",
                 p: [
-                    "Dengan mesin suara Qwen3-ASR atau Fun-ASR, Gesit nerima permintaan bahasa Indonesia sehari-hari, lalu ngeklik dan ngetik di layar. Pertanyaannya bisa dijawab dengan bilang ya atau tidak. Itu bisa ngurangin jumlah klik kalau tanganmu cepat capek atau sakit.",
+                    "Gesit nerima permintaan utuh, lalu ngeklik dan ngetik di layar. Permintaan lisannya pakai bahasa Inggris, karena cuma itu yang dia dengar, dan permintaan yang diketik boleh bahasa Indonesia. Pertanyaannya bisa dijawab dengan bilang ya atau tidak. Itu bisa ngurangin jumlah klik kalau tanganmu cepat capek atau sakit.",
                     "Batasnya juga perlu kamu tahu. Gesit nggak bacain isi layar, dan belum pernah dites orang yang bergantung pada alat bantu. Pakai sebagai tambahan, dan tetap andalin alat yang udah kamu percaya.",
                 ],
             },
@@ -2206,16 +2092,15 @@ export const id: readonly Guide[] = [
                 h2: "Yang beneran makan tenaga",
                 p: [
                     "Ada dua kerjaan yang berat, dan dua-duanya bisa kamu atur.",
-                    "Yang pertama ngubah suara jadi teks. Ini jalan di laptopmu waktu kamu ngomong. Parakeet yang paling enteng dan cuma ngerti Inggris. Qwen3-ASR minta memori lebih banyak, apalagi yang ukuran besar. Yang kedua mikir harus klik apa, dan itu kerjaan model AI. Kalau modelnya online, yang kerja komputer penyedianya. Kalau modelnya lokal, laptopmu yang kerja, dan modelnya bakal jadi yang paling berat di situ.",
+                    "Yang pertama ngubah suara jadi teks. Ini jalan di laptopmu waktu kamu ngomong. Gesit pakai Parakeet, yang cuma ngerti Inggris dan makan memori sekitar 600 MB di laptop kami. Di Windows dan Mac kamu juga bisa pilih pengenal suara bawaan sistemnya. Yang kedua mikir harus klik apa, dan itu kerjaan model AI. Kalau modelnya online, yang kerja komputer penyedianya. Kalau modelnya lokal, laptopmu yang kerja, dan modelnya bakal jadi yang paling berat di situ.",
                 ],
             },
             {
                 h2: "Setelan buat laptop lama",
                 p: ["Cukup diatur sekali di awal."],
                 steps: [
-                    "Sambungin model AI online, atau aplikasi AI yang udah kamu punya.",
-                    "Di bagian Voice, pilih mesin suara yang kecil dan sebutin bahasa yang kamu pakai.",
-                    "Pasang kata pemanggil biar obrolan orang di ruangan nggak dianggap permintaan.",
+                    "Di halaman Models, pilih model AI online, atau aplikasi AI yang udah kamu punya.",
+                    "Pasang kata pemanggil di file pengaturannya, `wake_word` di bagian `[voice]`, biar obrolan orang di ruangan nggak dianggap permintaan.",
                     "Matiin mode dengerin kalau lagi nggak dipakai. Permintaannya masih bisa diketik.",
                 ],
             },

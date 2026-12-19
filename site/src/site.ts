@@ -54,6 +54,7 @@ export const further: Record<
 /** Addresses that had a page once, and where they lead now. */
 export const moved: Readonly<Record<string, string>> = {
     "/ai-yang-bisa-main-game": "/ai-yang-bisa-gerakin-mouse",
+    "/asisten-ai-bahasa-indonesia": "/asisten-suara-laptop",
     "/en/ai-that-plays-games-with-you": "/en/ai-that-can-see-your-screen",
 };
 

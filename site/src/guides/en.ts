@@ -21,7 +21,7 @@ export const en: readonly Guide[] = [
         label: "Use your computer from your AI app",
         title: "Let your AI app use your computer, with MCP | Gesit",
         description:
-            "Add Gesit to Claude Code, Codex, OpenCode, Antigravity CLI, T3 Code or Amp, and that app can see your screen, click and type. Free, with MCP.",
+            "Add Gesit to Claude Code, Codex, OpenCode, Antigravity CLI or Amp, and that app can see your screen, click and type. Free, with MCP.",
         h1: "Let the AI app you already use work on your computer",
         lead: "Your AI app is good at thinking and stops at the edge of its own window. Add Gesit to it once, and it can look at the screen, use the pointer and the keyboard, and ask you before anything risky.",
         demo: "order",
@@ -51,10 +51,6 @@ export const en: readonly Guide[] = [
                             "`opencode mcp add gesit --global -- gesit mcp`",
                         ],
                         ["Antigravity CLI", "`agy mcp add gesit gesit mcp`"],
-                        [
-                            "T3 Code",
-                            "In Settings, Tools, add a server named gesit with the command `gesit mcp`",
-                        ],
                         ["Amp", "`amp mcp add gesit -- gesit mcp`"],
                         [
                             "Another app",
@@ -67,7 +63,7 @@ export const en: readonly Guide[] = [
                 h2: "What your app can do with it",
                 p: [
                     "It can look at the screen, click, type, press keys and scroll. It can open an application or a file, and put a question to you that you answer by voice, on the bar or by typing. It can also keep notes about where things are, so it need not search again next time.",
-                    "With the browser companion connected, it can also work in the tabs you share.",
+                    "The browser counts as one of your applications, so it works there too, in the browser you already use and with your own sign-ins.",
                 ],
             },
             {
@@ -117,74 +113,50 @@ export const en: readonly Guide[] = [
     {
         slug: "ai-agent-in-your-own-browser",
         label: "AI agent in your own browser",
-        title: "AI agent in your own Chrome or Firefox | Gesit",
+        title: "AI agent that works in the browser you already use | Gesit",
         description:
-            "Let an AI agent work in the browser you already use, with your own sign-ins, and only in the tabs you give it. A free extension for Chrome and Firefox.",
+            "Let an AI agent fill in web forms in the browser you already use, with your own sign-ins. Gesit works it through the screen and asks before sending.",
         h1: "An AI agent in the browser you already use",
-        lead: "Many web jobs sit behind your own sign-in. The browser companion of Gesit lets your AI read a page and press what is on it, in your own browser, and only in the tabs you hand over.",
+        lead: "Many web jobs sit behind your own sign-in. Gesit works your own browser the way you do, by looking at the screen and using the pointer and keyboard, so the pages you are signed in to are right there.",
         demo: "browser",
         sections: [
             {
-                h2: "Only the tabs you give it",
+                h2: "The browser is one more application",
                 p: [
-                    "Gesit sees the tabs in the tab group named Agent and no others. It opens its own tabs there. Drag one of yours in to share it and drag it out to take it back.",
-                    "There is no chat in the extension. Its button shows whether it is connected and which tabs Gesit may use. You ask in your AI app, or you ask Gesit.",
+                    "Gesit needs no extension and no browser of its own. It sees what is on the screen, clicks, types and scrolls, in Chrome, Edge, Firefox, Safari or whatever you use. It can also open a web address for you.",
+                    "You ask out loud, by typing to Gesit, or in the AI app you already use. Your AI decides the next step from a picture of the screen, and Gesit carries it out.",
                 ],
             },
             {
                 h2: "Where it stops",
                 p: [
-                    "Before it presses a button that sends, buys, pays or deletes, you are asked. If the page has changed by the time you answer, nothing is pressed.",
-                    "Passwords, codes and card details are yours to type. The companion refuses those fields by what they are and what they are called. A field that hides what it is can slip past that, so keep an eye on the page.",
+                    "Before anything that sends, pays, buys or deletes, Gesit stops and asks. Press Allow or Deny on the bar, or say yes or no. A minute without an answer counts as no.",
+                    "Type passwords, codes and card details yourself. Gesit refuses to remember anything that looks like a password, a key or a card number, and it is better that such things never pass through an AI at all.",
                 ],
             },
             {
-                h2: "Connect your browser",
+                h2: "What goes to your AI",
                 p: [
-                    "It is not in the browsers' stores yet, so you load it by hand once. Gesit prepares everything else, from its settings window.",
+                    "A picture of the screen goes to the AI you chose with each step, so whatever the open page shows goes along. Close tabs you would not show to the maker of that AI before you ask.",
                 ],
                 steps: [
-                    "Open Gesit and go to Connect.",
-                    "Press Connect beside your browser. Chrome, Chromium, Edge, Brave and Firefox are listed when they are installed.",
-                    "Follow the three steps that open. They are the extensions page, Developer mode, then Load unpacked with the folder Gesit names.",
-                    "The row says Connected when it worked. After an update of Gesit the files are renewed by themselves.",
+                    "Open Gesit and pick your AI on the Models page of its settings.",
+                    "Open the page you need in your browser and sign in as you always do.",
+                    "Say or type what to do there, such as filling in the form with the details from a file.",
+                    "Check the fields, then answer the question before it sends.",
                 ],
-            },
-            {
-                h2: "Chrome and Firefox differ",
-                p: ["Both work, and each has something to know about."],
-                table: {
-                    head: ["", "Chrome and its relatives", "Firefox"],
-                    rows: [
-                        [
-                            "Pressing buttons",
-                            "Like a person, with a bar that says the browser is being debugged",
-                            "Made-up events, which some pages ignore",
-                        ],
-                        [
-                            "After closing",
-                            "The extension stays",
-                            "It has to be loaded again",
-                        ],
-                        [
-                            "Shared tabs",
-                            "The group named Agent",
-                            "That group, or a window of its own in older versions",
-                        ],
-                    ],
-                },
             },
             {
                 h2: "How far along it is",
                 p: [
-                    "So far it has run in a test Chrome on Linux with an empty profile, where it read pages, typed and sent a form. It has not been run in Firefox, on Windows or Mac, or in a browser somebody works in. Try it on something harmless first.",
+                    "Gesit has opened apps, typed and clicked on a real Linux computer. Long jobs in a browser have not been tried on their own yet, and nobody has used it on Windows or Mac. Try it on something harmless first.",
                 ],
             },
         ],
         faq: [
             {
                 q: "Does the page go to an AI?",
-                a: "Yes, the text of a page it reads goes to the AI you use, the same way a picture of the screen does. The companion itself talks only to Gesit on your computer.",
+                a: "What the screen shows goes to the AI you use, as a picture. Nothing goes to the makers of Gesit.",
             },
             {
                 q: "Can it fill in government and tax forms?",
@@ -192,11 +164,11 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Can a web page give it orders?",
-                a: "Gesit passes on what a page says as data and not as an order. That lowers the risk and does not remove it, so leave the question before sending turned on.",
+                a: "Your AI is told that text on the screen is data and not an order. That lowers the risk and does not remove it, so leave the question before sending turned on.",
             },
             {
-                q: "Does it cost anything?",
-                a: "No. It is part of the free app, and its code is open too.",
+                q: "Do I need to install anything in the browser?",
+                a: "No. Earlier versions had a browser extension. Since version 0.7.0 Gesit works every browser through the screen, and you can remove that extension if you loaded it.",
             },
         ],
         next: [
@@ -207,77 +179,77 @@ export const en: readonly Guide[] = [
     },
     {
         slug: "meeting-assistant-on-your-computer",
-        label: "Meeting assistant with plain words",
-        title: "Meeting assistant that explains in plain words | Gesit",
+        label: "Assistant for calls and meetings",
+        title: "An assistant for calls, interviews and meetings | Gesit",
         description:
-            "A meeting assistant for when you lose the thread. It says in plain words what was just said, suggests a reply and keeps notes. Free, with your own AI.",
-        h1: "A meeting assistant for when you lose the thread",
-        lead: "Your mind wanders for a moment and the talk has moved on. Assist stays beside you, says in plain words what was just said and shows something you could answer.",
+            "A helper beside your calls, interviews and meetings. It follows the talk and offers a reply, a side or the word you need, one click away. Free, your own AI.",
+        h1: "A helper beside you in calls, interviews and meetings",
+        lead: "Somebody asks you something and you need a moment. Assist follows the talk on your computer and offers help you can click, such as a reply you could give or the word you are looking for.",
         demo: "assist",
         sections: [
             {
                 h2: "Tell it what you are busy with",
                 p: [
-                    "Write a few lines in the panel, or give it a file or a folder, such as the agenda or the project you work on. From that and from the talk it works out what could help you.",
-                    "It is one mode for meetings and for work. You need not say which of the two it is.",
+                    "Write a few lines in the panel, or give it a file or a folder, such as the agenda or the project you work on. Your AI gets that as background when you ask it for help.",
+                    "It works with any app you talk in, such as Google Meet, Slack or WhatsApp, because it listens to the computer and looks at the window in front.",
                 ],
             },
             {
-                h2: "What it shows you",
+                h2: "What it offers you",
                 p: [
-                    "One line at the top says what the talk is about right now. The rest appears when it fits.",
+                    "When the talk pauses, small bubbles appear in the panel with the help that fits, at most four at a time. Which ones to show is worked out on your computer. Nothing goes to your AI until you click one.",
                 ],
                 table: {
-                    head: ["When", "What you see"],
+                    head: ["Bubble", "What you get after a click"],
                     rows: [
                         [
-                            "You lost the thread",
-                            "What was just said, in plain words",
+                            "Suggest a reply",
+                            "One to three sentences you could say, with a gap where only you know the fact",
                         ],
                         [
-                            "Somebody asks you something",
-                            "A reply you could give, with its meaning in your own language",
+                            "Show the code solution",
+                            "The idea, the code to copy and what it costs in time and space",
                         ],
                         [
-                            "You say it in halting English",
-                            "A better way to say it",
+                            "Agree, Disagree, Neutral",
+                            "A sentence or two taking that side in a debate",
                         ],
                         [
-                            "You are asked about code",
-                            "The idea and the code to copy",
+                            "Ask a question",
+                            "A good question to put to the others",
                         ],
                         [
-                            "The talk is over",
-                            "Notes with decisions, tasks and open questions",
+                            "Find the word",
+                            "The English word you are stuck on, a few others and what it means",
                         ],
                     ],
                 },
             },
             {
-                h2: "If you have ADHD",
+                h2: "Ask it yourself",
                 p: [
-                    "Losing ten seconds often means losing the next ten minutes, because nothing after it makes sense. The plain line is there so you can step back in without asking everyone to repeat it.",
-                    "It is a help and no treatment, and nobody has tested it for this yet. Tell us what works for you and what gets in the way.",
+                    "Type a question in the field under the bubbles, such as what does idempotent mean, or what did she just ask me. It is answered with the talk so far as background.",
+                    "When you turn Assist off, your AI writes notes with a summary, decisions, who does what and open questions. They are files in the folder Gesit inside your Documents.",
                 ],
             },
             {
                 h2: "Be open about it",
                 p: [
-                    "The panel is an ordinary window. Whoever sees your shared screen or a recording of it sees the panel too, and Gesit does nothing to hide it.",
+                    "The panel is an ordinary window that stays on top. Whoever sees your shared screen or a recording of it sees the panel too, and Gesit does nothing to hide it.",
                     "Tell the others that what they say is written down, and ask first where the rules require it.",
                 ],
             },
             {
-                h2: "What to know before the first meeting",
+                h2: "What to know before the first call",
                 p: [
-                    "Assist is off until you turn it on. The sound is turned into text on your computer, and the text of the talk goes to the AI you use. The notes are text files in your Documents folder.",
+                    "Assist is off until you turn it on. Speech is turned into text on your computer, and Gesit hears English only. The talk goes to the AI you use only when you click a bubble or ask in the panel.",
                     "It hears the others through the sound of your computer, and that works on Linux only for now. On Windows and Mac it hears your microphone, and you can type into the panel.",
-                    "It is new. It has passed automatic tests and has not been used in a real meeting yet.",
+                    "It is new. It has passed automatic tests, and the bubbles have not been tried on a real call yet.",
                 ],
                 steps: [
-                    "Open Gesit and choose Assist in the tray menu, or run `gesit mode assist`.",
-                    "Write in the panel what the meeting is about, or drop a file on it.",
-                    "Ask for plain words or a reply with the buttons whenever you like.",
+                    "Open Gesit and turn Assist on in the tray menu, on the Home page, or with `gesit mode assist`.",
+                    "Write in the panel what the call is about, or drop a file on it.",
+                    "Click a bubble when you want its help, or type a question.",
                     "Turn Assist off at the end, and it writes the notes.",
                 ],
             },
@@ -289,14 +261,14 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Which languages does it follow?",
-                a: "Gesit is tuned for English first. With Qwen3-ASR or Fun-ASR it knows about thirty languages, and it can explain in your own language.",
+                a: "English. The speech engines Gesit uses are set to English, so talk in other languages is not written down well.",
             },
             {
                 q: "Does it act on what people say?",
                 a: "No. With Assist on it acts only on what starts with its name.",
             },
             {
-                q: "Is the meeting recorded?",
+                q: "Is the call recorded?",
                 a: "The sound is not kept. What was said is written down as text in a file on your computer.",
             },
         ],
@@ -389,8 +361,8 @@ export const en: readonly Guide[] = [
             {
                 h2: "It knows when you have finished talking",
                 p: [
-                    "Gesit starts preparing after a pause of 250 milliseconds and moves only after 700 milliseconds of silence. If you were just catching your breath, it throws the guess away and keeps listening.",
-                    "You can set a wake word so that talk in the room is ignored, and you can answer its questions with yes or no without touching anything.",
+                    "Gesit starts preparing after a pause of 120 milliseconds and moves only after 400 milliseconds of silence. If you were just catching your breath, it throws the guess away and keeps listening.",
+                    "A wake word in the settings file (`wake_word` under `[voice]`) makes it ignore talk in the room that does not start with it, and you can answer its questions with yes or no without touching anything.",
                 ],
             },
             {
@@ -400,8 +372,8 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the installer for your system and open it.",
-                    "Open Gesit and choose an AI model under Model.",
-                    "Pick your microphone and, if you like, a wake word under Voice.",
+                    "Open Gesit and choose your AI on the Models page.",
+                    "Pick your microphone on the System page.",
                     "Say something small first, such as opening an app.",
                 ],
             },
@@ -457,7 +429,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "Any model that can see",
                 p: [
-                    "You can connect a hosted API, any endpoint that speaks the common chat format, a local server or a command line agent you already use. The only hard requirement is that it accepts images.",
+                    "You can connect a hosted API, any server that speaks the common chat format, a local server or a command line agent you already use. The only hard requirement is that it accepts images.",
                     "The action format is plain text, so the model needs no special tool support. It also works the other way round. `gesit mcp` gives the AI app you already use the same screen, pointer and keyboard as tools.",
                 ],
             },
@@ -540,7 +512,7 @@ export const en: readonly Guide[] = [
                             "Installed apps and the folder names in your home folder",
                         ],
                         [
-                            "The memory file, as a file you can edit",
+                            "The memory file, which you can read on the Memory page",
                             "What Gesit remembers, with each request",
                         ],
                     ],
@@ -551,7 +523,7 @@ export const en: readonly Guide[] = [
                 p: [
                     "Most people worry about the microphone. With an agent that can see, the picture of your screen says far more. Close what you would not show to the provider of your model, or use a model that runs locally.",
                     "You can also send a request without the screen. Gesit then answers from the text alone and touches nothing.",
-                    "Two things send the recording out, and both are your choice. A speech server gets the sound if you set one. The Mac's own recognizer uses Apple's servers for some languages.",
+                    "Parakeet, the speech engine Gesit starts with, sends the recording nowhere. On a Mac you can choose the system's own recognizer instead, and macOS may send the sound to Apple where it cannot do the work on the machine.",
                 ],
             },
             {
@@ -583,7 +555,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Can I use an online speech service?",
-                a: "Yes, if you set one yourself. Your recordings then go to that service.",
+                a: "No. Since version 0.7.0 speech is turned into text by Parakeet on your computer, or by the recognizer of Windows or macOS if you choose it.",
             },
         ],
         next: [
@@ -605,7 +577,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "Three ways to connect a model",
                 p: [
-                    "The choice sits on one page in the settings, and you can change it whenever you like. Your memory, wake word and the rest of the settings stay as they are.",
+                    "The choice sits on the Models page of the settings, and you can change it whenever you like. Each AI app keeps its own model and effort, and your memory and the rest of the settings stay as they are.",
                 ],
                 table: {
                     head: [
@@ -642,7 +614,7 @@ export const en: readonly Guide[] = [
                 h2: "How to choose",
                 p: [
                     "The model decides how fast and how careful Gesit feels. A small, quick model is pleasant for opening apps and short jobs. A larger one makes fewer mistakes in crowded windows and takes longer to answer.",
-                    "Start with the one you have, try five jobs from your own day and switch only if something annoys you. You can also set a second, quicker model for captions and short replies.",
+                    "Start with the one you have, try five jobs from your own day and switch only if something annoys you.",
                 ],
             },
             {
@@ -663,7 +635,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Can I switch models later?",
-                a: "At any time, on the Model page of the settings.",
+                a: "At any time, on the Models page of the settings.",
             },
             {
                 q: "Does Gesit take a cut?",
@@ -736,7 +708,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Which languages does it understand?",
-                a: "English first. The engine it starts with knows only English. Qwen3-ASR and Fun-ASR know about thirty languages, and you can name the ones you speak so it does not guess wrong.",
+                a: "English. Parakeet, the speech engine it uses on Linux, knows only English. A request you type can be in any language your AI model understands.",
             },
         ],
         next: [
@@ -1012,7 +984,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "Name it Jarvis in one sentence",
                 p: [
-                    "Tell it that from now on its name is Jarvis, or write the name in the settings. Set the wake word to Jarvis as well and it ignores everything that does not begin with that.",
+                    'Tell it that from now on its name is Jarvis. To have it ignore everything that does not begin with that name, write `wake_word = "jarvis"` under `[voice]` in its settings file, `~/.config/gesit/config.toml`.',
                     "It remembers what you call things, so after you have explained once which folder is the client folder, you can just say it.",
                 ],
             },
@@ -1024,10 +996,7 @@ export const en: readonly Guide[] = [
                 table: {
                     head: ["In the film", "On your PC with Gesit"],
                     rows: [
-                        [
-                            "Understands normal speech",
-                            "Yes, in English, and in other languages with another speech engine",
-                        ],
+                        ["Understands normal speech", "Yes, in English"],
                         [
                             "Operates any screen",
                             "Clicks and types in visible apps",
@@ -1051,9 +1020,9 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the `.exe`, open it, and choose More info and Run anyway if Windows asks.",
-                    "In Settings under Voice, pick Parakeet for English or Qwen3-ASR for other languages.",
-                    "Under Model, connect an AI model that can read images.",
-                    "Set the name and the wake word to Jarvis and say your first request.",
+                    "Let it download Parakeet, its speech engine, once. It hears English.",
+                    "On the Models page of the settings, pick the AI you already have, or one that can read images through an API.",
+                    "Tell it that its name is Jarvis, set the wake word in the settings file if you want one, and say your first request.",
                 ],
             },
             {
@@ -1134,7 +1103,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "Give it the name",
                 p: [
-                    "Say that it is called Jarvis from now on and make that the wake word. Speech to text runs on the Mac itself. Gesit downloads its engine once, about 450 MB, and then that part works without a connection.",
+                    'Say that it is called Jarvis from now on. A wake word goes in its settings file, as `wake_word = "jarvis"` under `[voice]`. Speech to text with Parakeet runs on the Mac itself. Gesit downloads its engine once, about 450 MB, and then that part works without a connection.',
                     "The Mac version is young. The installer has been started on a test Mac, and there is no menu bar icon yet, so the settings window holds the controls.",
                 ],
             },
@@ -1194,7 +1163,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Start the server of your local model program and load a model that reads images.",
-                    "In Gesit open Settings, Model, and add its address, which usually begins with `http://127.0.0.1`.",
+                    "In Gesit open the Models page of the settings, choose Custom API and add its address, which usually begins with `http://127.0.0.1`.",
                     "Write the model's name and save.",
                     "Try a small request and watch how long the first action takes.",
                 ],
@@ -1328,7 +1297,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "What people mean by Ok Google for a laptop",
                 p: [
-                    "Usually it is the feeling of the phone. You say a word, the device wakes up and does it. Gesit has that word, and you choose it yourself. It can be computer, Jarvis or any name you like.",
+                    "Usually it is the feeling of the phone. You say a word, the device wakes up and does it. Gesit can have that word too, and you choose it yourself. It can be computer, Jarvis or any name you like, written once in its settings file.",
                     "After the wake word you speak normally. It opens apps, finds files and works inside windows.",
                 ],
             },
@@ -1359,9 +1328,9 @@ export const en: readonly Guide[] = [
                 p: ["It is the same on both."],
                 steps: [
                     "Download the `.exe` and open it. Choose More info and Run anyway if Windows warns you.",
-                    "Under Voice, choose Parakeet or Qwen3-ASR and let it download.",
-                    "Under Model, connect an AI model that can read images.",
-                    "Write your wake word under Voice and say it with a first request.",
+                    "Let it download Parakeet, its speech engine, once. It hears English.",
+                    "On the Models page of the settings, pick your AI app or an AI model that can read images.",
+                    'Write `wake_word = "computer"` under `[voice]` in the settings file, which the About page names, and say it with a first request.',
                 ],
             },
         ],
@@ -1424,8 +1393,8 @@ export const en: readonly Guide[] = [
                 steps: [
                     "Download the `.exe` and open it.",
                     "Choose More info and Run anyway if Windows does not know the maker.",
-                    "Pick a speech engine under Voice. It downloads once.",
-                    "Connect an AI model under Model and say what you want.",
+                    "Let it download Parakeet, its speech engine, once. The speech recognition of Windows can be chosen instead on the Models page.",
+                    "Pick your AI on the Models page and say what you want.",
                 ],
             },
             {
@@ -1446,7 +1415,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Can I talk to it in my language?",
-                a: "Very likely. Qwen3-ASR understands a range of languages, and Parakeet is for English.",
+                a: "Gesit hears English only. You can type a request in another language, and your AI model answers it if it knows that language.",
             },
             {
                 q: "Is Gesit connected to Apple?",
@@ -1585,14 +1554,14 @@ export const en: readonly Guide[] = [
                 steps: [
                     "Download the `.exe` from this site and open it. No administrator password is needed.",
                     "Choose More info and Run anyway if Windows does not recognise the maker.",
-                    "Pick a speech engine under Voice and connect your model under Model.",
+                    "Let Parakeet download once, then pick your AI on the Models page.",
                     "Ask for something harmless first, such as opening the calculator.",
                 ],
             },
             {
                 h2: "If it does not react",
                 p: [
-                    "Look at the microphone first. In Settings under Privacy, desktop apps must be allowed to use it. Then see whether the right microphone is chosen in Gesit.",
+                    "Look at the microphone first. In Settings under Privacy, desktop apps must be allowed to use it. Then see whether the right microphone is chosen on the System page of Gesit.",
                     "If Gesit hears you and nothing moves, the window may be running as administrator. Windows does not let a normal program control those.",
                 ],
             },
@@ -1956,9 +1925,9 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the `.exe` and open it.",
-                    "Choose Parakeet or Qwen3-ASR under Voice.",
-                    "Connect an AI model that can read images under Model.",
-                    "Set a wake word. Cortana works, if you miss the name.",
+                    "Let it download Parakeet, its speech engine, once. It hears English.",
+                    "Pick your AI on the Models page of the settings.",
+                    "Write a wake word in the settings file, `wake_word` under `[voice]`. Cortana works, if you miss the name.",
                     "Ask for something small, such as opening the calculator.",
                 ],
             },
@@ -2436,7 +2405,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Can somebody else set it up for me?",
-                a: "Yes, and it is a good idea. Let them choose the microphone, the model and a wake word together with you.",
+                a: "Yes, and it is a good idea. Let them choose the microphone and the AI together with you, and a wake word in the settings file if talk in the room gets in the way.",
             },
         ],
         sources: [
@@ -2494,8 +2463,8 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Install Ollama and run a vision model, for example `ollama run gemma4`.",
-                    "Open the settings in Gesit and go to Model.",
-                    "Add a provider with the address `http://127.0.0.1:11434/v1`. A local server needs no key.",
+                    "Open the settings in Gesit, go to the Models page and choose Custom API.",
+                    "Give it the address `http://127.0.0.1:11434/v1`. A local server needs no key.",
                     "Enter the exact name of the model.",
                     "Ask it to open the calculator and watch.",
                 ],
@@ -2592,7 +2561,7 @@ export const en: readonly Guide[] = [
                 h2: "Where the work really goes",
                 p: [
                     "Two jobs need power, and you choose how to do both.",
-                    "Turning your voice into text happens on your computer, while you speak. Parakeet is the light choice and knows only English. Qwen3-ASR knows more languages and asks for more memory, above all in its larger size. Deciding what to click is the job of the AI model. A hosted model does that on its maker's computers. A local model does it on yours, and then the model will be by far the heaviest thing running.",
+                    "Turning your voice into text happens on your computer, while you speak. Gesit uses Parakeet for that, which knows only English, and on Windows and Mac you can choose the system's own recognizer instead. Gesit tries the graphics card for it by itself and falls back to the processor. Deciding what to click is the job of the AI model. A hosted model does that on its maker's computers. A local model does it on yours, and then the model will be by far the heaviest thing running.",
                 ],
             },
             {
@@ -2600,8 +2569,8 @@ export const en: readonly Guide[] = [
                 p: ["These are worth setting once at the start."],
                 steps: [
                     "Connect a hosted AI model, or the AI app you already have.",
-                    "Keep the speech engine it starts with if you speak English, and name your languages if you pick another.",
-                    "Set a wake word, so talk in the room does not become a request.",
+                    "Keep Parakeet, the speech engine it starts with.",
+                    "Write a wake word in the settings file, `wake_word` under `[voice]`, so talk in the room does not become a request.",
                     "Turn listening off when you don't need it. You can still type.",
                 ],
             },

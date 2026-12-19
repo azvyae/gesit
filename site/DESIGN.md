@@ -114,7 +114,7 @@ None. Paint has no shadow. The pointer stands out by its ink outline.
 
 - **Square**: number, title, text. States are set by `data-state`: `on`, `held`, `dropped`, `past`. 5 and 6 get a button in their title when the script runs.
 - **Pointer**: the arrow from the program's icon. A hop takes 440 ms, with a small squash on landing. It plays once when the court comes into view. Under reduced motion it stands on 4.
-- **Drawn desktop** (`.desk`): ink ground, thick line border, pale windows with a mint title bar, and the dark capsule with its dot copied from the program. Amber only when it waits for an answer or marks what you gave it (the tab group), sky for what goes to your AI. Labelled "Illustration", with a pause button.
+- **Drawn desktop** (`.desk`): ink ground, thick line border, pale windows with a mint title bar, and the dark capsule with its dot copied from the program. Amber only when it waits for an answer or marks the tab it works in, sky for what goes to your AI. Labelled "Illustration", with a pause button.
 - **Motion** (GSAP): a timeline plays only while its picture is in view. Blocks drop 46px and settle, and are readable the whole time. The pain lines brighten with the scroll. Nothing fades in from invisible.
 - **Way out** (`.way`): the only bordered box in a feature, holds the answer to the pain above it.
 - **Plans** (`.plans`): one column between thick rules, the price in the display face. No boxes.
