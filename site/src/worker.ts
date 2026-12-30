@@ -1,4 +1,7 @@
-/** Serves `/media/<file>` from the R2 bucket, in parts when a player asks for a part. Everything else is a static file. */
+/**
+ * Serves two folders from the R2 bucket, in parts when a player or a browser asks for a part: the films under
+ * `/media/`, and Gesit's installers with their list and notes under `/download/`. Everything else is a static file.
+ */
 interface Env {
     MEDIA: {
         get(
@@ -18,10 +21,27 @@ interface Film {
 
 const none = () => new Response("Not found", { status: 404 });
 
+/** What a release uploads (`packaging/publish.sh` of Gesit), and nothing else of the bucket. */
+const release =
+    /^\/(download\/(?:gesit-(?:linux-x64\.(?:deb|rpm|AppImage)|windows-x64\.exe|macos-arm64\.dmg)|latest\.json|notes(?:-\d+\.\d+\.\d+)?\.txt))$/;
+
+/**
+ * The object of an address and how long it may be kept: a new film gets a new name, while each release puts new
+ * installers under the same names.
+ */
+function objectAt(path: string) {
+    const film = /^\/media\/([\w-]+\.mp4)$/.exec(path)?.[1];
+    if (film)
+        return { cache: "public, max-age=31536000, immutable", key: film };
+    const key = release.exec(path)?.[1];
+    return key ? { cache: "public, max-age=300", key } : null;
+}
+
 export default {
     async fetch(request: Request, { MEDIA }: Env): Promise<Response> {
-        const key = new URL(request.url).pathname.replace(/^\/media\//, "");
-        if (!/^[\w-]+\.mp4$/.test(key)) return none();
+        const object = objectAt(new URL(request.url).pathname);
+        if (!object) return none();
+        const { cache, key } = object;
         if (request.method !== "GET" && request.method !== "HEAD")
             return new Response(null, {
                 headers: { Allow: "GET, HEAD" },
@@ -39,7 +59,7 @@ export default {
 
         const headers = new Headers({
             "Accept-Ranges": "bytes",
-            "Cache-Control": "public, max-age=31536000, immutable",
+            "Cache-Control": cache,
             ETag: film.httpEtag,
             "X-Content-Type-Options": "nosniff",
         });

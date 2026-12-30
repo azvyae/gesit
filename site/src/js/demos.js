@@ -9,6 +9,10 @@ const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const all = (root, name) => [...root.querySelectorAll(`[data-${name}]`)];
 const one = (root, name) => root.querySelector(`[data-${name}]`);
 
+/** Gives a thing a state at a moment. The stylesheet says what it looks like, so it follows the light or dark look. */
+const mark = (timeline, thing, state, at) =>
+    timeline.set(thing, { attr: { "data-lit": state } }, at);
+
 /** Where to put the pointer so that its tip is on a thing in the picture. */
 const aim = (desk, thing, across = 0.5, down = 0.6) => {
     const outer = desk.getBoundingClientRect();
@@ -95,26 +99,15 @@ const scenes = {
         for (const name of "128+64") {
             shown += name;
             const now = shown;
-            timeline
-                .to(
-                    key(name),
-                    {
-                        backgroundColor: "#ffb938",
-                        color: "#06261b",
-                        duration: 0.1,
-                        repeat: 1,
-                        repeatDelay: 0.08,
-                        yoyo: true,
-                    },
-                    ">0.04",
-                )
-                .call(
-                    () => {
-                        display.textContent = now;
-                    },
-                    null,
-                    "<",
-                );
+            mark(timeline, key(name), "on", ">0.04");
+            mark(timeline, key(name), "", ">0.26");
+            timeline.call(
+                () => {
+                    display.textContent = now;
+                },
+                null,
+                "<",
+            );
         }
         go(timeline, desk, hand, key("="), ">0.1");
         press(timeline, hand, ">");
@@ -154,17 +147,9 @@ const scenes = {
         hear(timeline, one(desk, "pill"), 0.3);
         go(timeline, desk, hand, row, ">0.3");
         press(timeline, hand, ">");
-        timeline.to(
-            row,
-            { backgroundColor: "#ffb938", color: "#06261b", duration: 0.12 },
-            ">",
-        );
+        mark(timeline, row, "on", ">");
         type(timeline, row, states, 0.055, ">0.2");
-        timeline.to(
-            row,
-            { backgroundColor: "#c5f6dc", duration: 0.2 },
-            ">0.25",
-        );
+        mark(timeline, row, "done", ">0.25");
     },
 
     order(timeline, desk) {
@@ -191,12 +176,9 @@ const scenes = {
         type(timeline, typed, order, 0.05, 0.5);
         go(timeline, desk, hand, cell, ">0.6");
         press(timeline, hand, ">");
-        timeline.from(
-            cell,
-            { backgroundColor: "#ffb938", duration: 0.12 },
-            ">",
-        );
+        mark(timeline, cell, "on", ">");
         type(timeline, cell, total, 0.12, ">0.15");
+        mark(timeline, cell, "", ">0.2");
         timeline
             .set(reply, { visibility: "visible" }, ">0.5")
             .from(
@@ -211,13 +193,11 @@ const scenes = {
         const send = one(desk, "send");
         timeline.set(hand, { opacity: 1, x: 24, y: 24 }, 0);
         for (const field of all(desk, "field"))
-            timeline
-                .from(field, { color: "#f3fff9", duration: 0.01 }, ">0.45")
-                .from(
-                    field,
-                    { backgroundColor: "#93dcff", duration: 0.35 },
-                    "<",
-                );
+            mark(timeline, field, "empty", 0);
+        for (const field of all(desk, "field")) {
+            mark(timeline, field, "on", ">0.45");
+            mark(timeline, field, "", ">0.35");
+        }
         go(timeline, desk, hand, send, ">0.3");
         // The pointer waits over the button. Nothing is pressed before the answer.
         timeline.from(
@@ -245,7 +225,6 @@ const scenes = {
 
     fast(timeline, desk) {
         const road = (name) => desk.querySelector(`[data-road="${name}"]`);
-        const unlit = { backgroundColor: "#06261b", color: "#f3fff9" };
         const heard = (box, at) =>
             timeline.from(
                 box.querySelectorAll("[data-words] span"),
@@ -263,14 +242,16 @@ const scenes = {
                 },
                 ">",
             );
-        const arrive = (box) =>
-            timeline
-                .from(box, { duration: 0.12, ...unlit }, ">")
-                .from(
-                    box,
-                    { duration: 0.3, ease: "back.out(3)", scale: 0.92 },
-                    "<",
-                );
+        for (const end of [...all(desk, "end"), ...all(desk, "stop")])
+            mark(timeline, end, "off", 0);
+        const arrive = (box) => {
+            mark(timeline, box, "", ">");
+            timeline.from(
+                box,
+                { duration: 0.3, ease: "back.out(3)", scale: 0.92 },
+                "<",
+            );
+        };
         const quick = road("quick");
         heard(quick, 0.4);
         run(one(quick, "line"), 0.22);
@@ -402,6 +383,7 @@ const question = (figure) => {
         hint.hidden = false;
         answers.hidden = false;
         row.classList.remove("gone");
+        row.dataset.lit = "on";
     };
     const answer = (name) => {
         intro?.progress(1);
@@ -409,6 +391,7 @@ const question = (figure) => {
         asked.textContent = answers.dataset[name];
         hint.hidden = true;
         row.classList.toggle("gone", name === "yes");
+        row.dataset.lit = "";
         answers.hidden = true;
         again.hidden = false;
         again.focus();
@@ -438,17 +421,12 @@ const question = (figure) => {
     intro.set(hand, { opacity: 1, x: 24, y: 24 }, 0);
     hear(intro, pill, 0.2);
     go(intro, desk, hand, row, ">0.2");
-    intro
-        .to(
-            row,
-            { backgroundColor: "#ffb938", color: "#06261b", duration: 0.12 },
-            ">",
-        )
-        .from(
-            box,
-            { duration: 0.5, ease: "back.out(1.5)", yPercent: 240 },
-            ">0.15",
-        );
+    mark(intro, row, "on", ">");
+    intro.from(
+        box,
+        { duration: 0.5, ease: "back.out(1.5)", yPercent: 240 },
+        ">0.15",
+    );
     ScrollTrigger.create({
         once: true,
         onEnter: () => intro.play(),
@@ -475,6 +453,8 @@ for (const figure of document.querySelectorAll("[data-demo]")) {
             repeatDelay: 2.4,
         });
         scenes[kind](timeline, desk);
+        // It starts from the finished picture, a moment before it would play again: nobody meets an empty desk.
+        timeline.totalTime(timeline.duration() + 1.2);
     };
 
     let stopped = false;
@@ -524,14 +504,14 @@ if (!still) {
             stagger: 0.1,
         });
 
-    // Blocks land like a foot on a square: they drop a little and settle. They are readable the whole time.
+    // Pictures settle a little as they come into view. They can be seen the whole time.
     for (const block of document.querySelectorAll(
-        ".feature .tell, .feature .demo, .pair > div, .plans > div, .use li, .film video, .dl-grid article",
+        ".feature .demo, .pair .demo, .window, .panel, .memory .shot, .use li",
     ))
         gsap.from(block, {
-            duration: 0.6,
-            ease: "back.out(1.7)",
-            scrollTrigger: { once: true, start: "top 88%", trigger: block },
-            y: 46,
+            duration: 0.7,
+            ease: "back.out(1.5)",
+            scrollTrigger: { once: true, start: "top 90%", trigger: block },
+            y: 36,
         });
 }

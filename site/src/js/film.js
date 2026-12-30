@@ -1,75 +1,37 @@
-// The demo film plays by itself, silent and without controls, while it is in view. A click on it starts it from the
-// beginning with sound, and another click mutes it. What the narrator says is written below the picture the whole time.
-// Without this file the browser's own controls are there; under reduced motion nothing plays until it is asked to.
-
-const player = document.querySelector("[data-film]");
-
-if (player) {
+// The browser's own player shows the film. This shows a large button until it runs, and turns the subtitles on
+// at that moment and not earlier, because a browser fetches them as soon as they are on.
+for (const player of document.querySelectorAll("[data-film]")) {
     const video = player.querySelector("video");
-    const { off, on, pause, play } = player.dataset;
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let stopped = still;
-    let seen = false;
-
-    const button = (text) => {
-        const made = document.createElement("button");
-        made.type = "button";
-        made.textContent = text;
-        return made;
-    };
-    const cover = button("");
-    const toggle = button(pause);
-    toggle.className = "toggle";
-    const hint = document.createElement("span");
-    const row = document.createElement("p");
-    row.className = "hint";
-    row.append(hint, toggle);
-    const spoken = document.createElement("p");
-    spoken.className = "spoken";
-
-    const show = () => {
-        hint.textContent = video.muted ? on : off;
-        cover.setAttribute("aria-label", hint.textContent);
-        toggle.textContent = stopped ? play : pause;
-    };
+    const button = player.querySelector("button");
+    const picture = player.querySelector("img");
+    // Chrome paints an empty player grey, over the picture. A poster it shows, and the browser has this one already.
     const settle = () => {
-        if (stopped || !seen) video.pause();
-        // A browser may refuse to start by itself; then the first click does it.
-        else video.play().catch(() => {});
-        show();
+        video.poster = picture.src;
     };
+    if (picture.complete) settle();
+    else picture.addEventListener("load", settle, { once: true });
 
-    video.controls = false;
-    video.loop = true;
-    video.muted = true;
-    video.preload = "metadata";
-    player.append(cover, spoken, row);
-
-    cover.addEventListener("click", () => {
-        if (video.muted) {
-            video.currentTime = 0;
-            stopped = false;
-        }
-        video.muted = !video.muted;
-        settle();
+    button.hidden = false;
+    button.addEventListener("click", () => {
+        // After a film that did not come, a press asks for it once more. Never ask from the error itself: it comes again
+        // at once and the browser would go on asking.
+        if (video.networkState === HTMLMediaElement.NETWORK_NO_SOURCE)
+            video.load();
+        video.play().catch(() => {});
+        video.focus();
     });
-    toggle.addEventListener("click", () => {
-        stopped = !stopped;
-        settle();
+    video.addEventListener("play", () => {
+        button.hidden = true;
     });
-
-    const [track] = video.textTracks;
-    track.mode = "hidden";
-    track.addEventListener("cuechange", () => {
-        spoken.textContent = track.activeCues?.[0]?.text ?? "";
-    });
-
-    new IntersectionObserver(
-        ([entry]) => {
-            seen = entry.isIntersecting;
-            settle();
+    // Once, so that somebody who turns them off keeps them off.
+    video.addEventListener(
+        "play",
+        () => {
+            video.textTracks[0].mode = "showing";
         },
-        { threshold: 0.25 },
-    ).observe(video);
-    show();
+        { once: true },
+    );
+    video.querySelector("source").addEventListener("error", () => {
+        button.hidden = false;
+    });
 }

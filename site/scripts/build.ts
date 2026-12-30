@@ -1,6 +1,8 @@
 /** Writes the whole site into ./build: `bun run build`. */
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
+import { currencies, renderBuy } from "../src/buy";
+import { renderCoupon } from "../src/coupon";
 import { renderGuide } from "../src/guide";
 import { guides } from "../src/guides";
 import { legalKeys, legalPath } from "../src/legal";
@@ -8,6 +10,9 @@ import { renderLegal } from "../src/legal-page";
 import { type HeroDownloads, renderHome, renderNotFound } from "../src/page";
 import type { Assets } from "../src/shell";
 import {
+    buyPath,
+    couponPath,
+    currencyOf,
     guidePath,
     home,
     isBadge,
@@ -16,8 +21,8 @@ import {
     moved,
     origin,
     productHuntBadge,
+    service,
 } from "../src/site";
-import { scenes } from "../video/src/script";
 import { svelte, writer } from "./svelte";
 
 const root = join(import.meta.dir, "..");
@@ -25,14 +30,16 @@ const src = join(root, "src");
 
 /** Sources that get a content hash in their name, in the order they refer to each other. */
 const hashed = [
-    "fonts/anybody.woff2",
-    "fonts/atkinson-next.woff2",
-    "img/bar.webp",
-    "img/grain.webp",
-    "img/poster-en.webp",
-    "img/poster-id.webp",
-    "img/wear.webp",
+    "fonts/google-sans.woff2",
+    ...["app", "assist", "bar-asks", "bar-hears", "memory", "signin"].flatMap(
+        (name) => [`img/${name}-dark.webp`, `img/${name}-light.webp`],
+    ),
+    ...locales.flatMap((locale) => [
+        `film/film-${locale}.vtt`,
+        `img/film-${locale}.webp`,
+    ]),
     "styles/site.css",
+    "js/theme.js",
     "js/main.js",
 ];
 
@@ -43,26 +50,14 @@ const sitemap = (locale: Locale) => `<?xml version="1.0" encoding="UTF-8"?>
 ${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${home[l]}"/>`).join("\n")}
 <xhtml:link rel="alternate" hreflang="x-default" href="${origin}${home.id}"/>
 </url>
+<url>
+<loc>${origin}${buyPath[locale][currencyOf[locale]]}</loc>
+${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${buyPath[l][currencyOf[l]]}"/>`).join("\n")}
+</url>
 ${legalKeys.map((key) => `<url>\n<loc>${origin}${legalPath(locale, key)}</loc>\n${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${legalPath(l, key)}"/>`).join("\n")}\n</url>`).join("\n")}
 ${guides[locale].map(({ slug }) => `<url>\n<loc>${origin}${guidePath(locale, slug)}</loc>\n</url>`).join("\n")}
 </urlset>
 `;
-
-/** Captions come from the film's own script, split where a sentence or clause ends. */
-const captions = (locale: Locale) => {
-    const stamp = (at: number) =>
-        new Date(Math.round(at * 1000)).toISOString().slice(11, 23);
-    const cues = scenes(locale).flatMap(({ from, text, to, voice }) => {
-        const parts = text.match(/.{1,45}[,.](?=\s|$)|.{1,95}(?=\s|$)/g) ?? [];
-        let at = voice;
-        return parts.map((part) => {
-            const start = at;
-            at += ((to - from) * part.length) / parts.join("").length;
-            return `${stamp(start)} --> ${stamp(at)}\n${part.trim()}`;
-        });
-    });
-    return `WEBVTT\n\n${cues.join("\n\n")}\n`;
-};
 
 const robots = `User-agent: *
 Content-Signal: search=yes, ai-input=yes, ai-train=yes
@@ -81,7 +76,7 @@ const headers = `/*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'none'; script-src 'self' https://pingpolls.com; frame-src https://pingpolls.com; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://pingpolls.com; connect-src ${service}; frame-src https://pingpolls.com; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), geolocation=(), microphone=(self "https://pingpolls.com"), payment=()
 
@@ -157,7 +152,16 @@ export const build = async (out = join(root, "build")) => {
             writeDownloads,
         );
         pages[`${folder}404.html`] = renderNotFound(locale, assets);
-        pages[`captions-${locale}.vtt`] = captions(locale);
+        pages[`${couponPath[locale].slice(1)}.html`] = renderCoupon(
+            locale,
+            assets,
+        );
+        for (const currency of currencies)
+            pages[`${buyPath[locale][currency].slice(1)}.html`] = renderBuy(
+                locale,
+                currency,
+                assets,
+            );
         for (const key of legalKeys)
             pages[`${legalPath(locale, key).slice(1)}.html`] = renderLegal(
                 locale,

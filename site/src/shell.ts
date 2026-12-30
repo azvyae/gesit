@@ -1,21 +1,22 @@
 /** What every page shares: the head, the menu, the footer and small helpers. */
 import { guides } from "./guides";
 import type { Guide } from "./guides/types";
-import { icon } from "./icons";
 import { legal, legalKeys, legalPath } from "./legal";
+import { line } from "./shapes";
 import {
+    buyPath,
     type Copy,
+    currencyOf,
     email,
     feedbackForm,
     guidePath,
     home,
-    kofi,
     type Locale,
     languageName,
     locales,
     ogImage,
+    oldSource,
     origin,
-    repo,
 } from "./site";
 
 /** Built file names by source path, e.g. `styles/site.css` to `/assets/site.1a2b3c4d.css`. */
@@ -45,7 +46,22 @@ export const list = (items: readonly string[]) =>
 
 export const pointer = `<svg viewBox="0 0 48 70" width="48" height="70" aria-hidden="true"><path d="M4 4v56l14.4-13.6L28.8 69l10.4-4.8L28.8 42.4H49z" transform="scale(.94)"/></svg>`;
 
-const mark = `<svg class="mark" viewBox="22 14 92 98" width="34" height="36" aria-hidden="true"><path d="M30 26v70l18-17 13 28 13-6-13-27h25z"/><g fill="none" stroke-width="8" stroke-linecap="round"><path d="M86 34a22 22 0 0 1 0 28"/><path d="M99 22a40 40 0 0 1 0 52"/></g></svg>`;
+/** A picture of the program in both looks. The stylesheet shows the one that fits; the other is never fetched. */
+export const shot = (
+    assets: Assets,
+    name: string,
+    alt: string,
+    [width, height]: readonly [number, number],
+    first = false,
+) =>
+    (["light", "dark"] as const)
+        .map(
+            (look) =>
+                `<img class="in-${look}" src="${assets[`img/${name}-${look}.webp`]}" width="${width}" height="${height}" alt="${escapeHtml(alt)}"${first ? "" : ' loading="lazy"'}>`,
+        )
+        .join("\n");
+
+const mark = `<svg class="mark" viewBox="22 14 92 98" width="30" height="32" aria-hidden="true"><path d="M30 26v70l18-17 13 28 13-6-13-27h25z"/><g fill="none" stroke-width="8" stroke-linecap="round"><path d="M86 34a22 22 0 0 1 0 28"/><path d="M99 22a40 40 0 0 1 0 52"/></g></svg>`;
 
 interface Head {
     assets: Assets;
@@ -60,6 +76,10 @@ interface Head {
     slug?: string;
     /** What the share image says. */
     heading?: string;
+    /** The page search should list in place of this one. */
+    instead?: string;
+    /** The page has an address and a share image and still stays out of search. */
+    quiet?: boolean;
     /** Structured data for search engines. */
     data?: readonly object[];
     script?: boolean;
@@ -76,9 +96,11 @@ export const head = ({
     assets,
     data,
     description,
+    instead,
     locale,
     paired,
     path,
+    quiet = false,
     script = false,
     slug,
     title,
@@ -94,7 +116,7 @@ export const head = ({
         : "";
     const image = origin + ogImage(locale, slug);
     const addresses = path
-        ? `<link rel="canonical" href="${origin}${path}">
+        ? `<link rel="canonical" href="${origin}${instead ?? path}">
 ${alternates}<meta property="og:type" content="${path === home[locale] ? "website" : "article"}">
 <meta property="og:site_name" content="Gesit">
 <meta property="og:url" content="${origin}${path}">
@@ -111,18 +133,19 @@ ${alternates}<meta property="og:type" content="${path === home[locale] ? "websit
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(description)}">
 <meta name="twitter:image" content="${image}">
-<meta name="twitter:image:alt" content="${escapeHtml(heading)}">`
+<meta name="twitter:image:alt" content="${escapeHtml(heading)}">${quiet ? '\n<meta name="robots" content="noindex">' : ""}`
         : `<meta name="robots" content="noindex">`;
     return `<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}">
-<meta name="theme-color" content="#0a6b4c">
+<meta name="theme-color" content="#f5fcf7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d130f" media="(prefers-color-scheme: dark)">
+<script src="${assets["js/theme.js"]}"></script>
 ${addresses}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preload" href="${assets["fonts/anybody.woff2"]}" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="${assets["fonts/atkinson-next.woff2"]}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="${assets["fonts/google-sans.woff2"]}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${assets["styles/site.css"]}">
 ${script ? `<script type="module" src="${assets["js/main.js"]}"></script>` : ""}
 ${data ? structured(data) : ""}`;
@@ -131,7 +154,11 @@ ${data ? structured(data) : ""}`;
 export const brand = (locale: Locale) =>
     `<a class="brand" href="${home[locale]}">${mark}<span>Gesit</span></a>`;
 
-/** The bar that floats at the top. `at` is where the home page's sections are, `there` this page in the other language. */
+/** Text and sign of the button that turns the page light or dark. It works with script only, so the stylesheet hides it without. */
+const look = (c: Copy) =>
+    `<button type="button" class="round" data-look-button data-dark="${escapeHtml(c.theme_dark)}" data-light="${escapeHtml(c.theme_light)}" aria-label="${escapeHtml(c.theme_dark)}">${line("moon")}${line("sun")}</button>`;
+
+/** The bar at the top. `at` is where the home page's sections are, `there` this page in the other language. */
 export const top = (
     locale: Locale,
     c: Copy,
@@ -139,38 +166,32 @@ export const top = (
     there: string = home[locale === "id" ? "en" : "id"],
 ) => {
     const other: Locale = locale === "id" ? "en" : "id";
+    const buy = buyPath[locale][currencyOf[locale]];
     const links = [
-        ["features", c.nav_features],
-        ["apps", c.nav_apps],
-        ["use", c.nav_use],
-        ["guides", c.nav_guides],
-        ["download", c.nav_dl],
+        [`${at}#features`, c.nav_features],
+        [`${at}#apps`, c.nav_apps],
+        [`${at}#use`, c.nav_use],
+        ["#guides", c.nav_guides],
+        [`${at}#download`, c.nav_dl],
     ]
-        .map(([id, name = ""]) =>
-            id === "guides"
-                ? `<a href="#guides">${escapeHtml(name)}</a>`
-                : `<a href="${at}#${id}">${escapeHtml(name)}</a>`,
-        )
+        .map(([url, name = ""]) => `<a href="${url}">${escapeHtml(name)}</a>`)
         .join("\n");
-    const code = `<a class="code" href="${repo}">${icon("github")}<span>GitHub</span></a>`;
     return `<a class="skip" href="#main">${escapeHtml(c.skip_link)}</a>
 <header class="top">
-<div class="float">
 ${brand(locale)}
 <nav class="links" aria-label="${escapeHtml(c.nav_menu)}">
 ${links}
 </nav>
 <div class="side">
-${code}
-<a class="lang" href="${there}" hreflang="${other}" lang="${other}" aria-label="${escapeHtml(c.nav_lang)}">${other.toUpperCase()}</a>
-<a class="button kofi" href="${kofi}">${icon("kofi")}<span>${escapeHtml(c.kofi_cta)}</span></a>
+${look(c)}
+<a class="round lang" href="${there}" hreflang="${other}" lang="${other}" aria-label="${escapeHtml(c.nav_lang)}">${other.toUpperCase()}</a>
+<a class="button ink" href="${buy}">${escapeHtml(c.nav_buy)}</a>
 <details class="menu">
-<summary><span>${escapeHtml(c.nav_menu)}</span></summary>
+<summary>${escapeHtml(c.nav_menu)}</summary>
 <nav aria-label="${escapeHtml(c.nav_menu)}">
 ${links}
 </nav>
 </details>
-</div>
 </div>
 </header>`;
 };
@@ -200,22 +221,15 @@ export const footer = (
 <div class="about">
 ${brand(locale)}
 <p>${escapeHtml(c.foot_about)}</p>
-<p><a class="button kofi" href="${kofi}">${icon("kofi")}<span>${escapeHtml(c.oss_kofi)}</span></a></p>
-<p><a class="button" href="https://pingpolls.com/p/${feedbackForm}" data-feedback="${escapeHtml(c.foot_feedback)}" data-form="${feedbackForm}" data-close="${escapeHtml(c.foot_close)}" data-wait="${escapeHtml(c.foot_wait)}" data-tab="${escapeHtml(c.foot_tab)}">${escapeHtml(c.foot_feedback)}</a></p>
+<p><a class="button tonal" href="https://pingpolls.com/p/${feedbackForm}" data-feedback="${escapeHtml(c.foot_feedback)}" data-form="${feedbackForm}" data-close="${escapeHtml(c.foot_close)}" data-wait="${escapeHtml(c.foot_wait)}" data-tab="${escapeHtml(c.foot_tab)}">${escapeHtml(c.foot_feedback)}</a></p>
 </div>
 ${column(c.foot_product, [
     [c.nav_features, `${at}#features`],
     [c.nav_apps, `${at}#apps`],
     [c.nav_use, `${at}#use`],
-    [c.nav_pay, `${at}#pricing`],
-    [c.nav_status, `${at}#status`],
+    [c.nav_pay, buyPath[locale][currencyOf[locale]]],
     [c.nav_dl, `${at}#download`],
-])}
-${column(c.foot_oss, [
-    [c.foot_source, repo],
-    [c.foot_issues, `${repo}/issues`],
-    [c.foot_releases, `${repo}/releases`],
-    [c.foot_license, `${repo}/blob/main/LICENSE`],
+    [c.foot_releases, "/download/notes.txt"],
 ])}
 ${column(
     c.foot_legal,
@@ -226,7 +240,7 @@ ${column(
 ${column(c.foot_contact, [
     [email, `mailto:${email}?subject=Gesit`],
     ["azvya.dev", site],
-    ["Ko-fi", kofi],
+    [c.foot_old, oldSource],
 ])}
 </div>
 <nav class="more" id="guides" aria-labelledby="more">
@@ -237,7 +251,7 @@ ${guides[locale].map((guide) => guideLink(locale, guide)).join("\n")}
 </nav>
 <div class="foot">
 <p>${escapeHtml(c.foot_love).replace("{love}", `<span role="img" aria-label="${escapeHtml(c.foot_love_word)}">\u2764\ufe0f</span>`)} <a href="${site}">Azvya</a></p>
-<p>\u00a9 2026 Azvya.dev \u00b7 <a href="${repo}/blob/main/LICENSE">${escapeHtml(c.foot_license)}</a></p>
+<p>\u00a9 2026 Azvya.dev</p>
 <p><a href="${there}" hreflang="${other}" lang="${other}">${languageName[other]}</a></p>
 </div>
 </div>
@@ -255,7 +269,7 @@ export const questions = (faq: readonly Question[]) =>
     faq
         .map(
             ({ q, a, link }) => `<details>
-<summary>${inline(q)}</summary>
+<summary>${inline(q)}${line("down")}</summary>
 <p>${inline(a)}${link ? ` <a href="${link.url}">${escapeHtml(link.text)}</a>` : ""}</p>
 </details>`,
         )

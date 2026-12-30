@@ -18,8 +18,8 @@ export const legalKeys: readonly LegalKey[] = ["privacy", "data", "terms"];
 
 /** The day the present text took effect. */
 export const legalDate: Record<Locale, string> = {
-    en: "19 December 2026",
-    id: "19 Desember 2026",
+    en: "30 December 2026",
+    id: "30 Desember 2026",
 };
 
 export const legal: Record<Locale, Record<LegalKey, Legal>> = {
@@ -29,9 +29,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Kebijakan privasi",
             title: "Kebijakan privasi Gesit, aplikasi dan situsnya",
             description:
-                "Aplikasi Gesit jalan tanpa akun dan tanpa pelacak. Ini yang tetap di komputermu, yang dikirim ke AI yang kamu pakai, dan yang terjadi waktu kamu buka situs ini.",
+                "Yang tetap di komputermu, yang dikirim ke AI-mu, data yang disimpan layanan lisensi Gesit, dan apa yang terjadi waktu kamu buka situs ini.",
             h1: "Kebijakan privasi",
-            lead: "Pembuat Gesit nggak nerima data dari aplikasi ini. Nggak ada akun, nggak ada pelacak, dan nggak ada server milik kami di tengahnya.",
+            lead: "Apa yang kamu ucapin dan apa yang ada di layarmu nggak pernah sampai ke pembuat Gesit. Buat ngebuka Gesit kamu masuk pakai email, dan halaman ini ngejelasin apa yang disimpan layanan itu.",
             sections: [
                 {
                     h2: "Siapa yang bertanggung jawab",
@@ -42,9 +42,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Yang tetap di komputermu",
                     p: [
-                        "Suara dari mikrofon, dan suara komputer kalau kamu nyalain, diubah jadi teks di komputermu sendiri, dan rekamannya nggak disimpan. Satu-satunya yang bikin suaranya keluar itu pengenal suara bawaan macOS, kalau kamu sendiri yang milih, yang pakai server Apple waktu Mac-nya nggak bisa ngerjain sendiri.",
+                        "Suara dari mikrofon, dan suara komputer kalau kamu nyalain, diubah jadi teks di komputermu sendiri, dan rekamannya nggak disimpan. Satu-satunya pengecualian itu pengenal suara bawaan macOS, kalau kamu sendiri yang milih, yang pakai server Apple buat bahasa yang nggak bisa dikenali Mac di perangkat.",
                         "Pengaturan, ingatan Gesit, kunci API, dan catatan rapat disimpan sebagai file di folder penggunamu. File itu bisa kamu baca, ubah, dan hapus kapan aja. Ingatannya satu file berisi catatan pendek tentang kamu, komputermu, dan tiap aplikasi, termasuk apa yang pernah kamu minta di aplikasi itu. Clear memory ngosongin file itu dan nyisain satu cadangan di sebelahnya sampai dikosongin lagi berikutnya.",
-                        "Server MCP, yaitu sambungan ke aplikasi AI-mu, mesin suara, dan model embedding cuma jalan di komputermu. Semuanya nggak ngirim apa pun ke pembuat Gesit.",
+                        "Server MCP, yaitu sambungan ke aplikasi AI-mu, dan pengenal suara Gesit cuma jalan di komputermu. Semuanya nggak ngirim apa pun ke pembuat Gesit.",
                         "Omonganmu nggak dicatat ke log, kecuali kamu sendiri nyalain log detail buat nyari masalah.",
                     ],
                 },
@@ -58,6 +58,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     ],
                 },
                 {
+                    h2: "Yang disimpan layanan lisensi",
+                    p: [
+                        "Waktu kamu beli Gesit, toko (Mayar atau Ko-fi) yang ngurus pembayarannya. Dari situ, layanan lisensi Gesit nyimpen secara permanen alamat email yang kamu pakai buat bayar, nomor pembayarannya, dan waktu data itu disimpan.",
+                        "Waktu kamu nukar kupon, layanan ini nyimpen alamat emailmu, kupon yang kamu pakai, dan waktunya secara permanen, sama kayak buat pembelian. Kode yang kami kirim buat itu diurus kayak kode masuk. Satu email cuma bisa nukar satu kupon, jadi kalau kamu minta datamu dihapus, alamat emailmu dalam bentuk yang udah diacak tetap disimpan selamanya, bareng kupon dan waktunya.",
+                        "Waktu kamu masuk, layanan ini nyimpen angka buat komputermu dan nama pendeknya seperti Linux laptop, bareng alamat emailmu dan waktunya, sampai diganti komputer lain, atau pembelian atau kuponnya dicabut. Angkanya diturunin satu arah dari ID komputermu. ID aslinya nggak pernah keluar dari komputermu, yang dikirim cuma angkanya. Kodenya berlaku sepuluh menit. Buat nahan tebakan, alamat emailmu, alamat jaringanmu, dan kode itu juga disimpan dalam bentuk yang udah diacak selama sekitar sepuluh menit, dan catatan seberapa sering kamu minta kode disimpan sampai sekitar satu hari.",
+                        "Kalau layanan ini nggak nemu Gesit buat alamat email yang kamu ketik waktu masuk, layanan ini bakal nanya ke Mayar apakah alamat itu pernah bayar di sana. Hal ini juga kejadian buat email yang nggak beli apa-apa, dan buat email yang beda dari yang dipakai di Ko-fi. Cuma alamat email aja yang dikirim, kode, data komputer, dan alamat jaringanmu nggak ikut dikirim.",
+                        "Kodenya dikirim lewat email oleh Resend. Setelah itu, lisensinya dicek di komputermu sendiri dan layanan ini nggak ditanya lagi. Apa yang kamu ucapin, layarmu, dan file-mu nggak pernah dikirim ke layanan ini.",
+                    ],
+                },
+                {
                     h2: "Akun AI kamu",
                     p: [
                         "Waktu Gesit dipakai bareng Claude Code, Codex, OpenCode, atau Antigravity CLI, kamu login di aplikasi itu sendiri. Gesit nggak minta, baca, atau nyimpen akun, password, dan token loginnya.",
@@ -66,16 +76,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Situs ini",
                     p: [
-                        "Situs ini nggak pakai cookie, iklan, atau alat analitik.",
+                        "Situs ini nggak pakai cookie, iklan, atau alat analitik. Kalau kamu milih tampilan terang atau gelap, pilihan itu disimpan di browsermu sendiri. Kalau kamu nukar kupon di sini, browser kamu ngirim kupon, email kamu, sama kodenya ke layanan lisensi kami.",
                         "Halamannya dikirim lewat Cloudflare. Kayak semua layanan hosting, Cloudflare memproses alamat IP, jenis browser, dan halaman yang diminta buat nganterin halaman dan nahan serangan.",
-                        "Tombol unduh mengarah ke GitHub dan tombol dukungan mengarah ke Ko-fi. Di sana berlaku kebijakan privasi mereka.",
+                        "Installer-nya diunduh dari situs ini lewat Cloudflare. Tombol pembayaran mengarah ke Mayar dan Ko-fi, dan di sana berlaku kebijakan privasi mereka.",
                         "Formulir masukan dijalanin oleh PingPolls dan baru dimuat waktu kamu mencet tombolnya. Setelah itu PingPolls nerima alamat IP dan jawabanmu, dan jawabannya bisa diolah pakai AI. Mikrofon cuma dipakai kalau kamu milih jawab pakai suara dan browser kamu izinin.",
                     ],
                 },
                 {
                     h2: "Email dan hak kamu",
                     p: [
-                        "Kalau kamu kirim email, alamat dan isinya cuma dipakai buat ngebalas. Kamu boleh minta lihat, perbaiki, atau hapus data itu lewat alamat yang sama.",
+                        "Kalau kamu kirim email, alamat dan isinya cuma dipakai buat ngebalas. Kamu boleh minta lihat, perbaiki, atau hapus data itu, termasuk yang disimpan layanan lisensi, lewat alamat yang sama.",
                         "Buat data di komputermu, kamu nggak perlu izin siapa pun. Hapus file Gesit atau copot aplikasinya, dan datanya hilang.",
                     ],
                 },
@@ -92,21 +102,21 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Pemrosesan data",
             title: "Pemrosesan data di Gesit, siapa ngolah apa",
             description:
-                "Daftar data yang dipakai Gesit, di mana diolah, buat apa, dan berapa lama disimpan. Termasuk peran penyedia AI pilihanmu dan layanan yang dipakai situs ini.",
+                "Data yang dipakai Gesit, tempat olah, tujuan, dan lama simpannya, termasuk peran penyedia AI-mu, layanan lisensi, dan layanan situs ini.",
             h1: "Pemrosesan data",
             lead: "Halaman ini buat kamu yang butuh rincian, misalnya sebelum dipakai di kantor. Isinya data apa yang diolah, di mana, dan oleh siapa.",
             sections: [
                 {
                     h2: "Data di aplikasi Gesit",
                     p: [
-                        "Semua pengolahan di tabel ini terjadi atas perintahmu. Nggak ada satu pun yang lewat server pembuat Gesit.",
+                        "Semua pengolahan di tabel ini terjadi karena kamu yang minta. Cuma dua baris terakhir yang sampai ke server pembuat Gesit.",
                     ],
                     table: {
                         head: ["", "Diolah di", "Buat apa", "Disimpan"],
                         rows: [
                             [
                                 "Suara mikrofon dan suara komputer",
-                                "Komputermu. Juga Apple kalau kamu milih pengenal suara macOS",
+                                "Komputermu. Juga Apple kalau kamu milih pengenal suara macOS dan Mac-nya nggak bisa ngerjain bahasamu di perangkat.",
                                 "Diubah jadi teks",
                                 "Nggak disimpan oleh Gesit",
                             ],
@@ -152,13 +162,25 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Nyambung ke penyedia yang kamu atur",
                                 "Di file pengaturan sampai kamu hapus",
                             ],
+                            [
+                                "Alamat email, kode masuk, angka dan nama pendek komputer, nomor dan waktu pembayaran",
+                                "Layanan lisensi Gesit",
+                                "Ngebuka Gesit di komputer-komputermu",
+                                "Alamat email dan data pembayaran disimpan permanen, data komputer sampai diganti komputer lain, atau pembelian atau kuponnya dicabut, kode berlaku sepuluh menit.",
+                            ],
+                            [
+                                "Alamat emailmu, kupon yang kamu tukar, dan waktunya",
+                                "Layanan lisensi Gesit",
+                                "Ngasih kamu Gesit, sekali buat satu email",
+                                "Selamanya. Sesudah dihapus, tinggal email dalam bentuk yang udah diacak, kupon, dan waktunya",
+                            ],
                         ],
                     },
                 },
                 {
                     h2: "Siapa berperan apa",
                     p: [
-                        "Kamu, atau organisasimu, yang nentuin data apa yang diolah dan buat apa. Pembuat Gesit cuma nyediain programnya dan nggak nerima datanya.",
+                        "Kamu, atau organisasimu, yang nentuin data apa yang diolah dan buat apa. Pembuat Gesit nyediain programnya dan cuma nyimpen apa yang dibutuhin lisensi.",
                         "Penyedia AI yang kamu pilih mengolah data yang dikirim ke sana berdasarkan perjanjianmu dengan mereka. Kalau organisasimu butuh perjanjian pemrosesan data, buat perjanjian itu langsung dengan penyedia AI tersebut.",
                     ],
                 },
@@ -172,22 +194,32 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         rows: [
                             [
                                 "Cloudflare",
-                                "Waktu kamu buka situs ini",
-                                "Ngirim halaman dan video",
+                                "Waktu kamu buka situs ini, unduh Gesit, nukar kupon, masuk, atau cek versi baru",
+                                "Nyajiin halaman dan installer, ngejalanin layanan lisensi",
                             ],
                             [
-                                "GitHub",
-                                "Waktu kamu ngunduh Gesit, waktu Gesit ngunduh mesin suara atau program model embedding, dan waktu kamu ngecek versi baru",
-                                "Nyimpen file rilis",
+                                "Resend",
+                                "Waktu kamu minta kode buat masuk atau nukar kupon",
+                                "Ngirim kode lewat email",
+                            ],
+                            [
+                                "Mayar",
+                                "Waktu kamu bayar pakai rupiah, dan waktu kamu masuk pakai alamat email yang belum tercatat punya Gesit di layanan ini.",
+                                "Ngurus pembayaran, dan ngasih tahu apakah alamat email itu pernah bayar di sana.",
+                            ],
+                            [
+                                "Ko-fi",
+                                "Cuma waktu kamu bayar pakai dolar",
+                                "Ngurus pembayaran",
                             ],
                             [
                                 "Hugging Face",
-                                "Waktu Gesit ngunduh model suara atau model embedding",
-                                "Nyimpen file model",
+                                "Waktu Gesit ngunduh file bahasa yang kamu centang, sekali buat tiap bahasa",
+                                "Nyimpen file buat pengenal suara",
                             ],
                             [
                                 "Apple",
-                                "Cuma kalau kamu milih pengenal suara bawaan macOS dan suaranya diproses di server Apple",
+                                "Cuma waktu kamu milih pengenal suara bawaan macOS dan Mac-nya nggak bisa ngerjain bahasamu di perangkat",
                                 "Ngubah suara jadi teks",
                             ],
                             [
@@ -199,11 +231,6 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Google",
                                 "Cuma waktu kamu ngecek versi baru",
                                 "Ngasih tahu versi terbaru Antigravity CLI",
-                            ],
-                            [
-                                "Ko-fi",
-                                "Cuma kalau kamu buka halaman dukungannya",
-                                "Nerima dukungan",
                             ],
                             [
                                 "PingPolls",
@@ -234,14 +261,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Ketentuan penggunaan",
             title: "Ketentuan penggunaan Gesit dan situsnya",
             description:
-                "Aturan main makai Gesit, dari lisensi MIT, tanggung jawab waktu dia ngeklik buat kamu, aturan penyedia AI, sampai dukungan sukarela lewat Ko-fi.",
+                "Aturan makai Gesit, dari apa yang kamu beli, peranmu waktu dia ngeklik, aturan penyedia AI-mu, sampai cara pembayaran diurus.",
             h1: "Ketentuan penggunaan",
-            lead: "Aplikasi Gesit gratis dan open source, dan halaman ini berlaku buat aplikasi dan situs ini. Dengan makai Gesit atau situs ini, kamu setuju sama ketentuan di bawah.",
+            lead: "Halaman ini berlaku buat aplikasi Gesit dan situs ini. Dengan makai Gesit atau situs ini, kamu setuju sama ketentuan di bawah.",
             sections: [
                 {
-                    h2: "Lisensi",
+                    h2: "Yang kamu beli",
                     p: [
-                        "Kode Gesit dirilis dengan lisensi MIT. Kamu boleh makai, ngubah, dan nyebarin, termasuk buat kerjaan komersial, asal teks lisensinya ikut disertakan. Kalau ada yang beda antara halaman ini dan lisensi MIT soal kodenya, lisensi MIT yang berlaku.",
+                        "Satu pembayaran ngasih kamu hak buat makai Gesit di lima komputer, dibuka dengan masuk pakai email yang dipakai waktu beli. Nggak ada langganan.",
+                        "Kupon yang udah ditukar ngasih hak yang sama kayak pembayaran, lewat email yang dipakai buat nukar, sekali buat tiap email, selama kuponnya belum nyampe batasnya.",
+                        "Mulai versi 0.8, Gesit jadi closed source. Kode sumber versi 0.7 dan sebelumnya tetap di bawah lisensi MIT, dan lisensi itu tetap berlaku buat versi tersebut.",
                     ],
                 },
                 {
@@ -260,15 +289,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     ],
                 },
                 {
-                    h2: "Gratis, tanpa ada yang dijual",
+                    h2: "Pembayaran",
                     p: [
-                        "Aplikasinya gratis, kodenya terbuka, dan jalan tanpa akun. Nggak ada yang dijual di dalamnya, dan nggak ada fitur yang dikunci.",
+                        "Pembayaran pakai rupiah diurus Mayar dan pakai dolar diurus Ko-fi, dengan ketentuan mereka masing-masing. Pertanyaan soal pembayaran bisa dikirim ke hi@azvya.dev.",
+                        "Pembelian bersifat final dan nggak ada pengembalian dana, kecuali kalau hukum ngasih kamu hak itu. Sebelum beli, pastiin dulu aplikasi AI dan sistem kamu termasuk yang didukung Gesit.",
                     ],
                 },
                 {
                     h2: "Tanpa jaminan",
                     p: [
-                        "Gesit masih versi awal dan disediain apa adanya, tanpa jaminan apa pun. Sejauh diizinkan hukum, pembuatnya nggak bertanggung jawab atas data hilang, biaya pemakaian AI, atau kerugian lain dari pemakaian Gesit.",
+                        "Gesit disediain apa adanya, tanpa jaminan apa pun. Sejauh diizinkan hukum, pembuatnya nggak bertanggung jawab atas data hilang, biaya pemakaian AI, atau kerugian lain dari pemakaian Gesit.",
                         "Ketentuan ini nggak ngurangin hak yang dijamin hukum buat kamu sebagai konsumen.",
                     ],
                 },
@@ -276,12 +306,6 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "Nama dan merek",
                     p: [
                         "Nama produk dan logo di situs ini milik pemiliknya masing-masing. Gesit nggak berafiliasi, disponsori, atau didukung resmi oleh mereka.",
-                    ],
-                },
-                {
-                    h2: "Dukungan lewat Ko-fi",
-                    p: [
-                        "Dukungan sifatnya sukarela dan diproses oleh Ko-fi. Itu nggak beli fitur, prioritas, atau layanan tertentu. Semua fitur aplikasinya memang gratis.",
                     ],
                 },
                 {
@@ -299,9 +323,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Privacy policy",
             title: "Privacy policy for the Gesit app and website",
             description:
-                "The Gesit app needs no account and has no tracking. What stays on your computer, what goes to the AI you use, and what happens when you visit this site.",
+                "What stays on your computer, what goes to your AI provider, what Gesit's licence service stores, and what happens when you visit this site.",
             h1: "Privacy policy",
-            lead: "The maker of Gesit receives no data from the app. There is no account, no tracking and no server of ours in between.",
+            lead: "What you say and what is on your screen never reach the maker of Gesit. To unlock it you sign in with your email, and this page says what that service stores.",
             sections: [
                 {
                     h2: "Who is responsible",
@@ -312,9 +336,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "What stays on your computer",
                     p: [
-                        "Sound from the microphone, and from the computer when you turn that on, is turned into text on your own computer, and the recording is not kept. The one thing that sends the sound out is the recognizer built into macOS, if you pick it yourself, which uses Apple's servers where the Mac cannot do the work by itself.",
+                        "Sound from the microphone, and from the computer when you turn that on, becomes text on your own computer, and the recording is not kept. The one exception is the recognizer built into macOS, if you pick it yourself, which uses Apple's servers for a language the Mac cannot recognize on the device.",
                         "Settings, Gesit's memory, API keys and meeting notes are files in your user folder. You can read, change and delete them at any time. The memory is one file of short notes about you, your computer and each application, including what you asked for in it. Clear memory empties it and keeps one backup beside it until the next clear.",
-                        "The MCP server, which is the link to your AI app, the speech engine and the embedding model run only on your computer. They send nothing to the maker of Gesit.",
+                        "The MCP server, which is the link to your AI app, and Gesit's speech recognition run only on your computer. They send nothing to the maker of Gesit.",
                         "What you say is not written to a log, unless you turn on the detailed log yourself to look for a problem.",
                     ],
                 },
@@ -328,6 +352,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     ],
                 },
                 {
+                    h2: "What the licence service stores",
+                    p: [
+                        "When you buy Gesit, Mayar or Ko-fi handles the payment. From that payment, the licence service keeps the email address you paid with, the payment number and the time it was stored, permanently.",
+                        "When you redeem a coupon, the service keeps your email address, which coupon it was and the time, permanently, as it does for a purchase. The code we mail you for it is handled like a sign-in code. Each email address can redeem one coupon, so if you ask us to delete your data, a scrambled form of the address stays for good, with the coupon and the time.",
+                        "When you sign in, the service keeps a number for the computer and a short name for it, such as Linux laptop, along with your email address and the time. The number is worked out one way from the computer's own ID. That ID never leaves the computer, only the number does. It keeps that record until another computer takes its place, or the purchase or coupon is withdrawn. The sign-in code works for ten minutes. To prevent guessing, your email address, your network address and the code are also kept in scrambled form for about ten minutes, and the count of code requests is kept for up to about a day.",
+                        "If the service has no record that the email address you enter to sign in has Gesit, it asks Mayar whether that address paid there. This also happens for an address that bought nothing, and for one that differs from the address used on Ko-fi. Only the email address is sent; the code, the computer and your network address are never sent to Mayar.",
+                        "The code is mailed by Resend. After that, the licence is checked on your own computer and the service is not asked again. What you say, your screen and your files never go to this service.",
+                    ],
+                },
+                {
                     h2: "Your AI account",
                     p: [
                         "When you use Gesit with Claude Code, Codex, OpenCode or Antigravity CLI, you sign in inside that app. Gesit does not ask for, read or store the account, its password or its tokens.",
@@ -336,16 +370,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "This website",
                     p: [
-                        "This site uses no cookies, ads or analytics.",
+                        "This site uses no cookies, ads or analytics. If you choose the light or the dark look, that choice is kept in your own browser. If you redeem a coupon here, your browser sends the coupon, your email address and the code to our licence service.",
                         "Its pages are delivered by Cloudflare. Like any hosting service, Cloudflare processes the IP address, the kind of browser and the page asked for, to deliver the page and to hold off attacks.",
-                        "The download buttons lead to GitHub and the support buttons to Ko-fi. Their own privacy policies apply there.",
+                        "The installers are downloaded from this site through Cloudflare. The payment buttons lead to Mayar and Ko-fi, where their own privacy policies apply.",
                         "The feedback form is run by PingPolls and loads only when you press its button. From then on PingPolls receives your IP address and your answers, which may be processed with AI. The microphone is used only if you choose to answer by voice and your browser allows it.",
                     ],
                 },
                 {
                     h2: "Email and your rights",
                     p: [
-                        "If you send an email, its address and content are only used to answer you. You can ask to see, correct or delete that data at the same address.",
+                        "If you send an email, its address and content are only used to answer you. You can ask to see, correct or delete that data, along with what the licence service stores, at the same address.",
                         "For the data on your computer you need nobody's permission. Delete Gesit's files or remove the app, and the data is gone.",
                     ],
                 },
@@ -362,21 +396,21 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Data processing",
             title: "Data processing in Gesit, and who handles what",
             description:
-                "The data Gesit uses, where it is processed, what for and how long it is kept. Includes the role of your AI provider and the services behind this site.",
+                "The data Gesit uses, where it is processed, why and how long it is kept, plus the role of your AI provider, the licence service and site services.",
             h1: "Data processing",
             lead: "This page is for anyone who needs the details, for example before using Gesit at work. It lists which data is processed, where and by whom.",
             sections: [
                 {
                     h2: "Data in the Gesit app",
                     p: [
-                        "Everything in this table is processed because you asked for it. None of it passes through a server of Gesit's maker.",
+                        "Everything in this table is processed because you asked for it. Only the last two rows reach a server of Gesit's maker.",
                     ],
                     table: {
                         head: ["", "Processed on", "What for", "Kept"],
                         rows: [
                             [
                                 "Microphone and computer sound",
-                                "Your computer. Also Apple, if you pick the recognizer of macOS",
+                                "Your computer. Also Apple, if you pick the recognizer of macOS and it cannot do your language on the device.",
                                 "Turned into text",
                                 "Not kept by Gesit",
                             ],
@@ -422,13 +456,25 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Reaching the provider you set up",
                                 "In the settings files until you delete them",
                             ],
+                            [
+                                "Email address, sign-in code, number and short name of the computer, payment number and time of payment",
+                                "The licence service of Gesit",
+                                "Unlocking Gesit on your computers",
+                                "Email address and payment permanently. Computer record until another takes its place, or the purchase or coupon is withdrawn. Code for ten minutes.",
+                            ],
+                            [
+                                "Your email address, the coupon you redeemed and the time",
+                                "The licence service of Gesit",
+                                "Giving you Gesit, once for each email address",
+                                "For good. After a deletion, a scrambled form of the address, the coupon and the time",
+                            ],
                         ],
                     },
                 },
                 {
                     h2: "Who has which role",
                     p: [
-                        "You, or your organisation, decide which data is processed and why. The maker of Gesit only supplies the program and receives none of that data.",
+                        "You, or your organisation, decide which data is processed and why. The maker of Gesit supplies the program and stores only what the licence needs.",
                         "The AI provider you pick processes what is sent to it under your agreement with them. If your organisation needs a data processing agreement, make it with that provider directly.",
                     ],
                 },
@@ -442,22 +488,32 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         rows: [
                             [
                                 "Cloudflare",
-                                "When you open this site",
-                                "Delivers pages and videos",
+                                "When you open this site, download Gesit, redeem a coupon, sign in or check for a new version",
+                                "Delivers pages and installers, and runs the licence service",
                             ],
                             [
-                                "GitHub",
-                                "When you download Gesit, when Gesit downloads a speech engine or the program of an embedding model, and when you check for a new version",
-                                "Holds the release files",
+                                "Resend",
+                                "When you ask for a code to sign in or to redeem a coupon",
+                                "Mails the code",
+                            ],
+                            [
+                                "Mayar",
+                                "When you pay in rupiah, and when you sign in with an email address the service does not know to have Gesit.",
+                                "Handles the payment, and says whether that email address paid there.",
+                            ],
+                            [
+                                "Ko-fi",
+                                "Only when you pay in dollars",
+                                "Handles the payment",
                             ],
                             [
                                 "Hugging Face",
-                                "When Gesit downloads a speech model or an embedding model",
-                                "Holds the model files",
+                                "When Gesit downloads the file for a language you ticked, once for each",
+                                "Holds the files for speech recognition",
                             ],
                             [
                                 "Apple",
-                                "Only when you pick the recognizer built into macOS and Apple handles the speech on its servers",
+                                "Only when you pick the recognizer built into macOS and the Mac cannot do your language on the device",
                                 "Turns speech into text",
                             ],
                             [
@@ -469,11 +525,6 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Google",
                                 "Only when you check for a new version",
                                 "Says the newest version of Antigravity CLI",
-                            ],
-                            [
-                                "Ko-fi",
-                                "Only when you open the support page",
-                                "Receives the support",
                             ],
                             [
                                 "PingPolls",
@@ -504,14 +555,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
             label: "Terms of use",
             title: "Terms of use for Gesit and this website",
             description:
-                "The rules for using Gesit, from the MIT license and your part when it clicks for you, to the terms of your AI provider and voluntary support on Ko-fi.",
+                "The rules for using Gesit, covering what you buy, your part when it clicks for you, the terms of your AI provider, and how payments are handled.",
             h1: "Terms of use",
-            lead: "The Gesit app is free and open source, and this page covers the app and this site. By using Gesit or this site you agree to the terms below.",
+            lead: "This page covers the Gesit app and this site. By using Gesit or this site you agree to the terms below.",
             sections: [
                 {
-                    h2: "License",
+                    h2: "What you buy",
                     p: [
-                        "Gesit's code is released under the MIT license. You may use, change and share it, for commercial work too, as long as the license text goes with it. Where this page and the MIT license differ about the code, the MIT license applies.",
+                        "One payment gives you the right to use Gesit on five computers, unlocked by signing in with the email you paid with. There is no subscription.",
+                        "A redeemed coupon gives the same right as a payment, through the email it was redeemed with, once for each email address and as long as the coupon has not reached its limit.",
+                        "Gesit is closed source from version 0.8 on. The source of version 0.7 and earlier stays under the MIT license, and that license applies to it.",
                     ],
                 },
                 {
@@ -530,15 +583,16 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     ],
                 },
                 {
-                    h2: "Free, with nothing sold",
+                    h2: "Payment",
                     p: [
-                        "The app is free, its code is open and it runs without an account. Nothing in it is sold, and no feature is locked.",
+                        "Payments in rupiah are handled by Mayar and payments in dollars by Ko-fi, under their own terms. Questions about a payment can go to hi@azvya.dev.",
+                        "All purchases are final and there are no refunds, except where the law gives you that right. Before you buy, check that your AI app and your system are ones Gesit works with.",
                     ],
                 },
                 {
                     h2: "No warranty",
                     p: [
-                        "Gesit is an early version and is provided as it is, without warranty of any kind. As far as the law allows, its maker is not liable for lost data, AI usage costs or other damage from using Gesit.",
+                        "Gesit is provided as it is, without warranty of any kind. As far as the law allows, its maker is not liable for lost data, AI usage costs or other damage from using Gesit.",
                         "These terms do not reduce the rights the law guarantees you as a consumer.",
                     ],
                 },
@@ -546,12 +600,6 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "Names and trademarks",
                     p: [
                         "Product names and logos on this site belong to their owners. Gesit is not affiliated with, sponsored by or endorsed by any of them.",
-                    ],
-                },
-                {
-                    h2: "Support on Ko-fi",
-                    p: [
-                        "Support is voluntary and handled by Ko-fi. It does not buy a feature, priority or a service. Every feature of the app is free.",
                     ],
                 },
                 {

@@ -32,7 +32,7 @@ export const id: readonly Guide[] = [
         label: "Pakai laptop dari aplikasi AI",
         title: "Bikin aplikasi AI-mu bisa pakai laptop, lewat MCP | Gesit",
         description:
-            "Daftarin Gesit di Claude Code, Codex, OpenCode, Antigravity CLI, atau Amp, lalu aplikasi itu bisa lihat layar, ngeklik, dan ngetik. Gratis.",
+            "Daftarin Gesit di Claude Code, Codex, OpenCode, Antigravity CLI, atau Amp biar aplikasi itu bisa lihat layar, ngeklik, dan ngetik.",
         h1: "Bikin AI-mu bisa kerja di laptopmu",
         lead: "Aplikasi AI-mu jago mikir, tapi berhenti di pinggir jendelanya sendiri. Daftarin Gesit sekali, dan dia bisa lihat layar, pakai pointer dan keyboard, dan nanya dulu sebelum langkah yang berisiko.",
         demo: "order",
@@ -47,7 +47,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Daftarin di aplikasimu",
                 p: [
-                    "Buka Gesit dulu dan biarin jalan. Habis itu jalanin baris buat aplikasimu, cukup sekali. `gesit setup --mcp` juga nunjukin baris ini dengan alamat yang pas buat laptopmu, dan dia nggak ngubah apa-apa sendiri.",
+                    "Buka Gesit dulu, login, lalu biarin jalan. Habis itu jalanin baris buat aplikasimu, cukup sekali. `gesit setup --mcp` juga nunjukin baris ini dengan alamat yang pas buat laptopmu, dan dia nggak ngubah apa-apa sendiri.",
                 ],
                 table: {
                     head: ["Aplikasi", "Caranya"],
@@ -87,14 +87,14 @@ export const id: readonly Guide[] = [
             {
                 h2: "Sejauh mana sekarang",
                 p: [
-                    "Cara ini baru ada di versi 0.4.0. Tes otomatisnya lolos dengan layar tiruan, tapi belum pernah dipakai dari aplikasi AI asli di laptop sungguhan. Baris di atas ngikutin dokumentasi tiap aplikasi per Desember 2026.",
+                    "Baris di atas ngikutin dokumentasi tiap aplikasi per Desember 2026. Gesit dibuat di dan buat Linux. Di Windows dan Mac masih lebih jarang dicoba. Mulai dari hal kecil dulu.",
                 ],
             },
         ],
         faq: [
             {
                 q: "Perlu akun Gesit?",
-                a: "Nggak. Kamu tetap login di aplikasi AI-mu, dan buat ini Gesit nggak butuh akun atau bayaran.",
+                a: "Kamu login ke Gesit sekali di tiap komputer pakai email yang dipakai buat beli. Akun aplikasi AI-mu tetap ada di aplikasi itu dan nggak pernah dilihat Gesit.",
             },
             {
                 q: "Masih bisa ngomong langsung ke Gesit?",
@@ -126,7 +126,7 @@ export const id: readonly Guide[] = [
         label: "AI di browser sendiri",
         title: "AI yang kerja di browser yang udah kamu pakai | Gesit",
         description:
-            "Biarin AI ngisi formulir di browser yang udah kamu pakai, dengan akun yang udah login. Gesit kerja lewat layar, nggak perlu ekstensi. Gratis.",
+            "Biarin AI ngisi formulir di browser yang udah kamu pakai, dengan akun yang udah login. Gesit kerja lewat layar, nggak perlu ekstensi.",
         h1: "AI yang kerja di browsermu sendiri",
         lead: "Banyak urusan di web ada di balik akunmu. AI yang datang dengan browsernya sendiri nggak bisa masuk ke situ. Gesit kerja di browser yang udah kebuka di laptopmu, lewat layar, pointer, dan keyboard.",
         demo: "browser",
@@ -150,7 +150,9 @@ export const id: readonly Guide[] = [
                 h2: "Cara mulainya",
                 p: ["Nggak ada langkah khusus buat browser."],
                 steps: [
-                    "Pasang Gesit dan pilih AI-mu di halaman Models.",
+                    "Pasang Gesit dan buka.",
+                    "Pas pertama kali dibuka, baca lima baris soal apa yang Gesit kerjain dan apa yang keluar dari komputermu, lalu nyalain satu per satu.",
+                    "Login, lalu pilih AI-mu dan centang bahasa yang kamu pakai di halaman Models.",
                     "Buka halaman yang mau diurus di browsermu.",
                     "Minta hasilnya, misalnya isi formulir ini pakai data di file alamat.",
                     "Cek kolomnya, lalu jawab pertanyaannya sebelum formulirnya dikirim.",
@@ -159,7 +161,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Sejauh mana sekarang",
                 p: [
-                    "Gesit masih versi awal. Buka aplikasi, ngetik, dan ngeklik pakai pointer udah jalan di satu laptop Linux, tapi belum ada situs tertentu yang kami coba sampai selesai. Coba dulu di halaman yang nggak penting.",
+                    "Gesit dibuat di dan buat Linux. Di Windows dan Mac masih lebih jarang dicoba. Coba dulu di halaman yang nggak penting, lalu cek lagi tiap kolomnya.",
                 ],
             },
         ],
@@ -192,7 +194,7 @@ export const id: readonly Guide[] = [
         label: "Asisten rapat dan wawancara",
         title: "Asisten buat rapat, wawancara, dan telepon di laptop | Gesit",
         description:
-            "Asisten di samping rapat, wawancara, atau diskusimu. Dia ngikutin obrolan dan nawarin usul jawaban yang tinggal kamu klik. Gratis, pakai AI-mu sendiri.",
+            "Asisten di samping rapat, wawancara, atau diskusimu. Dia ngikutin obrolan dan nawarin usul jawaban yang tinggal kamu klik, pakai AI-mu sendiri.",
         h1: "Asisten di samping rapat dan wawancaramu",
         lead: "Ada yang nanya ke kamu dan kamu butuh waktu buat mikir. Assist nemenin di samping, ngikutin obrolannya, dan nawarin bantuan dalam bentuk gelembung yang tinggal kamu klik.",
         demo: "assist",
@@ -207,7 +209,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Gelembung yang bisa diklik",
                 p: [
-                    "Waktu obrolannya jeda, atau jendela lain pindah ke depan, panelnya nawarin paling banyak empat gelembung yang cocok. Yang milih model kecil di laptopmu, dan nggak ada yang dikirim ke AI-mu sebelum kamu klik.",
+                    "Waktu obrolannya jeda, panelnya nawarin gelembung yang cocok. Nggak ada yang dikirim ke AI-mu sebelum kamu klik.",
                 ],
                 table: {
                     head: ["Gelembung", "Yang kamu dapat"],
@@ -243,9 +245,9 @@ export const id: readonly Guide[] = [
                 h2: "Yang perlu kamu tahu sebelum rapat pertama",
                 p: [
                     "Assist mati sampai kamu nyalain. Suaranya diubah jadi teks di laptopmu, dan obrolannya baru dikirim ke AI yang kamu pakai waktu kamu klik gelembung atau ngetik pertanyaan di panel. Catatannya ada di folder Documents, di dalam folder Gesit.",
-                    "Gesit cuma dengar bahasa Inggris. Rapat bahasa Indonesia belum bisa ditulis sama dia, tapi pertanyaan yang kamu ketik di panel boleh bahasa apa aja yang dingerti AI-mu.",
+                    "Gesit ngerti {languages}, jadi rapat bahasa Indonesia juga ikut ditulis. Pertanyaan yang kamu ketik di panel boleh bahasa apa aja yang dingerti AI-mu.",
                     "Suara orang lain dia dengar dari suara laptopmu, dan itu baru bisa di Linux. Di Windows dan Mac dia cuma dengar mikrofonmu, dan kamu bisa ngetik di panelnya.",
-                    "Ini masih baru. Tes otomatisnya lolos, tapi gelembungnya belum pernah dicoba di obrolan beneran.",
+                    "Coba dulu di rapat yang nggak terlalu penting.",
                 ],
                 steps: [
                     "Buka Gesit dan pilih Assist di menu tray, di Home, atau jalanin `gesit mode assist`.",
@@ -262,7 +264,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Bisa buat rapat bahasa Indonesia?",
-                a: "Belum. Gesit cuma dengar bahasa Inggris. Kamu masih bisa ngetik pertanyaan di panelnya.",
+                a: "Bisa. Centang bahasa Indonesia di halaman Models. Kalimat yang campur sama bahasa Inggris hasilnya masih kurang bagus.",
             },
             {
                 q: "Dia bakal ngejalanin omongan orang di rapat?",
@@ -284,7 +286,7 @@ export const id: readonly Guide[] = [
         label: "Asisten suara buat laptop",
         title: "Asisten suara laptop yang bisa kerja di aplikasimu | Gesit",
         description:
-            "Asisten suara laptop gratis buat Windows, Mac, dan Linux. Kamu tinggal ngomong, Gesit yang buka aplikasi, ngeklik, dan ngetik langsung di layar laptopmu.",
+            "Asisten suara buat laptop Windows, Mac, dan Linux. Kamu tinggal ngomong, Gesit yang buka aplikasi, ngeklik, dan ngetik langsung di layar laptopmu.",
         h1: "Asisten suara laptop yang beneran ngerjain",
         lead: "Di HP kamu udah biasa nyuruh pakai suara. Di laptop biasanya masih klik satu-satu. Gesit bikin laptopmu bisa disuruh juga, dan kerjanya kelihatan di layar.",
         demo: "say",
@@ -310,28 +312,30 @@ export const id: readonly Guide[] = [
                 ],
                 steps: [
                     "Unduh installer sesuai laptopmu, lalu buka.",
-                    "Buka Gesit dan pilih AI-mu di halaman Models.",
+                    "Pas pertama kali dibuka, baca lima baris soal apa yang Gesit kerjain dan apa yang keluar dari komputermu, lalu nyalain satu per satu.",
+                    "Login pakai email yang dipakai buat beli Gesit.",
+                    "Pilih AI-mu di halaman Models, dan centang bahasa yang kamu pakai.",
                     "Di halaman System, pilih mikrofonmu.",
-                    "Coba satu permintaan kecil dulu, misalnya bilang open the calculator.",
+                    "Coba satu permintaan kecil dulu, misalnya bilang buka kalkulator.",
                 ],
             },
             {
                 h2: "Kapan belum cocok",
                 p: [
-                    "Gesit masih versi awal. Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
-                    "Gesit cuma dengar bahasa Inggris. Kalau kamu mau pakai bahasa Indonesia, ketik permintaannya.",
-                    "Pemakaian harian sejauh ini baru di Linux. Di Windows dan Mac installernya baru dites sampai nyala di mesin tes.",
+                    "Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
+                    "Dia ngerti {languages}. Bahasa yang mirip, kayak Indonesia dan Melayu, kadang masih ketuker. Tombol dan pengaturannya dalam bahasa Inggris.",
+                    "Gesit dibuat di dan buat Linux. Installer Windows dan Mac masih lebih jarang dicoba.",
                 ],
             },
         ],
         faq: [
             {
-                q: "Asisten suara laptop ini gratis?",
-                a: "Gesit gratis dan open source. Kalau kamu pakai model AI online, penyedianya bisa narik biaya pemakaian.",
+                q: "Berapa harga asisten suara laptop ini?",
+                a: "Sekali bayar Rp49.000 buat lima komputer. Kalau kamu pakai model AI online, penyedianya bisa narik biaya pemakaian.",
             },
             {
                 q: "Bisa dipanggil pakai nama?",
-                a: "Bisa. Bilang aja from now on your name is Jarvis. Kata panggilan yang wajib di awal tiap permintaan ditulis di file pengaturannya, `wake_word` di bagian `[voice]`.",
+                a: "Bisa. Bilang aja mulai sekarang namamu Jarvis. Kata panggilan yang wajib di awal tiap permintaan ditulis di file pengaturannya, `wake_word` di bagian `[voice]`.",
             },
             {
                 q: "Mikrofonnya nyala terus?",
@@ -379,7 +383,7 @@ export const id: readonly Guide[] = [
                         [
                             "Bahasa Indonesia",
                             "Belum ada di Voice access",
-                            "Diketik bisa, diucapin belum",
+                            "Bisa, diucapin dan diketik",
                         ],
                         ["Butuh model AI", "Nggak", "Iya, bebas pilih"],
                         [
@@ -394,10 +398,12 @@ export const id: readonly Guide[] = [
                 h2: "Kontrol pakai Gesit",
                 p: ["Siapin sekitar sepuluh menit buat pertama kali."],
                 steps: [
-                    "Unduh dan pasang Gesit.",
-                    "Pilih AI-mu di halaman Models. Modelnya harus bisa baca gambar.",
+                    "Unduh dan pasang Gesit, lalu buka.",
+                    "Pas pertama kali dibuka, baca lima baris soal apa yang Gesit kerjain dan apa yang keluar dari komputermu, lalu nyalain satu per satu.",
+                    "Login pakai email yang dipakai buat beli.",
+                    "Pilih AI-mu di halaman Models dan centang bahasa yang kamu pakai. Modelnya harus bisa baca gambar.",
                     "Izinin mikrofon dan layar waktu laptopmu nanya.",
-                    "Ngomong permintaan pertamamu dalam bahasa Inggris. Gesit cuma dengar bahasa Inggris.",
+                    "Ngomong permintaan pertamamu, misalnya buka kalkulator.",
                 ],
             },
             {
@@ -438,7 +444,7 @@ export const id: readonly Guide[] = [
         label: "Pakai laptop tanpa mouse",
         title: "Pakai laptop tanpa mouse, cukup pakai suara | Gesit",
         description:
-            "Touchpad rusak, tangan lagi sibuk, atau capek megang mouse? Ini cara pakai laptop tanpa mouse dengan keyboard, fitur bawaan, dan asisten suara yang gratis.",
+            "Touchpad rusak, tangan lagi sibuk, atau capek megang mouse? Ini cara pakai laptop tanpa mouse pakai keyboard, fitur bawaan, dan asisten suara.",
         h1: "Pakai laptop tanpa mouse waktu tangan lagi sibuk",
         lead: "Touchpad ngadat, mouse ketinggalan, atau tanganmu lagi megang yang lain. Kerjaan tetap bisa jalan. Mulai dari tombol keyboard, lalu tambahin suara buat yang langkahnya banyak.",
         demo: "ask",
@@ -464,7 +470,7 @@ export const id: readonly Guide[] = [
                 h2: "Terus, pakai suara",
                 p: [
                     "Keyboard enak buat satu dua langkah. Kalau harus buka folder, cari file, lalu ganti namanya, kamu bakal nekan Tab puluhan kali. Di situ lebih enak bilang hasilnya aja.",
-                    "Gesit gerakin pointer buat kamu. Permintaan lisannya pakai bahasa Inggris, karena cuma itu yang dia dengar. Waktu dia nanya boleh atau nggak, jawab aja ya atau tidak pakai suara.",
+                    "Gesit gerakin pointer buat kamu. Kamu bisa minta pakai bahasa Indonesia. Waktu dia nanya boleh atau nggak, jawab aja ya atau tidak pakai suara.",
                 ],
             },
             {
@@ -474,14 +480,16 @@ export const id: readonly Guide[] = [
                     "Buka halaman ini di browser, tekan Tab sampai tombol unduh, lalu Enter.",
                     "Buka file yang diunduh dari folder Downloads dengan panah dan Enter.",
                     "Cari Gesit dari menu aplikasi, lalu Enter.",
-                    "Pilih AI-mu di halaman Models dan mikrofon di halaman System, pakai Tab dan Spasi.",
+                    "Pas pertama kali dibuka, baca lima baris soal apa yang Gesit kerjain dan apa yang keluar dari komputermu, lalu nyalain satu per satu.",
+                    "Login pakai email yang dipakai buat beli.",
+                    "Pilih AI-mu dan bahasamu di halaman Models, dan mikrofon di halaman System, pakai Tab dan Spasi.",
                 ],
             },
             {
                 h2: "Kalau kamu butuh ini tiap hari",
                 p: [
                     "Buat yang memang nggak bisa pakai mouse, pakai fitur aksesibilitas bawaan sebagai alat utama. Voice access di Windows 11 dan Voice Control di Mac udah dites jauh lebih luas.",
-                    "Gesit cocok jadi tambahan buat kerjaan yang langkahnya panjang. Dia masih versi awal, jadi jangan dijadiin satu-satunya cara.",
+                    "Gesit cocok jadi tambahan buat kerjaan yang langkahnya panjang. Dia bisa salah, jadi jangan dijadiin satu-satunya cara.",
                 ],
             },
         ],
@@ -492,7 +500,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Apakah Gesit butuh mouse terpasang?",
-                a: "Nggak. Dia gerakin pointer sistem langsung.",
+                a: "Nggak. Dia yang ngeklik sendiri.",
             },
             {
                 q: "Bisa sepakatin kata pendek?",
@@ -516,7 +524,7 @@ export const id: readonly Guide[] = [
         description:
             "AI yang bisa gerakin mouse, ngeklik, dan ngetik sendiri di laptop. Gimana cara kerjanya, bedanya sama chatbot, dan cara jaga supaya dia nggak salah hapus.",
         h1: "AI yang bisa gerakin mouse dan ngetik sendiri",
-        lead: "Chatbot ngasih tahu caranya, lalu kamu yang ngerjain. Agen desktop ngerjain langsung di depan matamu. Gesit termasuk yang kedua, gratis, dan kodenya terbuka.",
+        lead: "Chatbot ngasih tahu caranya, lalu kamu yang ngerjain. Agen desktop ngerjain langsung di depan matamu. Gesit termasuk yang kedua.",
         demo: "ask",
         sections: [
             {
@@ -571,7 +579,7 @@ export const id: readonly Guide[] = [
         faq: [
             {
                 q: "Ada nggak AI yang bisa kontrol komputer sendiri?",
-                a: "Ada, namanya agen desktop. Gesit salah satunya dan bisa dipakai gratis.",
+                a: "Ada, namanya agen desktop. Gesit salah satunya.",
             },
             {
                 q: "Bisa dihentiin di tengah jalan?",
@@ -597,7 +605,7 @@ export const id: readonly Guide[] = [
         label: "Cara mengunduh AI di laptop",
         title: "Bagaimana cara mengunduh AI di laptop? | Gesit",
         description:
-            "Bagaimana cara mengunduh AI di laptop? Kenali dulu tiga jenisnya, lalu ikuti langkah pasang di Windows, Mac, dan Linux dengan aman, gratis, dan tanpa ribet.",
+            "Bagaimana cara mengunduh AI di laptop? Kenali dulu tiga jenisnya, lalu ikuti langkah pasang di Windows, Mac, dan Linux dengan aman.",
         h1: "Bagaimana cara mengunduh AI di laptop?",
         lead: "Tentuin dulu AI yang kamu maksud, karena ada yang cukup dibuka di browser dan ada yang memang dipasang. Habis itu unduh dari situs resminya dan buka filenya.",
         demo: "local",
@@ -635,7 +643,9 @@ export const id: readonly Guide[] = [
                     "Unduh file `.exe` dari situs ini.",
                     "Buka filenya dari folder Downloads.",
                     "Kalau Windows bilang pembuatnya nggak dikenal, pilih More info lalu Run anyway.",
-                    "Buka Gesit dari menu Start, lalu pilih AI-mu di halaman Models.",
+                    "Buka Gesit dari menu Start.",
+                    "Pas pertama kali dibuka, baca lima baris soal apa yang Gesit kerjain dan apa yang keluar dari komputermu, lalu nyalain satu per satu.",
+                    "Login pakai email yang dipakai buat beli, lalu pilih AI-mu dan centang bahasamu di halaman Models.",
                 ],
             },
             {
@@ -649,7 +659,7 @@ export const id: readonly Guide[] = [
                 h2: "Cara ngecek unduhan yang aman",
                 p: [
                     "Unduh dari situs pembuatnya, jangan dari iklan atau situs kumpulan aplikasi. Hati-hati sama aplikasi yang ngaku versi gratis dari layanan terkenal.",
-                    "Peringatan pembuat nggak dikenal muncul karena file kami belum pakai sertifikat berbayar. Peringatan itu wajar dicurigai, makanya kode Gesit dibuka dan sidik jari SHA-256 tiap file ada di catatan rilis.",
+                    "Peringatan pembuat nggak dikenal muncul karena file kami belum pakai sertifikat berbayar. Peringatan itu wajar dicurigai, jadi unduh cuma dari situs ini dan cocokin SHA-256 di catatan rilis.",
                 ],
             },
         ],
@@ -660,11 +670,11 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Berapa besar unduhannya?",
-                a: "Installer Gesit sendiri kecil. Mesin suaranya, Parakeet, diunduh sekali waktu pertama dibuka, sekitar 450 MB.",
+                a: "File buat bahasamu diunduh sekali waktu Gesit pertama kali dengerin, sekitar 35 MB buat bahasa Indonesia.",
             },
             {
                 q: "Apakah harus bayar?",
-                a: "Gesit nggak. Model AI online bisa berbayar, tergantung penyedianya.",
+                a: "Installer Gesit bisa diunduh gratis, dan buat pakai Gesit sekali bayar Rp49.000. Model AI online bisa berbayar, tergantung penyedianya.",
             },
             {
                 q: "Cara hapusnya gimana?",
@@ -684,7 +694,7 @@ export const id: readonly Guide[] = [
         description:
             "Aplikasi AI apa yang gratis untuk laptop? Kenali arti gratisnya, jenis aplikasinya, dan mana yang cocok buat nulis, kerja di aplikasi lain, atau data rahasia.",
         h1: "Aplikasi AI apa yang gratis untuk laptop?",
-        lead: "Ada banyak, tapi arti gratisnya beda-beda. Gesit gratis penuh dan open source buat nyuruh laptop pakai suara. Ini cara milih sesuai kebutuhanmu.",
+        lead: "Ada banyak, tapi arti gratisnya beda-beda. Ini cara bedain dan milih sesuai kebutuhanmu. Gesit, yang bikin halaman ini, adalah aplikasi berbayar.",
         demo: "local",
         sections: [
             {
@@ -715,44 +725,46 @@ export const id: readonly Guide[] = [
                 h2: "Pilih dari kebutuhan",
                 p: [
                     "Buat nulis dan tanya jawab, versi gratis chatbot di browser udah cukup. Buat ngetik bahasa Indonesia pakai suara, coba menu Dikte di Google Dokumen.",
-                    "Buat ngerjain sesuatu di aplikasi lain, kamu butuh agen desktop kayak Gesit. Buat data rahasia, jalanin model di laptop sendiri.",
+                    "Buat ngerjain sesuatu di aplikasi lain, kamu butuh agen desktop. Ada yang pakai langganan, dan Gesit sekali bayar. Buat data rahasia, jalanin model di laptop sendiri.",
                 ],
             },
             {
-                h2: "Apa yang gratis dari Gesit",
+                h2: "Pilihan gratis yang patut dicoba duluan",
                 p: [
-                    "Semua fitur aplikasinya, buat pribadi maupun kerjaan. Nggak perlu akun dan nggak ada iklan. Suara jadi teks juga jalan di laptopmu tanpa biaya.",
-                    "Yang bisa berbayar cuma model AI-nya. Kalau kamu udah punya langganan agen CLI atau kunci API, pakai itu. Kalau laptopmu kuat, pakai model lokal dan nggak ada tagihan pemakaian.",
-                    "Nggak ada versi berbayar dan nggak ada yang dijual di dalam Gesit. Kodenya juga terbuka, jadi bisa kamu cek sendiri.",
+                    "Buat perintah suara, Voice access di Windows 11 dan Voice Control di Mac udah jadi bawaan sistem. Buat ngoding ada OpenCode yang kodenya terbuka dan bisa pakai model gratis.",
+                    "Buat model yang jalan di laptop sendiri, Ollama dan LM Studio bisa diunduh gratis. Pastikan aja laptopmu cukup kuat buat jalanin modelnya.",
+                    "Kalau Gesit, aplikasinya berbayar. Harganya Rp49.000 sekali bayar buat lima komputer, dan dia pakai AI yang udah kamu punya.",
                 ],
             },
             {
                 h2: "Mulai tanpa keluar uang",
-                p: ["Urutan ini bikin kamu bisa nyoba dulu."],
+                p: [
+                    "Urutan ini bikin uangmu tetap aman di kantong selama mungkin.",
+                ],
                 steps: [
-                    "Unduh Gesit buat Windows, Mac, atau Linux.",
-                    "Jalanin model lokal yang bisa baca gambar, atau pakai akses yang udah kamu punya.",
-                    "Coba tiga kerjaan kecil dari harimu sendiri.",
-                    "Lanjutin kalau kebantu, hapus kalau nggak.",
+                    "Pakai chatbot di browser buat nulis dan tanya-tanya.",
+                    "Nyalain kontrol suara bawaan yang udah ada di laptopmu.",
+                    "Coba model lokal kalau datamu nggak boleh keluar dari laptop.",
+                    "Baru bayar aplikasi kalau masih ada kerjaan harian yang bikin repot.",
                 ],
             },
         ],
         faq: [
             {
                 q: "Aplikasi AI gratis buat Windows 11 apa aja?",
-                a: "Chatbot di browser, Voice access bawaan buat perintah suara, dan Gesit buat nyuruh laptop ngerjain sesuatu.",
+                a: "Chatbot di browser, aplikasi Gemini dari Google, dan Voice access buat perintah suara.",
             },
             {
                 q: "Gratis berarti dataku dijual?",
-                a: "Di Gesit nggak. Aplikasinya jalan tanpa akun dan tanpa analitik, dan kodenya bisa dicek siapa aja.",
+                a: "Nggak selalu, jadi baca dulu kebijakan privasinya. Beberapa model gratis mungkin pakai yang kamu kirim buat latihan.",
             },
             {
                 q: "Ada yang gratis dan bisa offline?",
-                a: "Ada. Gesit dengan model lokal bisa jalan tanpa internet sesudah semuanya diunduh.",
+                a: "Ada. Ollama dan LM Studio bisa jalanin model tanpa internet sesudah modelnya diunduh.",
             },
             {
                 q: "Bisa dipakai buat kantor?",
-                a: "Lisensinya ngebolehin. Cek juga aturan kantormu soal ngirim gambar layar ke model AI.",
+                a: "Cek lisensi tiap aplikasinya, dan cek juga aturan kantormu soal ngirim gambar layar atau berkas ke model AI.",
             },
         ],
         next: [
@@ -764,7 +776,7 @@ export const id: readonly Guide[] = [
     {
         slug: "cara-membuat-jarvis-di-laptop",
         label: "Cara bikin Jarvis di laptop",
-        title: "Cara membuat Jarvis di laptop, gratis tanpa ngoding | Gesit",
+        title: "Cara membuat Jarvis di laptop, tanpa ngoding | Gesit",
         description:
             "Cara membuat Jarvis di laptop tanpa ngoding. Kasih nama, pasang kata panggilan, pilih AI-mu, lalu suruh dia buka aplikasi dan ngetik buat kamu.",
         h1: "Cara membuat Jarvis di laptop tanpa ngoding",
@@ -778,10 +790,12 @@ export const id: readonly Guide[] = [
                 ],
                 steps: [
                     "Unduh Gesit buat Windows, Mac, atau Linux, lalu buka.",
-                    "Di halaman Models, pilih AI yang udah kamu punya atau model lokal.",
-                    "Bilang from now on your name is Jarvis. Gesit cuma dengar bahasa Inggris.",
+                    "Pas pertama kali dibuka, baca lima baris soal apa yang Gesit kerjain dan apa yang keluar dari komputermu, lalu nyalain satu per satu.",
+                    "Masuk pakai email yang kamu pakai waktu beli.",
+                    "Di halaman Models, pilih AI yang udah kamu punya atau model lokal, dan centang bahasa yang kamu pakai.",
+                    "Bilang mulai sekarang namamu Jarvis.",
                     'Kalau mau dia cuma dengar yang diawali Jarvis, tulis `wake_word = "jarvis"` di bagian `[voice]` file pengaturannya.',
-                    "Bilang, Jarvis, open the calculator and add 128 and 64.",
+                    "Bilang Jarvis, buka kalkulator lalu tambah 128 sama 64.",
                 ],
             },
             {
@@ -806,7 +820,7 @@ export const id: readonly Guide[] = [
                 h2: "Bikin sendiri pakai Python atau pakai yang jadi",
                 p: [
                     "Bikin sendiri seru kalau tujuannya belajar. Biasanya kamu gabungin pengenalan suara, satu model AI, dan daftar perintah yang kamu tulis satu-satu. Perintah di luar daftar itu nggak jalan.",
-                    "Gesit nggak pakai daftar perintah. Dia lihat layar dan nyari langkahnya. Kodenya terbuka dengan lisensi MIT, jadi kamu tetap bisa baca dan ngoprek.",
+                    "Gesit nggak pakai daftar perintah. Dia lihat layar dan nyari langkahnya sendiri. Kodenya tertutup, jadi kalau kamu emang mau ngoprek kode, bikin sendiri aja.",
                 ],
             },
             {
@@ -823,8 +837,8 @@ export const id: readonly Guide[] = [
                 a: "Jarvis itu tokoh film, jadi nggak ada aplikasi resminya. Banyak aplikasi memakai nama itu, dan Gesit bisa kamu namain begitu.",
             },
             {
-                q: "Jarvis di laptop ini gratis?",
-                a: "Gesit gratis. Model AI online bisa berbayar, tergantung penyedianya.",
+                q: "Berapa harga Jarvis di laptop ini?",
+                a: "Gesit sekali bayar Rp49.000. Model AI online bisa berbayar, tergantung penyedianya.",
             },
             {
                 q: "Bisa di HP Android?",
@@ -832,7 +846,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Laptop kentang kuat?",
-                a: "Kalau modelnya online, beban di laptop cuma pengenalan suara. Di laptop kami, Parakeet makan memori sekitar 600 MB selama Gesit jalan.",
+                a: "Kalau modelnya online, laptopmu cuma ngubah suaramu jadi teks.",
             },
         ],
         next: [
@@ -889,10 +903,12 @@ export const id: readonly Guide[] = [
                     "Gesit bisa punya kata panggilan sendiri, di Windows 10 maupun 11.",
                 ],
                 steps: [
-                    "Unduh dan buka Gesit.",
-                    "Pilih AI yang bisa baca gambar di halaman Models.",
+                    "Unduh Gesit, lalu buka.",
+                    "Pas pertama kali dibuka, baca lima baris soal apa yang Gesit kerjain dan apa yang keluar dari komputermu, lalu nyalain satu per satu.",
+                    "Masuk pakai email yang kamu pakai waktu beli.",
+                    "Pilih AI yang bisa baca gambar di halaman Models, dan centang bahasa yang kamu pakai.",
                     "Tulis kata panggilannya sebagai `wake_word` di bagian `[voice]` file pengaturannya. Hindari Ok Google, soalnya HP-mu ikut nyaut.",
-                    "Panggil, lalu bilang apa yang kamu mau dalam bahasa Inggris.",
+                    "Panggil, lalu bilang apa yang kamu mau.",
                 ],
             },
         ],
@@ -907,7 +923,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Gesit perlu akun Google?",
-                a: "Nggak. Gesit jalan tanpa akun apa pun.",
+                a: "Nggak. Kamu masuk ke Gesit pakai email yang kamu pakai waktu beli, dan itu boleh alamat email mana aja.",
             },
             {
                 q: "Gesit buatan Google?",
@@ -957,11 +973,7 @@ export const id: readonly Guide[] = [
                             "Belum ada",
                             "Khusus pelanggan Microsoft 365",
                         ],
-                        [
-                            "Gesit",
-                            "Diketik bisa, diucapin belum",
-                            "Nulis lewat permintaan",
-                        ],
+                        ["Gesit", "Ada", "Nulis lewat permintaan"],
                     ],
                 },
             },
@@ -988,7 +1000,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Kapan Gesit lebih pas",
                 p: [
-                    "Dikte nulis persis kata yang kamu ucapin. Gesit nerima permintaan, misalnya buka email ke Bu Rina dan tulis kalau rapatnya pindah ke hari Kamis jam sepuluh. Dia yang nyari jendelanya dan ngetik. Permintaan lisannya pakai bahasa Inggris, dan teks yang dia ketik boleh bahasa Indonesia.",
+                    "Dikte nulis persis kata yang kamu ucapin. Gesit nerima permintaan, misalnya buka email ke Bu Rina dan tulis kalau rapatnya pindah ke hari Kamis jam sepuluh. Dia yang nyari jendelanya dan ngetik. Kamu bisa ngomong pakai bahasa Indonesia.",
                     "Buat naskah panjang, dikte tetap lebih cepat. Gesit lewat model AI dulu, jadi ada jeda tiap permintaan.",
                 ],
             },
@@ -1057,7 +1069,7 @@ export const id: readonly Guide[] = [
                 h2: "Nyuruh, sekalian ngatur dokumennya",
                 p: [
                     "Dikte cuma ngurus kata-katanya. Judul tebal, daftar bernomor, dan simpan file tetap kamu klik sendiri.",
-                    "Di situ Gesit bisa bantu. Buka dokumennya, lalu minta dia nebelin judul atau nyimpen dengan nama baru. Dia lihat jendelanya dan ngeklik menunya. Coba dulu di salinan dokumen, soalnya Gesit masih versi awal.",
+                    "Di situ Gesit bisa bantu. Buka dokumennya, lalu minta dia nebelin judul atau nyimpen dengan nama baru. Dia lihat jendelanya dan ngeklik menunya. Coba dulu di salinan dokumen, soalnya dia bisa salah.",
                 ],
             },
         ],
@@ -1214,7 +1226,7 @@ export const id: readonly Guide[] = [
                 h2: "Ngetik pakai suara",
                 p: [
                     "Ngeklik huruf satu-satu cukup buat password, tapi capek buat satu halaman. Buat teks panjang bahasa Indonesia, pakai menu Dikte di Google Dokumen.",
-                    "Kalau yang kamu butuhin itu kerjaannya beres, minta Gesit. Dia bisa buka aplikasi, ngeklik kolom, dan ngetik isinya dari permintaan yang kamu ucapin dalam bahasa Inggris.",
+                    "Kalau yang kamu butuhin itu kerjaannya beres, minta Gesit. Dia bisa buka aplikasi, ngeklik kolom, dan ngetik isinya dari permintaan yang kamu ucapin dalam bahasa Indonesia.",
                 ],
             },
             {
@@ -1391,7 +1403,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Ada AI agent gratis?",
-                a: "Ada. Gesit dan OpenCode programnya gratis. Model AI-nya bisa gratis atau berbayar, tergantung pilihanmu.",
+                a: "Ada. OpenCode gratis dan kodenya terbuka. Model AI-nya bisa gratis atau berbayar, tergantung pilihanmu.",
             },
             {
                 q: "AI agent untuk apa aja?",
@@ -1540,8 +1552,8 @@ export const id: readonly Guide[] = [
             {
                 h2: "Sambungin ke Gesit",
                 p: [
-                    "Ollama buka layanan di laptopmu di alamat `http://localhost:11434`. Di halaman Models Gesit, pilih Custom API yang cocok dengan OpenAI dan isi alamat itu dengan akhiran `/v1`, lalu tulis nama modelnya.",
-                    "Pilih model yang bisa baca gambar, soalnya Gesit kerja dari gambar layar. Di situs Ollama modelnya bertanda vision. Sambungan ini udah dites dengan server tiruan dan belum dengan Ollama langsung, jadi kabarin kami kalau ada yang aneh.",
+                    "Ollama buka layanan di laptopmu di alamat `http://localhost:11434`. Di halaman Models Gesit, pilih API sendiri dan isi alamat itu dengan akhiran `/v1`, lalu tulis nama modelnya.",
+                    "Pilih model yang bisa baca gambar, soalnya Gesit kerja dari gambar layar. Di situs Ollama modelnya bertanda vision. Kabarin kalau ada yang aneh.",
                 ],
             },
         ],
@@ -1725,8 +1737,8 @@ export const id: readonly Guide[] = [
             {
                 h2: "Di mana Gesit masuk",
                 p: [
-                    "Gesit nggak terikat satu AI. Kamu bisa pakai Codex dengan akun OpenAI-mu, AI lain, atau model di laptop sendiri. Dia disuruh pakai suara di Windows, Mac, dan Linux, dan kodenya terbuka.",
-                    "Kalau kamu udah nyaman sama ChatGPT dan laptopmu didukung, Computer Use dari OpenAI lebih matang. Gesit masih versi awal.",
+                    "Gesit nggak terikat satu AI. Kamu bisa pakai Codex dengan akun OpenAI-mu, AI lain, atau model di laptop sendiri. Kamu tinggal minta pakai suara di Windows, Mac, dan Linux.",
+                    "Kalau kamu udah nyaman sama ChatGPT dan laptopmu didukung, Computer Use dari OpenAI lebih matang.",
                 ],
             },
         ],
@@ -2008,7 +2020,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Di mana Gesit bisa bantu",
                 p: [
-                    "Gesit nerima permintaan utuh, lalu ngeklik dan ngetik di layar. Permintaan lisannya pakai bahasa Inggris, karena cuma itu yang dia dengar, dan permintaan yang diketik boleh bahasa Indonesia. Pertanyaannya bisa dijawab dengan bilang ya atau tidak. Itu bisa ngurangin jumlah klik kalau tanganmu cepat capek atau sakit.",
+                    "Gesit nerima permintaan utuh, lalu ngeklik dan ngetik di layar. Kamu bisa ngomong atau ngetik pakai bahasa Indonesia. Pertanyaannya bisa dijawab dengan bilang ya atau tidak. Itu bisa ngurangin jumlah klik kalau tanganmu cepat capek atau sakit.",
                     "Batasnya juga perlu kamu tahu. Gesit nggak bacain isi layar, dan belum pernah dites orang yang bergantung pada alat bantu. Pakai sebagai tambahan, dan tetap andalin alat yang udah kamu percaya.",
                 ],
             },
@@ -2053,7 +2065,7 @@ export const id: readonly Guide[] = [
         description:
             "Cari AI agent ringan untuk laptop? Ini cara Gesit nungguin layar tanpa ngecek terus-terusan, bagian mana yang tetap berat, dan setelan buat laptop lama.",
         h1: "AI agent ringan untuk laptop, diam kalau nggak ada kerjaan",
-        lead: "Aplikasi yang nyala seharian mestinya nggak bikin laptop kerja seharian. Gesit itu satu program yang ditulis pakai Rust, dan dia baru lihat layar kalau ada yang berubah.",
+        lead: "Aplikasi yang nyala seharian mestinya nggak bikin laptop kerja seharian. Gesit itu satu program, dan dia baru lihat layar kalau ada yang berubah.",
         demo: "local",
         sections: [
             {
@@ -2092,7 +2104,7 @@ export const id: readonly Guide[] = [
                 h2: "Yang beneran makan tenaga",
                 p: [
                     "Ada dua kerjaan yang berat, dan dua-duanya bisa kamu atur.",
-                    "Yang pertama ngubah suara jadi teks. Ini jalan di laptopmu waktu kamu ngomong. Gesit pakai Parakeet, yang cuma ngerti Inggris dan makan memori sekitar 600 MB di laptop kami. Di Windows dan Mac kamu juga bisa pilih pengenal suara bawaan sistemnya. Yang kedua mikir harus klik apa, dan itu kerjaan model AI. Kalau modelnya online, yang kerja komputer penyedianya. Kalau modelnya lokal, laptopmu yang kerja, dan modelnya bakal jadi yang paling berat di situ.",
+                    "Yang pertama ngubah suara jadi teks. Ini jalan di prosesor laptopmu waktu kamu ngomong. Di Windows dan Mac kamu juga bisa pilih pengenal suara bawaan sistemnya. Yang kedua mikir harus klik apa, dan itu kerjaan model AI. Kalau modelnya online, yang kerja komputer penyedianya. Kalau modelnya lokal, laptopmu yang kerja, dan modelnya bakal jadi yang paling berat di situ.",
                 ],
             },
             {
@@ -2107,7 +2119,7 @@ export const id: readonly Guide[] = [
             {
                 h2: "Yang belum bisa kami bilang",
                 p: [
-                    "Cara nunggu layar ini masih baru dan belum pernah dicoba buat pemakaian sehari-hari. Di Windows dan Mac, Gesit harus lihat layarnya sendiri selama ada yang jalan, dan belum ada orang yang pakai dia langsung di sana.",
+                    "Di Windows dan Mac, Gesit harus lihat layarnya sendiri selama ada yang jalan, dan pemakaiannya di sana masih lebih jarang dicoba.",
                     "Kami juga nggak nulis angka pemakaian prosesor dan RAM di sini, soalnya hasilnya tergantung model suara, layar, dan laptopmu. Buka aja Task Manager di sebelahnya, terus lihat sendiri.",
                 ],
             },

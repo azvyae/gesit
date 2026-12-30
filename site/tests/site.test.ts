@@ -7,7 +7,12 @@ import { guides } from "../src/guides";
 import { platformOf } from "../src/islands/platform";
 import { legal, legalKeys, legalPath } from "../src/legal";
 import {
+    buyPath,
+    type Currency,
     copy,
+    couponPath,
+    currencyOf,
+    films,
     further,
     guidePath,
     home,
@@ -16,7 +21,10 @@ import {
     locales,
     moved,
     origin,
+    payments,
+    service,
 } from "../src/site";
+import worker from "../src/worker";
 
 let out: string;
 const read = (path: string) => Bun.file(join(out, path)).text();
@@ -32,11 +40,18 @@ const fileOf = (address: string) => {
 /** Every page search may list, as [address, language]. */
 const listed = locales.flatMap((locale) => [
     [home[locale], locale] as const,
+    [buyPath[locale][currencyOf[locale]], locale] as const,
     ...legalKeys.map((key) => [legalPath(locale, key), locale] as const),
     ...guides[locale].map(
         ({ slug }) => [guidePath(locale, slug), locale] as const,
     ),
 ]);
+
+/** Those, and the page for coupons, which search does not list. */
+const pages = [
+    ...listed,
+    ...locales.map((locale) => [couponPath[locale], locale] as const),
+];
 
 beforeAll(async () => {
     out = await mkdtemp(join(tmpdir(), "gesit-web-"));
@@ -86,17 +101,28 @@ describe.each([...locales])("page in %s", (locale) => {
             ).toContain(`href="${guidePath(locale, slug ?? "")}"`);
     });
 
-    test("says that it is free and sells nothing", async () => {
+    test("says its price and leads to where it is bought", async () => {
         const html = await page(locale);
         const block =
-            html.match(/<section class="pricing".+?<\/section>/s)?.[0] ?? "";
-        expect(block).toContain(copy[locale].pay_free_price);
-        // The one button leads to the download on this page.
+            html.match(/<section class="pricing.+?<\/section>/s)?.[0] ?? "";
+        const { price } = payments[currencyOf[locale]];
+        expect(block).toContain(price);
         const buttons = [
-            ...block.matchAll(/<a class="button" href="([^"]+)"/g),
+            ...block.matchAll(/<a class="button[^"]*" href="([^"]+)"/g),
         ].map((m) => m[1]);
-        expect(buttons).toEqual(["#download"]);
+        expect(buttons.toSorted()).toEqual(
+            Object.values(buyPath[locale]).toSorted(),
+        );
+        // Beside the download as well.
+        const hero = html.match(/<section class="hero.+?<\/section>/s)?.[0];
+        expect(hero).toContain(`href="${buyPath[locale][currencyOf[locale]]}"`);
+        expect(html).not.toContain("{price}");
         expect(html).not.toMatch(/per month|a month|per bulan|sebulan/i);
+    });
+
+    test("the program finds its download section", async () => {
+        // Gesit itself opens /en/#download.
+        expect(await page(locale)).toContain('id="download"');
     });
 
     test("every moving picture is there once, labelled and with a pause", async () => {
@@ -108,35 +134,39 @@ describe.each([...locales])("page in %s", (locale) => {
         ];
         expect(figures.map((m) => m[1]).toSorted()).toEqual([
             "ask",
-            "assist",
             "browser",
             "chore",
             "fast",
             "local",
             "order",
+            "say",
             "write",
         ]);
         for (const [, kind, label] of figures)
             expect(label, kind).toBe(copy[locale].demo_note);
     });
 
-    test("offers exactly the files a release has", async () => {
+    test("offers the five installers, and the worker serves each", async () => {
         const html = await page(locale);
-        const workflow = await Promise.all(
-            ["linux.sh", "windows.sh", "macos.sh"].map((name) =>
-                Bun.file(join(import.meta.dir, "../../packaging", name)).text(),
+        const offered = new Set(
+            [...html.matchAll(/(\/download\/gesit[^"&]+)["&]/g)].map(
+                (m) => m[1] ?? "",
             ),
         );
-        const made = new Set(
-            workflow
-                .join("\n")
-                .match(/gesit-\w+-\w+\.(?:deb|rpm|AppImage|exe|dmg)/g),
-        );
-        const offered = [
-            ...html.matchAll(/releases\/latest\/download\/([^"&]+)["&]/g),
-        ].map((m) => m[1] ?? "");
-        expect([...new Set(offered)].toSorted()).toEqual([...made].toSorted());
-        expect(made.size).toBe(5);
+        expect(offered.size).toBe(5);
+        const asked: string[] = [];
+        const MEDIA = {
+            get: async () => null,
+            head: async (key: string) => {
+                asked.push(`/${key}`);
+                return null;
+            },
+        };
+        for (const path of offered)
+            await worker.fetch(new Request(origin + path, { method: "HEAD" }), {
+                MEDIA,
+            });
+        expect(asked.toSorted()).toEqual([...offered].toSorted());
     });
 
     test("the other downloads are in the page before anyone asks", async () => {
@@ -155,7 +185,84 @@ describe.each([...locales])("page in %s", (locale) => {
     });
 });
 
-describe.each(listed)("%s", (address, locale) => {
+describe.each(
+    locales.flatMap((locale) =>
+        (["idr", "usd"] as const).map(
+            (currency) =>
+                [buyPath[locale][currency], locale, currency] as const,
+        ),
+    ),
+)("%s", (address, locale, currency) => {
+    const other: Currency = currency === "idr" ? "usd" : "idr";
+    /** The part of the page about one way to pay. */
+    const part = (html: string, name: Currency) =>
+        html.match(
+            new RegExp(
+                `<div class="offer" data-offer="${name}".+?</div>\\n</div>`,
+                "s",
+            ),
+        )?.[0] ?? "";
+
+    test("shows one price, and the other one is a link away", async () => {
+        const html = await read(fileOf(address));
+        const [mine, theirs] = [part(html, currency), part(html, other)];
+        expect(mine.split(">")[0]).not.toContain("hidden");
+        expect(theirs.split(">")[0]).toContain("hidden");
+        expect(mine).toContain(payments[currency].price);
+        expect(mine).toContain(`data-switch href="${buyPath[locale][other]}"`);
+    });
+
+    test("leads to the shop of its own currency", async () => {
+        const html = await read(fileOf(address));
+        for (const name of [currency, other]) {
+            const { address: shop } = payments[name];
+            expect(shop).toStartWith("https://");
+            expect(part(html, name)).toContain(`href="${shop}"`);
+        }
+    });
+
+    test("is one page for search, with both prices in its data", async () => {
+        const html = await read(fileOf(address));
+        const first = buyPath[locale][currencyOf[locale]];
+        expect(html).toContain(
+            `<link rel="canonical" href="${origin}${first}">`,
+        );
+        const data = JSON.parse(
+            html.match(/ld\+json">(.+?)<\/script>/)?.[1] ?? "",
+        );
+        const prices = data["@graph"][0].offers.map(
+            (offer: { price: string; priceCurrency: string }) =>
+                `${offer.priceCurrency} ${offer.price}`,
+        );
+        expect(prices).toEqual(["IDR 49000", "USD 4.99"]);
+    });
+
+    test("the other language opens with the same money", async () => {
+        const html = await read(fileOf(address));
+        const tongue = locale === "id" ? "en" : "id";
+        expect(html).toContain(
+            `class="round lang" href="${buyPath[tongue][currency]}"`,
+        );
+    });
+
+    test("says before each button that a purchase is final", async () => {
+        const html = await read(fileOf(address));
+        for (const name of [currency, other]) {
+            const offer = part(html, name);
+            const said = offer.indexOf(copy[locale].buy_final);
+            expect(said).toBeGreaterThan(0);
+            expect(said).toBeLessThan(offer.indexOf(payments[name].address));
+        }
+    });
+
+    test("does not promise how fast a payment arrives", async () => {
+        expect(await read(fileOf(address))).not.toMatch(
+            /instant|immediately|within minutes|seketika|langsung aktif/i,
+        );
+    });
+});
+
+describe.each(pages)("%s", (address, locale) => {
     test("has its own title, description, heading and address", async () => {
         const html = await read(fileOf(address));
         expect(html).toContain(`<html lang="${locale}">`);
@@ -179,7 +286,7 @@ describe.each(listed)("%s", (address, locale) => {
         ).arrayBuffer();
         const view = new DataView(bytes);
         expect([view.getUint32(16), view.getUint32(20)]).toEqual([1200, 630]);
-        for (const other of listed.filter(([path]) => path !== address))
+        for (const other of pages.filter(([path]) => path !== address))
             expect(await read(fileOf(other[0]))).not.toContain(`"${image}"`);
     });
 
@@ -191,8 +298,8 @@ describe.each(listed)("%s", (address, locale) => {
             ),
         );
         for (const ref of refs) {
-            // Films come from the bucket.
-            if (/^(https:|mailto:|\/media\/)/.test(ref)) continue;
+            // Installers and films come from the bucket.
+            if (/^(https:|mailto:|\/download\/|\/media\/)/.test(ref)) continue;
             const [path, id] = ref.split("#");
             const target = path ? await read(fileOf(path)) : html;
             expect(target.length, ref).toBeGreaterThan(0);
@@ -214,12 +321,14 @@ describe.each(listed)("%s", (address, locale) => {
     test("its structured data can be read and matches the questions shown", async () => {
         const html = await read(fileOf(address));
         if (legalKeys.some((key) => legalPath(locale, key) === address)) return;
+        if (address === couponPath[locale]) return;
         const data = JSON.parse(
             html.match(/ld\+json">(.+?)<\/script>/)?.[1] ?? "",
         );
         const faq = data["@graph"].find(
             (item: { "@type": string }) => item["@type"] === "FAQPage",
         );
+        if (!faq) return expect(html).not.toContain("<details>");
         expect(faq.mainEntity).toHaveLength(
             html.match(/<details>/g)?.length ?? 0,
         );
@@ -250,7 +359,7 @@ test("the badge with the votes is taken as Product Hunt sends it", async () => {
 
 test("no two pages share a title or a description", async () => {
     const heads = await Promise.all(
-        listed.map(async ([address]) => {
+        pages.map(async ([address]) => {
             const html = await read(fileOf(address));
             return [
                 html.match(/<title>(.+?)<\/title>/)?.[1],
@@ -259,12 +368,31 @@ test("no two pages share a title or a description", async () => {
         }),
     );
     for (const n of [0, 1])
-        expect(new Set(heads.map((head) => head[n])).size).toBe(listed.length);
+        expect(new Set(heads.map((head) => head[n])).size).toBe(pages.length);
 });
 
 test("every guide is linked from its language's home page", async () => {
     for (const [address, locale] of listed)
         expect(await page(locale)).toContain(`href="${address}"`);
+});
+
+test("the languages Gesit hears are said in one place", async () => {
+    // Everybody else says {languages}, which is filled in before a page is written.
+    for (const locale of locales) {
+        const languages = copy[locale].speech_languages;
+        const html = await page(locale);
+        expect(html.split(languages).length - 1).toBeGreaterThan(3);
+        const source = await Promise.all(
+            [`copy/${locale}.json`, `guides/${locale}.ts`].map((path) =>
+                Bun.file(join(import.meta.dir, "../src", path)).text(),
+            ),
+        );
+        expect(source.join("\n").split(languages)).toHaveLength(2);
+    }
+    for (const [address] of pages)
+        expect(await read(fileOf(address)), address).not.toMatch(
+            /\{(?:languages|price|other)\}/,
+        );
 });
 
 test("addresses that are gone lead to a page that is there", async () => {
@@ -279,28 +407,49 @@ test("addresses that are gone lead to a page that is there", async () => {
 });
 
 test("no page names the paid service that has ended", async () => {
-    for (const [address] of listed)
+    for (const [address] of pages)
         expect(await read(fileOf(address))).not.toMatch(
             /gesit[ -]cloud|\bcredits?\b|\bkredit\b/i,
         );
 });
 
 test("no page offers Gesit for games or names an engine it lost", async () => {
-    for (const [address] of listed)
+    for (const [address] of pages)
         expect(await read(fileOf(address))).not.toMatch(
             /\bgames?\b|\bchess\b|\bcatur\b|whisper|cohere/i,
         );
 });
 
-test("captions run forward and stay inside the film", async () => {
-    for (const locale of locales) {
-        const vtt = await read(`captions-${locale}.vtt`);
-        const times = [...vtt.matchAll(/(\d\d):(\d\d):([\d.]+)/g)].map(
-            (m) => Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]),
+test("no page says Gesit is free, open or in need of a donation", async () => {
+    for (const [address] of pages)
+        expect(await read(fileOf(address)), address).not.toMatch(
+            /gesit (?:is|itself is) (?:a )?(?:free|open.source)|gesit (?:itu )?gratis|buy me a coffee|traktir|ko-fi\.com\/azvyae|parakeet|releases\/latest/i,
         );
-        expect(times.length).toBeGreaterThan(10);
-        expect(times).toEqual(times.toSorted((a, b) => a - b));
-        expect(times.at(-1)).toBeLessThan(60);
+});
+
+test("the look a visitor chose is set before the page is drawn", async () => {
+    for (const [address] of pages) {
+        const html = await read(fileOf(address));
+        const script = html.indexOf('<script src="/assets/theme.');
+        expect(script).toBeGreaterThan(0);
+        expect(script).toBeLessThan(html.indexOf('rel="stylesheet"'));
+        expect(html).toContain("data-look-button");
+    }
+});
+
+test("every picture of the program is there by day and by night", async () => {
+    for (const [address] of pages) {
+        const html = await read(fileOf(address));
+        const names = (look: string) =>
+            [
+                ...html.matchAll(
+                    new RegExp(
+                        `class="in-${look}" src="/assets/([a-z-]+)-${look}\\.`,
+                        "g",
+                    ),
+                ),
+            ].map((m) => m[1]);
+        expect(names("light")).toEqual(names("dark"));
     }
 });
 
@@ -336,8 +485,77 @@ test("each sitemap lists every page of its own language", async () => {
     }
 });
 
+const withFilm = locales.flatMap((locale) =>
+    [home[locale], ...Object.values(buyPath[locale])].map(
+        (address) => [address, locale] as const,
+    ),
+);
+test.each(withFilm)(
+    "the film on %s waits for a press",
+    async (address, locale) => {
+        const html = await read(fileOf(address));
+        const part =
+            html.match(/<section class="film.+?<\/section>/s)?.[0] ?? "";
+        const player = part.match(/<video[^>]*>/)?.[0] ?? "";
+        expect(player).toContain(" controls ");
+        expect(player).toContain('preload="none"');
+        // These would be fetched with the page.
+        expect(player).not.toMatch(/poster|autoplay/);
+        expect(part).not.toMatch(/<track[^>]*\sdefault/);
+        expect(part).toMatch(/<img[^>]*loading="lazy"/);
+        expect(part).toContain(`src="/media/${films[locale].file}"`);
+        expect(part).toContain(`>${copy[locale].vid_note}</p>`);
+
+        const track = part.match(/<track[^>]*src="([^"]+)"[^>]*>/);
+        expect(track?.[0]).toContain(`srclang="${locale}"`);
+        const lines = await read(track?.[1] ?? "");
+        expect(lines).toStartWith("WEBVTT");
+        const ends = [...lines.matchAll(/--> 00:(\d\d):(\d\d\.\d{3})/g)].map(
+            ([, minutes, seconds]) => Number(minutes) * 60 + Number(seconds),
+        );
+        expect(ends.length).toBeGreaterThan(5);
+        expect(Math.max(...ends)).toBeLessThan(films[locale].seconds);
+    },
+);
+
+test.each(withFilm)(
+    "the film on %s can be found by search",
+    async (address, locale) => {
+        const html = await read(fileOf(address));
+        const data = JSON.parse(
+            html.match(/ld\+json">(.+?)<\/script>/)?.[1] ?? "",
+        );
+        const found = data["@graph"].find(
+            (item: { "@type": string }) => item["@type"] === "VideoObject",
+        );
+        expect(found.contentUrl).toBe(`${origin}/media/${films[locale].file}`);
+        expect(found.duration).toMatch(/^PT\d+S$/);
+        expect(Number.isNaN(Date.parse(found.uploadDate))).toBe(false);
+        const picture = found.thumbnailUrl.replace(origin, "");
+        expect(await Bun.file(join(out, picture)).exists()).toBe(true);
+    },
+);
+
+test("the worker knows where the films are", async () => {
+    const bucket = {
+        get: async () => null,
+        head: async (key: string) => ({
+            httpEtag: key,
+            size: 1,
+            writeHttpMetadata() {},
+        }),
+    };
+    for (const { file } of Object.values(films)) {
+        const answer = await worker.fetch(
+            new Request(`${origin}/media/${file}`, { method: "HEAD" }),
+            { MEDIA: bucket },
+        );
+        expect(answer.headers.get("ETag")).toBe(file);
+    }
+});
+
 test("nothing of the feedback form loads before it is asked for", async () => {
-    for (const [address] of listed) {
+    for (const [address] of pages) {
         const html = await read(fileOf(address));
         expect(html).toContain("data-feedback=");
         expect(html).not.toMatch(/(?:src)="[^"]*pingpolls/);
@@ -362,6 +580,8 @@ test("security headers go with every file", async () => {
     expect(all).toContain("X-Content-Type-Options: nosniff");
     expect(all).toContain("X-Frame-Options: DENY");
     expect(all).toContain("script-src 'self' https://pingpolls.com;");
+    // The coupon page asks the licence service, and nobody else is asked anything.
+    expect(all).toContain(`connect-src ${service};`);
     expect(all).not.toContain("unsafe");
 });
 
@@ -378,7 +598,7 @@ describe("copy", () => {
     });
 
     test("only uses characters the fonts have", async () => {
-        for (const [address] of listed)
+        for (const [address] of pages)
             expect(
                 (await read(fileOf(address))).replace("\u2764\ufe0f", ""),
             ).not.toMatch(

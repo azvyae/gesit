@@ -13,7 +13,16 @@ import {
     questions,
     top,
 } from "./shell";
-import { copy, guidePath, home, type Locale, origin } from "./site";
+import {
+    buyPath,
+    copy,
+    currencyOf,
+    guidePath,
+    home,
+    type Locale,
+    origin,
+    payments,
+} from "./site";
 
 export const section = ({
     h2,
@@ -25,7 +34,7 @@ export const section = ({
     `<section>
 <h2>${inline(h2)}</h2>
 ${p.map((text) => `<p>${inline(text)}</p>`).join("\n")}
-${steps ? `<ol class="steps">\n${steps.map((step) => `<li>${inline(step)}</li>`).join("\n")}\n</ol>` : ""}
+${steps ? `<ol class="stack steps">\n${steps.map((step) => `<li>${inline(step)}</li>`).join("\n")}\n</ol>` : ""}
 ${
     table
         ? `<div class="table" tabindex="0" role="region" aria-label="${escapeHtml(h2)}"><table>
@@ -66,33 +75,32 @@ ${head({ assets, data: [crumbs, questionData(guide.faq)], description: guide.des
 <body class="guide">
 ${top(locale, c, home[locale])}
 <main id="main">
-<section class="hero wrap">
+<section class="hero">
 <div>
 <h1>${escapeHtml(guide.h1)}</h1>
 <p class="lead">${inline(guide.lead)}</p>
-<p class="actions"><a class="button" href="${home[locale]}#download">${escapeHtml(c.hero_cta_dl)}</a>
-<a class="plain" href="${home[locale]}">${escapeHtml(c.g_about)}</a></p>
+<p class="actions"><a class="button large" href="${home[locale]}#download">${escapeHtml(c.hero_cta_dl)}</a>
+<a class="button tonal large" href="${home[locale]}">${escapeHtml(c.g_about)}</a></p>
 </div>
 ${demo(guide.demo, c)}
 </section>
 <article class="read wrap">
 ${guide.sections.map(section).join("\n")}
 </article>
-<section class="faq">
-<div class="wrap">
+<section class="faq wrap">
 <h2>${escapeHtml(c.faq_h2)}</h2>
-<div class="answers-list">
+<div class="stack">
 ${questions(guide.faq)}
-</div>
 </div>
 </section>
 <section class="ending wrap">
-<div>
+<div class="offer-again">
 <h2>${escapeHtml(c.g_cta_h2)}</h2>
 <p>${inline(c.g_cta_p)}</p>
-<p><a class="button" href="${home[locale]}#download">${escapeHtml(c.hero_cta_dl)}</a></p>
+<p class="actions"><a class="button ink" href="${home[locale]}#download">${escapeHtml(c.hero_cta_dl)}</a>
+<a class="button quiet" href="${buyPath[locale][currencyOf[locale]]}">${escapeHtml(c.hero_buy.replace("{price}", payments[currencyOf[locale]].price))}</a></p>
 </div>
-<div>
+<div class="onward">
 <h3>${escapeHtml(c.g_next)}</h3>
 <ul>
 ${next.map((other) => guideLink(locale, other)).join("\n")}

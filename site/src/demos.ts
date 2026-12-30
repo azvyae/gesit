@@ -2,13 +2,14 @@
  * Ten moving pictures of Gesit at work. The markup is the last frame, so a page without script shows how it ends;
  * `js/demos.js` plays them. They are drawn, and each one is labelled as an illustration.
  */
+import { face } from "./shapes";
 import { escapeHtml, pointer, words } from "./shell";
 import type { Copy } from "./site";
 
 const keys = "789+456-123x0.C=".split("");
 
 const pill = (text: string) =>
-    `<p class="pill" data-pill><span class="orb"></span><span data-words>${words(text)}</span></p>`;
+    `<p class="pill" data-pill>${face("hears")}<span data-words>${words(text)}</span></p>`;
 
 const say = (c: Copy) => `<div class="desk" aria-hidden="true">
 <div class="win calc" data-win>
@@ -46,9 +47,9 @@ const ask = (c: Copy) => `<div class="desk">
 ${rows([c.demo_f1, c.demo_f2, c.demo_f3, c.demo_f4], 0)}
 </ul>
 </div>
-<p class="pill heard" data-pill aria-hidden="true"><span class="orb"></span><span data-words>${words(c.demo_ask_say)}</span></p>
+<p class="pill heard" data-pill aria-hidden="true">${face("hears")}<span data-words>${words(c.demo_ask_say)}</span></p>
 <div class="pill asks" data-question>
-<span class="orb"></span>
+${face("asks")}${face("done")}
 <p><span data-asked>${escapeHtml(c.demo_ask_q)}</span><small data-hint>${escapeHtml(c.demo_ask_hint)}</small></p>
 <p class="answers" data-answers data-no="${escapeHtml(c.demo_no)}" data-yes="${escapeHtml(c.demo_yes)}"><span data-answer="no">Deny</span><span data-answer="yes">Allow</span></p>
 </div>
@@ -100,7 +101,7 @@ ${([1, 2, 3] as const).map((n) => `<li><small>${escapeHtml(c[`demo_browser_l${n}
 <p class="send"><b data-send>${escapeHtml(c.demo_browser_send)}</b></p>
 </div>
 <div class="pill asks" data-question>
-<span class="orb"></span>
+${face("asks")}
 <p>${escapeHtml(c.demo_browser_q)}</p>
 <p class="answers"><span data-answer="no">Deny</span><span data-answer="yes">Allow</span></p>
 </div>
@@ -122,11 +123,11 @@ const assist = (c: Copy) => `<div class="desk talk" aria-hidden="true">
 /** Two requests on two roads. Only one of them passes the AI. */
 const fast = (c: Copy) => `<div class="desk roads" aria-hidden="true">
 <div data-road="quick">
-<p class="pill"><span class="orb"></span><span data-words>${words(c.demo_fast_say)}</span></p>
+<p class="pill">${face("hears")}<span data-words>${words(c.demo_fast_say)}</span></p>
 <p class="road"><i data-line></i><b data-end>${escapeHtml(c.demo_fast_end)}</b></p>
 </div>
 <div data-road="slow">
-<p class="pill"><span class="orb"></span><span data-words>${words(c.demo_slow_say)}</span></p>
+<p class="pill">${face("hears")}<span data-words>${words(c.demo_slow_say)}</span></p>
 <p class="road"><i data-line></i><b class="stop" data-stop>${escapeHtml(c.demo_slow_stop)}</b><i data-line></i><b data-end>${escapeHtml(c.demo_slow_end)}</b></p>
 </div>
 </div>`;
@@ -140,11 +141,11 @@ ${pill(c.demo_write_say)}
 <p class="letter" data-letter>${words(c.demo_write_text)}</p>
 </div>
 <div class="pill asks" data-question>
-<span class="orb"></span>
+${face("asks")}
 <p>${escapeHtml(c.demo_write_q)}</p>
 <p class="answers"><span data-answer="no">Deny</span><span data-answer="yes">Allow</span></p>
 </div>
-<p class="pill sent" data-sent><span class="orb"></span><span>${escapeHtml(c.demo_write_done)}</span></p>
+<p class="pill sent" data-sent>${face("done")}<span>${escapeHtml(c.demo_write_done)}</span></p>
 </div>`;
 
 const scenes = {
