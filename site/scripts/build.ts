@@ -10,6 +10,7 @@ import type { Assets } from "../src/shell";
 import {
     guidePath,
     home,
+    isBadge,
     type Locale,
     locales,
     moved,
@@ -136,11 +137,7 @@ export const build = async (out = join(root, "build")) => {
             signal: AbortSignal.timeout(5000),
         });
         const badge = await answer.text();
-        if (
-            answer.ok &&
-            badge.startsWith("<svg") &&
-            !/<script|href=/i.test(badge)
-        )
+        if (answer.ok && isBadge(badge))
             await writeFile(join(out, "producthunt.svg"), badge);
     } catch {
         // the copy that was just laid out stays

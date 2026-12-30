@@ -11,6 +11,7 @@ import {
     further,
     guidePath,
     home,
+    isBadge,
     type Locale,
     locales,
     moved,
@@ -229,6 +230,22 @@ describe.each(listed)("%s", (address, locale) => {
             /wayland|gnome|\bkde\b/i,
         );
     });
+});
+
+test("the badge with the votes is taken as Product Hunt sends it", async () => {
+    // Product Hunt puts an XML line before the drawing: a build that asked
+    // for "<svg" first kept the copy without a number.
+    const kept = await Bun.file(
+        join(import.meta.dir, "../src/public/producthunt.svg"),
+    ).text();
+    expect(isBadge(kept)).toBe(true);
+    expect(kept).toMatch(/>\d+<\/tspan>/);
+    expect(isBadge('<svg width="250"></svg>')).toBe(true);
+    expect(isBadge("<html><body>Too many requests</body></html>")).toBe(false);
+    expect(isBadge("<svg><script>alert(1)</script></svg>")).toBe(false);
+    expect(isBadge('<svg><a href="https://example.com">x</a></svg>')).toBe(
+        false,
+    );
 });
 
 test("no two pages share a title or a description", async () => {
