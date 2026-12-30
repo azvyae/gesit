@@ -64,7 +64,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         "Waktu kamu nukar kupon, layanan ini nyimpen alamat emailmu, kupon yang kamu pakai, dan waktunya secara permanen, sama kayak buat pembelian. Kode yang kami kirim buat itu diurus kayak kode masuk. Satu email cuma bisa nukar satu kupon, jadi kalau kamu minta datamu dihapus, alamat emailmu dalam bentuk yang udah diacak tetap disimpan selamanya, bareng kupon dan waktunya.",
                         "Waktu kamu masuk, layanan ini nyimpen angka buat komputermu dan nama pendeknya seperti Linux laptop, bareng alamat emailmu dan waktunya, sampai diganti komputer lain, atau pembelian atau kuponnya dicabut. Angkanya diturunin satu arah dari ID komputermu. ID aslinya nggak pernah keluar dari komputermu, yang dikirim cuma angkanya. Kodenya berlaku sepuluh menit. Buat nahan tebakan, alamat emailmu, alamat jaringanmu, dan kode itu juga disimpan dalam bentuk yang udah diacak selama sekitar sepuluh menit, dan catatan seberapa sering kamu minta kode disimpan sampai sekitar satu hari.",
                         "Kalau layanan ini nggak nemu Gesit buat alamat email yang kamu ketik waktu masuk, layanan ini bakal nanya ke Mayar apakah alamat itu pernah bayar di sana. Hal ini juga kejadian buat email yang nggak beli apa-apa, dan buat email yang beda dari yang dipakai di Ko-fi. Cuma alamat email aja yang dikirim, kode, data komputer, dan alamat jaringanmu nggak ikut dikirim.",
-                        "Kodenya dikirim lewat email oleh Resend. Setelah itu, lisensinya dicek di komputermu sendiri dan layanan ini nggak ditanya lagi. Apa yang kamu ucapin, layarmu, dan file-mu nggak pernah dikirim ke layanan ini.",
+                        "Kodenya dikirim lewat email oleh Cloudflare, atau oleh Resend kalau Cloudflare lagi nggak bisa. Setelah itu, lisensinya dicek di komputermu sendiri dan layanan ini nggak ditanya lagi. Apa yang kamu ucapin, layarmu, dan file-mu nggak pernah dikirim ke layanan ini.",
                     ],
                 },
                 {
@@ -195,11 +195,11 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             [
                                 "Cloudflare",
                                 "Waktu kamu buka situs ini, unduh Gesit, nukar kupon, masuk, atau cek versi baru",
-                                "Nyajiin halaman dan installer, ngejalanin layanan lisensi",
+                                "Nyajiin halaman dan installer, ngejalanin layanan lisensi, ngirim kode lewat email",
                             ],
                             [
                                 "Resend",
-                                "Waktu kamu minta kode buat masuk atau nukar kupon",
+                                "Waktu kamu minta kode buat masuk atau nukar kupon, dan Cloudflare nggak bisa ngirimnya",
                                 "Ngirim kode lewat email",
                             ],
                             [
@@ -358,7 +358,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         "When you redeem a coupon, the service keeps your email address, which coupon it was and the time, permanently, as it does for a purchase. The code we mail you for it is handled like a sign-in code. Each email address can redeem one coupon, so if you ask us to delete your data, a scrambled form of the address stays for good, with the coupon and the time.",
                         "When you sign in, the service keeps a number for the computer and a short name for it, such as Linux laptop, along with your email address and the time. The number is worked out one way from the computer's own ID. That ID never leaves the computer, only the number does. It keeps that record until another computer takes its place, or the purchase or coupon is withdrawn. The sign-in code works for ten minutes. To prevent guessing, your email address, your network address and the code are also kept in scrambled form for about ten minutes, and the count of code requests is kept for up to about a day.",
                         "If the service has no record that the email address you enter to sign in has Gesit, it asks Mayar whether that address paid there. This also happens for an address that bought nothing, and for one that differs from the address used on Ko-fi. Only the email address is sent; the code, the computer and your network address are never sent to Mayar.",
-                        "The code is mailed by Resend. After that, the licence is checked on your own computer and the service is not asked again. What you say, your screen and your files never go to this service.",
+                        "The code is mailed by Cloudflare, or by Resend when Cloudflare cannot. After that, the licence is checked on your own computer and the service is not asked again. What you say, your screen and your files never go to this service.",
                     ],
                 },
                 {
@@ -489,11 +489,11 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             [
                                 "Cloudflare",
                                 "When you open this site, download Gesit, redeem a coupon, sign in or check for a new version",
-                                "Delivers pages and installers, and runs the licence service",
+                                "Delivers pages and installers, runs the licence service, and mails the code",
                             ],
                             [
                                 "Resend",
-                                "When you ask for a code to sign in or to redeem a coupon",
+                                "When you ask for a code to sign in or to redeem a coupon, and Cloudflare cannot send it",
                                 "Mails the code",
                             ],
                             [
