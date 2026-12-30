@@ -214,7 +214,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "Hugging Face",
-                                "Waktu Gesit ngunduh file bahasamu, sekali aja",
+                                "Waktu Gesit ngunduh file bahasa yang kamu centang, sekali buat tiap bahasa",
                                 "Nyimpen file buat pengenal suara",
                             ],
                             [
@@ -508,7 +508,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                             ],
                             [
                                 "Hugging Face",
-                                "When Gesit downloads the file for your language, once",
+                                "When Gesit downloads the file for a language you ticked, once for each",
                                 "Holds the files for speech recognition",
                             ],
                             [

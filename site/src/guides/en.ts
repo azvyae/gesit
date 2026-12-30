@@ -261,7 +261,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Which languages does it follow?",
-                a: "Gesit hears {languages}.",
+                a: "Gesit hears {languages}. Tick the ones spoken in your calls on the Models page. Similar languages are mixed up now and then.",
             },
             {
                 q: "Does it act on what people say?",
@@ -361,7 +361,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "It knows when you have finished talking",
                 p: [
-                    "Opening an app or a website, and words you agreed on, happen while you are still speaking. Everything else waits until you stop, and saying stop ends what it is doing.",
+                    "In English and Indonesian, opening an app or a website, and words you agreed on, happen while you are still speaking. Everything else goes to your AI and is done once you stop. Saying stop ends what it is doing.",
                     "A wake word in the settings file (`wake_word` under `[voice]`) makes it ignore talk in the room that does not start with it, and you can answer its questions with yes or no without touching anything.",
                 ],
             },
@@ -372,7 +372,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the installer for your system, open it and sign in with the email you bought Gesit with.",
-                    "Open Gesit and choose your AI on the Models page.",
+                    "Open Gesit, choose your AI on the Models page and tick the languages you speak.",
                     "Pick your microphone on the System page.",
                     "Say something small first, such as opening an app.",
                 ],
@@ -640,7 +640,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Which languages does it understand?",
-                a: "Gesit hears {languages}. A request you type can be in any language your AI understands.",
+                a: "Gesit hears {languages}. Tick yours on the Models page, and it works out each time which one you speak. A request you type can be in any language your AI understands.",
             },
         ],
         next: [
@@ -866,7 +866,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "Where Gesit makes sense",
                 p: [
-                    "Use Gesit on a system Skydive does not cover, with a model of your choice, or when the screen must not leave your computer (with a local model). Opening apps and websites happens while you are still speaking.",
+                    "Use Gesit on a system Skydive does not cover, with a model of your choice, or when the screen must not leave your computer (with a local model). In English and Indonesian, opening apps and websites happens while you are still speaking.",
                     "It asks before risky steps.",
                 ],
             },
@@ -951,7 +951,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the `.exe`, open it, and choose More info and Run anyway if Windows asks.",
-                    "Sign in with the email you bought it with, and let it download the file for your language once.",
+                    "Sign in with the email you bought it with, tick the languages you speak on the Models page, and let it download the file for each once.",
                     "On the Models page of the settings, pick the AI you already have, or one that can read images through an API.",
                     "Tell it that its name is Jarvis, set the wake word in the settings file if you want one, and say your first request.",
                 ],
@@ -1259,7 +1259,7 @@ export const en: readonly Guide[] = [
                 p: ["It is the same on both."],
                 steps: [
                     "Download the `.exe` and open it. Choose More info and Run anyway if Windows warns you.",
-                    "Sign in with the email you bought it with, and let it download the file for your language once.",
+                    "Sign in with the email you bought it with, tick the languages you speak on the Models page, and let it download the file for each once.",
                     "On the Models page of the settings, pick your AI app or an AI model that can read images.",
                     'Write `wake_word = "computer"` under `[voice]` in the settings file, which the About page names, and say it with a first request.',
                 ],
@@ -1324,7 +1324,7 @@ export const en: readonly Guide[] = [
                 steps: [
                     "Download the `.exe` and open it.",
                     "Choose More info and Run anyway if Windows does not know the maker.",
-                    "Sign in, and let it download the file for your language once. The speech recognition of Windows can be chosen instead on the Models page.",
+                    "Sign in, tick the languages you speak on the Models page, and let it download the file for each once. The speech recognition of Windows can be chosen there instead.",
                     "Pick your AI on the Models page and say what you want.",
                 ],
             },
@@ -1346,7 +1346,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Can I talk to it in my language?",
-                a: "Gesit hears {languages}. You can type a request in another language, and your AI answers it if it knows that language.",
+                a: "Gesit hears {languages}. Tick yours on the Models page. Most of them were not tried by a native speaker yet. You can type a request in any language your AI knows.",
             },
             {
                 q: "Is Gesit connected to Apple?",
@@ -1489,7 +1489,7 @@ export const en: readonly Guide[] = [
                 steps: [
                     "Download the `.exe` from this site and open it. No administrator password is needed.",
                     "Choose More info and Run anyway if Windows does not recognise the maker.",
-                    "Sign in, let it download the file for your language once, then pick your AI on the Models page.",
+                    "Sign in, then tick the languages you speak and pick your AI on the Models page. The file for each language is downloaded once.",
                     "Ask for something harmless first, such as opening the calculator.",
                 ],
             },
@@ -1860,7 +1860,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the `.exe` and open it.",
-                    "Sign in with the email you bought it with, and let it download the file for your language once.",
+                    "Sign in with the email you bought it with, tick the languages you speak on the Models page, and let it download the file for each once.",
                     "Pick your AI on the Models page of the settings.",
                     "Write a wake word in the settings file, `wake_word` under `[voice]`. Cortana works, if you miss the name.",
                     "Ask for something small, such as opening the calculator.",

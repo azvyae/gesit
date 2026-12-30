@@ -122,7 +122,7 @@ ${shot(assets, "signin", c.buy_alt, [688, 316])}
 <section class="know wrap">
 <h2>${escapeHtml(c.buy_know_h2)}</h2>
 <ul class="stack">
-${list([c.buy_know_1, c.buy_know_2, c.buy_know_3])}
+${list([c.buy_know_1, c.buy_know_2, c.buy_know_4, c.buy_know_3])}
 <li><b>${escapeHtml(c.tested_q)}</b><br>${escapeHtml(c.tested_a)}</li>
 </ul>
 <div class="aside">

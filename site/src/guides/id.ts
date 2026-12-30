@@ -150,7 +150,7 @@ export const id: readonly Guide[] = [
                 h2: "Cara mulainya",
                 p: ["Nggak ada langkah khusus buat browser."],
                 steps: [
-                    "Pasang Gesit, login, lalu pilih AI-mu di halaman Models.",
+                    "Pasang Gesit, login, lalu pilih AI-mu dan centang bahasa yang kamu pakai di halaman Models.",
                     "Buka halaman yang mau diurus di browsermu.",
                     "Minta hasilnya, misalnya isi formulir ini pakai data di file alamat.",
                     "Cek kolomnya, lalu jawab pertanyaannya sebelum formulirnya dikirim.",
@@ -262,7 +262,7 @@ export const id: readonly Guide[] = [
             },
             {
                 q: "Bisa buat rapat bahasa Indonesia?",
-                a: "Bisa. Pilih bahasa Indonesia di halaman Models.",
+                a: "Bisa. Centang bahasa Indonesia di halaman Models. Kalimat yang campur sama bahasa Inggris hasilnya masih kurang bagus.",
             },
             {
                 q: "Dia bakal ngejalanin omongan orang di rapat?",
@@ -310,7 +310,7 @@ export const id: readonly Guide[] = [
                 ],
                 steps: [
                     "Unduh installer sesuai laptopmu, buka, lalu login pakai email yang dipakai buat beli Gesit.",
-                    "Buka Gesit dan pilih AI-mu di halaman Models.",
+                    "Buka Gesit, pilih AI-mu di halaman Models, dan centang bahasa yang kamu pakai.",
                     "Di halaman System, pilih mikrofonmu.",
                     "Coba satu permintaan kecil dulu, misalnya bilang buka kalkulator.",
                 ],
@@ -319,7 +319,7 @@ export const id: readonly Guide[] = [
                 h2: "Kapan belum cocok",
                 p: [
                     "Dia bisa salah dengar dan bisa salah baca jendela yang penuh tombol. Jawabannya juga berupa teks, jadi dia nggak ngomong balik.",
-                    "Dia ngerti {languages}. Tombol dan pengaturannya dalam bahasa Inggris.",
+                    "Dia ngerti {languages}. Bahasa yang mirip, kayak Indonesia dan Melayu, kadang masih ketuker. Tombol dan pengaturannya dalam bahasa Inggris.",
                     "Gesit dibuat di dan buat Linux. Installer Windows dan Mac masih lebih jarang dicoba.",
                 ],
             },
@@ -395,7 +395,7 @@ export const id: readonly Guide[] = [
                 p: ["Siapin sekitar sepuluh menit buat pertama kali."],
                 steps: [
                     "Unduh dan pasang Gesit, lalu login.",
-                    "Pilih AI-mu di halaman Models. Modelnya harus bisa baca gambar.",
+                    "Pilih AI-mu di halaman Models dan centang bahasa yang kamu pakai. Modelnya harus bisa baca gambar.",
                     "Izinin mikrofon dan layar waktu laptopmu nanya.",
                     "Ngomong permintaan pertamamu, misalnya buka kalkulator.",
                 ],
@@ -474,7 +474,7 @@ export const id: readonly Guide[] = [
                     "Buka halaman ini di browser, tekan Tab sampai tombol unduh, lalu Enter.",
                     "Buka file yang diunduh dari folder Downloads dengan panah dan Enter.",
                     "Cari Gesit dari menu aplikasi, lalu Enter, dan login pakai email yang dipakai buat beli.",
-                    "Pilih AI-mu di halaman Models dan mikrofon di halaman System, pakai Tab dan Spasi.",
+                    "Pilih AI-mu dan bahasamu di halaman Models, dan mikrofon di halaman System, pakai Tab dan Spasi.",
                 ],
             },
             {
@@ -635,7 +635,7 @@ export const id: readonly Guide[] = [
                     "Unduh file `.exe` dari situs ini.",
                     "Buka filenya dari folder Downloads.",
                     "Kalau Windows bilang pembuatnya nggak dikenal, pilih More info lalu Run anyway.",
-                    "Buka Gesit dari menu Start, login pakai email yang dipakai buat beli, lalu pilih AI-mu di halaman Models.",
+                    "Buka Gesit dari menu Start, login pakai email yang dipakai buat beli, lalu pilih AI-mu dan centang bahasamu di halaman Models.",
                 ],
             },
             {
@@ -780,7 +780,7 @@ export const id: readonly Guide[] = [
                 ],
                 steps: [
                     "Unduh Gesit buat Windows, Mac, atau Linux, buka, lalu masuk pakai email yang kamu pakai waktu beli.",
-                    "Di halaman Models, pilih AI yang udah kamu punya atau model lokal.",
+                    "Di halaman Models, pilih AI yang udah kamu punya atau model lokal, dan centang bahasa yang kamu pakai.",
                     "Bilang mulai sekarang namamu Jarvis.",
                     'Kalau mau dia cuma dengar yang diawali Jarvis, tulis `wake_word = "jarvis"` di bagian `[voice]` file pengaturannya.',
                     "Bilang Jarvis, buka kalkulator lalu tambah 128 sama 64.",
@@ -892,7 +892,7 @@ export const id: readonly Guide[] = [
                 ],
                 steps: [
                     "Unduh Gesit, buka, lalu masuk.",
-                    "Pilih AI yang bisa baca gambar di halaman Models.",
+                    "Pilih AI yang bisa baca gambar di halaman Models, dan centang bahasa yang kamu pakai.",
                     "Tulis kata panggilannya sebagai `wake_word` di bagian `[voice]` file pengaturannya. Hindari Ok Google, soalnya HP-mu ikut nyaut.",
                     "Panggil, lalu bilang apa yang kamu mau.",
                 ],
