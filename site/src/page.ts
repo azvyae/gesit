@@ -228,7 +228,7 @@ export const renderHome = (
     const files = heroDownloads(c);
     const { price } = payments[currencyOf[locale]];
     const buy = buyPath[locale][currencyOf[locale]];
-    const asked = ([1, 10, 2, 13, 7, 12, 8, 3, 4, 5, 6, 9] as const).map(
+    const asked = ([1, 10, 2, 13, 7, 12, 14, 8, 3, 4, 5, 6, 9] as const).map(
         (n) => ({
             a: c[`faq_${n}_a`].replace("{price}", price),
             q: c[`faq_${n}_q`],
@@ -344,7 +344,7 @@ ${list([c.leave_1, c.leave_2, c.leave_3, c.leave_4, c.leave_5, c.leave_6])}
 <section class="use wrap" id="use">
 <h2>${escapeHtml(c.use_h2)}</h2>
 <ol>
-${([1, 2, 3, 4] as const)
+${([1, 2, 3, 4, 5] as const)
     .map(
         (n) => `<li>
 <h3>${escapeHtml(c[`use_${n}_t`])}</h3>

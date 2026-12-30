@@ -110,7 +110,7 @@ ${currencies
 <div>
 <h2>${escapeHtml(c.buy_next_h2)}</h2>
 <ol class="stack steps">
-${([1, 2, 3] as const).map((n) => `<li>${inline(c[`buy_next_${n}`])}</li>`).join("\n")}
+${([1, 2, 3, 4] as const).map((n) => `<li>${inline(c[`buy_next_${n}`])}</li>`).join("\n")}
 </ol>
 <p class="note">${escapeHtml(c.buy_next_note)}</p>
 <p class="actions"><a class="button" href="${home[locale]}#download">${escapeHtml(c.hero_cta_dl)}</a></p>

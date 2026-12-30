@@ -371,8 +371,10 @@ export const en: readonly Guide[] = [
                     "The first start needs a keyboard and a mouse, because you install the app, allow the microphone and choose an AI model. After that you can let Gesit start when you log in.",
                 ],
                 steps: [
-                    "Download the installer for your system, open it and sign in with the email you bought Gesit with.",
-                    "Open Gesit, choose your AI on the Models page and tick the languages you speak.",
+                    "Download the installer for your system and open it.",
+                    "On the first start, read the five lines about what Gesit does and what leaves your computer, and turn each one on.",
+                    "Sign in with the email you bought Gesit with.",
+                    "Choose your AI on the Models page and tick the languages you speak.",
                     "Pick your microphone on the System page.",
                     "Say something small first, such as opening an app.",
                 ],
@@ -951,6 +953,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the `.exe`, open it, and choose More info and Run anyway if Windows asks.",
+                    "On the first start, read the five lines about what Gesit does and what leaves your computer, and turn each one on.",
                     "Sign in with the email you bought it with, tick the languages you speak on the Models page, and let it download the file for each once.",
                     "On the Models page of the settings, pick the AI you already have, or one that can read images through an API.",
                     "Tell it that its name is Jarvis, set the wake word in the settings file if you want one, and say your first request.",
@@ -1259,6 +1262,7 @@ export const en: readonly Guide[] = [
                 p: ["It is the same on both."],
                 steps: [
                     "Download the `.exe` and open it. Choose More info and Run anyway if Windows warns you.",
+                    "On the first start, read the five lines about what Gesit does and what leaves your computer, and turn each one on.",
                     "Sign in with the email you bought it with, tick the languages you speak on the Models page, and let it download the file for each once.",
                     "On the Models page of the settings, pick your AI app or an AI model that can read images.",
                     'Write `wake_word = "computer"` under `[voice]` in the settings file, which the About page names, and say it with a first request.',
@@ -1324,6 +1328,7 @@ export const en: readonly Guide[] = [
                 steps: [
                     "Download the `.exe` and open it.",
                     "Choose More info and Run anyway if Windows does not know the maker.",
+                    "On the first start, read the five lines about what Gesit does and what leaves your computer, and turn each one on.",
                     "Sign in, tick the languages you speak on the Models page, and let it download the file for each once. The speech recognition of Windows can be chosen there instead.",
                     "Pick your AI on the Models page and say what you want.",
                 ],
@@ -1489,6 +1494,7 @@ export const en: readonly Guide[] = [
                 steps: [
                     "Download the `.exe` from this site and open it. No administrator password is needed.",
                     "Choose More info and Run anyway if Windows does not recognise the maker.",
+                    "On the first start, read the five lines about what Gesit does and what leaves your computer, and turn each one on.",
                     "Sign in, then tick the languages you speak and pick your AI on the Models page. The file for each language is downloaded once.",
                     "Ask for something harmless first, such as opening the calculator.",
                 ],
@@ -1860,6 +1866,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the `.exe` and open it.",
+                    "On the first start, read the five lines about what Gesit does and what leaves your computer, and turn each one on.",
                     "Sign in with the email you bought it with, tick the languages you speak on the Models page, and let it download the file for each once.",
                     "Pick your AI on the Models page of the settings.",
                     "Write a wake word in the settings file, `wake_word` under `[voice]`. Cortana works, if you miss the name.",

@@ -1711,15 +1711,19 @@ dt {
     counter-reset: step;
     display: grid;
     gap: var(--seam);
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     margin-top: 48px;
     overflow: hidden;
 }
 .use li {
+    grid-column: span 2;
     background: var(--surface);
     border-radius: var(--inner);
     counter-increment: step;
     padding: 26px 26px 34px;
+}
+.use li:nth-child(n + 4) {
+    grid-column: span 3;
 }
 .use li::before {
     color: var(--mint-word);
@@ -2435,6 +2439,12 @@ section.aid {
 @media (max-width: 1180px) {
     .use ol {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .use li:nth-child(n) {
+        grid-column: auto;
+    }
+    .use li:last-child {
+        grid-column: 1 / -1;
     }
 }
 @media (max-width: 1080px) {
