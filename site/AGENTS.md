@@ -80,7 +80,7 @@ In the X film (`src/quick.tsx`) every cut and every spoken line starts on a beat
 - What the privacy and data pages say must stay true of the program and of this site. Change them in the same commit as the behaviour, with `legalDate`.
 - Gesit Cloud, a paid service for quick decisions, has ended: the site never names it or its credits (a test checks).
 - No waitlist, testimonials or benchmarks. Comparisons only in guides, with sources and with what the other one does better.
-- Nothing promotes games: no wording, animation, picture or guide (a test checks). "Macro" is fine.
+- Nothing promotes games: no wording, animation, picture or guide (a test checks). The one exception is the film, where the owner asked for 2048 by name; only its own description (`vid_p`) names it. "Macro" is fine.
 - A guide that goes away gets a line in `moved`, so its address keeps working.
 - One guide per intent. Searches that want the same answer share a page; do not copy a page to catch another wording.
 - Every animation is labelled as an illustration, can be paused, and its markup is the last frame. A picture of the program itself is always a real one.

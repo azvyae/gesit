@@ -1,4 +1,4 @@
-// The browser's own player shows the film. This puts a button in the middle until it runs, and turns the subtitles on
+// The browser's own player shows the film. This shows a large button until it runs, and turns the subtitles on
 // at that moment and not earlier, because a browser fetches them as soon as they are on.
 for (const player of document.querySelectorAll("[data-film]")) {
     const video = player.querySelector("video");

@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-What the site may say about Gesit 1.0.0. The program's source is private, so these facts come from the owner and the people who build it (30 December 2026), from the program's own window and `gesit --help`, and from the licence service. What is not here is not said on the site.
+What the site may say about Gesit 1.0. The first version people can download is 1.0.1; no page names a version, the release notes do. The program's source is private, so these facts come from the owner and the people who build it (30 December 2026), from the program's own window and `gesit --help`, and from the licence service. What is not here is not said on the site.
 
 ## Platform
 
@@ -65,7 +65,7 @@ The site succeeds when a visitor can say after one page what Gesit does, what it
 
 Two uses, said side by side: an assistant for everyday jobs, and accessibility. Accessibility is a goal, not a tested claim: nobody who relies on assistive technology has tried Gesit, so every text that offers it says so and tells people to keep their current tool as the main one. Assist is a help and no treatment for anything.
 
-Gesit is never promoted for games (owner, 2026-12-17). Gesit Cloud has ended and is never named.
+Gesit is never promoted for games (owner, 2026-12-17); the demo film shows 2048 because the owner asked for it, and only the film's description says so. Gesit Cloud has ended and is never named.
 
 ## Brand Commitments
 

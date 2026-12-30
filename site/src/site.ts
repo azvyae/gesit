@@ -139,8 +139,8 @@ export const films: Record<
     Locale,
     { file: string; recorded: string; seconds: number }
 > = {
-    en: { file: "gesit-demo-en-6.mp4", recorded: "2026-12-30", seconds: 60 },
-    id: { file: "gesit-demo-id-6.mp4", recorded: "2026-12-30", seconds: 60 },
+    en: { file: "gesit-demo-en-6.mp4", recorded: "2026-12-30", seconds: 66.8 },
+    id: { file: "gesit-demo-id-6.mp4", recorded: "2026-12-30", seconds: 67.6 },
 };
 
 /** What a language shows first. */

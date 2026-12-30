@@ -2144,28 +2144,30 @@ tbody > tr:last-child > :last-child {
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
 }
 .player {
+    position: relative;
+}
+.screen {
     background: var(--surface-high);
     border-radius: var(--card);
-    display: grid;
     overflow: hidden;
     position: relative;
 }
-.player > * {
-    grid-area: 1 / 1;
-}
-.player img {
+.screen img {
     width: 100%;
 }
-.player video {
+.screen video {
     height: 100%;
     inset: 0;
     position: absolute;
     width: 100%;
 }
+/* Between the words of the first picture and the player's own controls. Where that is too narrow, under the picture. */
 .player .button {
+    bottom: calc(14.6% + 6px);
     box-shadow: var(--lift);
-    place-self: center;
-    position: relative;
+    left: 50%;
+    position: absolute;
+    translate: -50%;
 }
 .player .button[hidden] {
     display: none;
@@ -2173,7 +2175,7 @@ tbody > tr:last-child > :last-child {
 .player .line {
     fill: currentcolor;
 }
-/* One play button in the middle is enough on a phone. */
+/* One large play button is enough on a phone. */
 .player:has(.button:not([hidden]))
     video::-webkit-media-controls-overlay-play-button {
     display: none;
@@ -2555,6 +2557,13 @@ section.aid {
 }
 
 @media (max-width: 1000px) {
+    .player .button {
+        box-shadow: none;
+        margin-top: 8px;
+        position: static;
+        translate: none;
+        width: 100%;
+    }
     .hero,
     .feature,
     .memory,

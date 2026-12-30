@@ -508,7 +508,13 @@ test.each(withFilm)(
 
         const track = part.match(/<track[^>]*src="([^"]+)"[^>]*>/);
         expect(track?.[0]).toContain(`srclang="${locale}"`);
-        expect(await read(track?.[1] ?? "")).toStartWith("WEBVTT");
+        const lines = await read(track?.[1] ?? "");
+        expect(lines).toStartWith("WEBVTT");
+        const ends = [...lines.matchAll(/--> 00:(\d\d):(\d\d\.\d{3})/g)].map(
+            ([, minutes, seconds]) => Number(minutes) * 60 + Number(seconds),
+        );
+        expect(ends.length).toBeGreaterThan(5);
+        expect(Math.max(...ends)).toBeLessThan(films[locale].seconds);
     },
 );
 

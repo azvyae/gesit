@@ -18,12 +18,14 @@ export const film = (locale: Locale, assets: Assets) => {
 <p class="big">${escapeHtml(c.vid_p)}</p>
 </div>
 <div class="player" data-film>
+<div class="screen">
 <img src="${assets[`img/film-${locale}.webp`]}" width="1920" height="1080" alt="" loading="lazy">
 <video controls playsinline preload="none" width="1920" height="1080" aria-label="${escapeHtml(c.vid_h2)}">
 <source src="${address(locale)}" type="video/mp4">
 <track kind="subtitles" src="${assets[`film/film-${locale}.vtt`]}" srclang="${locale}" label="${languageName[locale]}">
 <a href="${address(locale)}">${escapeHtml(c.vid_fallback)}</a>
 </video>
+</div>
 <button type="button" class="button large" hidden>${line("play")}<span>${escapeHtml(c.vid_play)}</span></button>
 </div>
 <p class="note">${escapeHtml(c.vid_note)}</p>
@@ -35,7 +37,7 @@ export const filmData = (locale: Locale, assets: Assets) => ({
     "@type": "VideoObject",
     contentUrl: origin + address(locale),
     description: `${copy[locale].vid_p} ${copy[locale].vid_note}`,
-    duration: `PT${films[locale].seconds}S`,
+    duration: `PT${Math.round(films[locale].seconds)}S`,
     inLanguage: locale,
     name: `Gesit, ${copy[locale].vid_h2}`,
     thumbnailUrl: `${origin}${assets[`img/film-${locale}.webp`]}`,
