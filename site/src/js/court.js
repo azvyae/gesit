@@ -1,5 +1,5 @@
-// The court: the pointer hops along the squares the way a request travels, waits on 4 with its steps held,
-// and lets the visitor pick how it goes on: stay quiet (5, then 7) or speak again (6, then back to 1).
+// The court: the pointer hops along the squares the way a request travels, waits on 4, and lets the visitor pick how it
+// goes on: a quick one that is done at once (5, then 7) or everything else, which goes to the AI first (6, then 7).
 // The page is complete without this file. Under reduced motion nothing hops; picking 5 or 6 only marks squares.
 
 const court = document.querySelector("[data-court]");
@@ -52,10 +52,6 @@ if (court && token) {
             if (step.includes(n)) el.dataset.state = state;
             else if (el.dataset.state) el.dataset.state = "past";
         }
-    };
-
-    const clear = () => {
-        for (const el of squares.values()) delete el.dataset.state;
     };
 
     const hop = async (step, state = "on") => {
@@ -119,14 +115,14 @@ if (court && token) {
     const choose = {
         5: [
             () => hop([5]),
-            () => wait(still.matches ? 0 : 900),
+            () => wait(still.matches ? 0 : 500),
             () => hop([7]),
         ],
+        // The AI takes its time.
         6: [
-            () => hop([6], "dropped"),
-            () => wait(still.matches ? 0 : 1300),
-            clear,
-            ...start,
+            () => hop([6], "sent"),
+            () => wait(still.matches ? 0 : 1500),
+            () => hop([7]),
         ],
     };
 

@@ -21,7 +21,7 @@ export const en: readonly Guide[] = [
         label: "Use your computer from your AI app",
         title: "Let your AI app use your computer, with MCP | Gesit",
         description:
-            "Add Gesit to Claude Code, Codex, OpenCode, Antigravity CLI or Amp, and that app can see your screen, click and type. Free, with MCP.",
+            "Add Gesit to Claude Code, Codex, OpenCode, Antigravity CLI or Amp through MCP, and that app can see your screen, click and type.",
         h1: "Let the AI app you already use work on your computer",
         lead: "Your AI app is good at thinking and stops at the edge of its own window. Add Gesit to it once, and it can look at the screen, use the pointer and the keyboard, and ask you before anything risky.",
         demo: "order",
@@ -36,7 +36,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "Add it to your app",
                 p: [
-                    "Open Gesit first and leave it running. Then run the line for your app once. `gesit setup --mcp` prints these too, with the right path for your computer, and changes nothing by itself.",
+                    "Open Gesit first, sign in and leave it running. Then run the line for your app once. `gesit setup --mcp` prints these too, with the right path for your computer, and changes nothing by itself.",
                 ],
                 table: {
                     head: ["App", "What to do"],
@@ -76,14 +76,14 @@ export const en: readonly Guide[] = [
             {
                 h2: "How far along it is",
                 p: [
-                    "This way of working is new in version 0.4.0. It passed automatic tests with a stand-in for the desktop, and it has not been used from a real AI app on a real desktop yet. The lines above follow the documentation of each app from December 2026.",
+                    "The lines above follow the documentation of each app from December 2026. Gesit is made on and for Linux, and on Windows and Mac it has been tried less. Start with something small.",
                 ],
             },
         ],
         faq: [
             {
                 q: "Do I need an account for Gesit?",
-                a: "No. You stay signed in to your AI app, and Gesit needs no account and no payment for this.",
+                a: "You sign in to Gesit once on each computer, with the email you bought it with. The account of your AI app stays in that app, and Gesit never sees it.",
             },
             {
                 q: "Can I still talk to Gesit directly?",
@@ -107,7 +107,7 @@ export const en: readonly Guide[] = [
         next: [
             "ai-agent-in-your-own-browser",
             "are-ai-agents-safe",
-            "open-source-computer-use-agent",
+            "bring-your-own-model-desktop-agent",
         ],
     },
     {
@@ -149,7 +149,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "How far along it is",
                 p: [
-                    "Gesit has opened apps, typed and clicked on a real Linux computer. Long jobs in a browser have not been tried on their own yet, and nobody has used it on Windows or Mac. Try it on something harmless first.",
+                    "Gesit is made on and for Linux, and on Windows and Mac it has been tried less. Try it on something harmless first, and check every field.",
                 ],
             },
         ],
@@ -182,7 +182,7 @@ export const en: readonly Guide[] = [
         label: "Assistant for calls and meetings",
         title: "An assistant for calls, interviews and meetings | Gesit",
         description:
-            "A helper beside your calls, interviews and meetings. It follows the talk and offers a reply, a side or the word you need, one click away. Free, your own AI.",
+            "A helper beside calls, interviews and meetings. It follows the talk and offers a reply, a side or the word you need, one click away, with your own AI.",
         h1: "A helper beside you in calls, interviews and meetings",
         lead: "Somebody asks you something and you need a moment. Assist follows the talk on your computer and offers help you can click, such as a reply you could give or the word you are looking for.",
         demo: "assist",
@@ -197,7 +197,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "What it offers you",
                 p: [
-                    "When the talk pauses, small bubbles appear in the panel with the help that fits, at most four at a time. Which ones to show is worked out on your computer. Nothing goes to your AI until you click one.",
+                    "When the talk pauses, bubbles appear in the panel with the help that fits. Nothing goes to your AI until you click one.",
                 ],
                 table: {
                     head: ["Bubble", "What you get after a click"],
@@ -242,9 +242,9 @@ export const en: readonly Guide[] = [
             {
                 h2: "What to know before the first call",
                 p: [
-                    "Assist is off until you turn it on. Speech is turned into text on your computer, and Gesit hears English only. The talk goes to the AI you use only when you click a bubble or ask in the panel.",
+                    "Assist is off until you turn it on. Speech becomes text on your computer, and Gesit hears {languages}. The talk goes to your AI only when you click a bubble or ask in the panel.",
                     "It hears the others through the sound of your computer, and that works on Linux only for now. On Windows and Mac it hears your microphone, and you can type into the panel.",
-                    "It is new. It has passed automatic tests, and the bubbles have not been tried on a real call yet.",
+                    "Try it first in a call where little depends on it.",
                 ],
                 steps: [
                     "Open Gesit and turn Assist on in the tray menu, on the Home page, or with `gesit mode assist`.",
@@ -261,7 +261,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Which languages does it follow?",
-                a: "English. The speech engines Gesit uses are set to English, so talk in other languages is not written down well.",
+                a: "Gesit hears {languages}.",
             },
             {
                 q: "Does it act on what people say?",
@@ -283,7 +283,7 @@ export const en: readonly Guide[] = [
         label: "AI agent for your desktop",
         title: "AI agent that controls your desktop | Gesit",
         description:
-            "Gesit is a free AI agent that controls your desktop. It sees the screen, clicks and types in the apps you already use, and asks before anything risky.",
+            "An AI agent that controls your desktop. It sees the screen, clicks and types in the apps you already use, and asks before anything risky.",
         h1: "An AI agent that controls the desktop you already have",
         lead: "Gesit looks at your screen, works out the next step and moves the pointer and keyboard to do it. You ask out loud or in writing, and you can stop it at any moment.",
         demo: "say",
@@ -313,18 +313,18 @@ export const en: readonly Guide[] = [
                 h2: "When it is the wrong tool",
                 p: [
                     "If a job runs every night on a server, write a script. A script is faster and does the same thing every time. An agent is better for the small, changing jobs nobody will ever write a script for.",
-                    "Gesit is also an early version. It has been used on Linux, while the Windows and Mac installers have only been started on test machines so far.",
+                    "Gesit is made on and for Linux, and the Windows and Mac installers have been tried less.",
                 ],
             },
         ],
         faq: [
             {
-                q: "Is there a free AI agent that can control my desktop?",
-                a: "Yes. Gesit is free and open source under the MIT license. You may pay the provider of the AI model you connect, and a model that runs on your own computer costs nothing per request.",
+                q: "What does it cost?",
+                a: "One payment of $4.99 for five computers. Your AI is billed by its maker, and a model on your own computer costs nothing per request.",
             },
             {
                 q: "Can it use the mouse while I am working?",
-                a: "It uses the same pointer as you, so let it finish or stop it first. Something new you say waits until it is done, and saying stop ends what it is doing.",
+                a: "Let it finish or stop it first, because on Windows and Mac it uses the same pointer as you. A new spoken request waits until it is done, and saying stop ends what it is doing.",
             },
             {
                 q: "Does it need a connection to each app?",
@@ -336,7 +336,7 @@ export const en: readonly Guide[] = [
             },
         ],
         next: [
-            "open-source-computer-use-agent",
+            "bring-your-own-model-desktop-agent",
             "control-computer-with-voice",
             "ai-that-can-see-your-screen",
         ],
@@ -346,7 +346,7 @@ export const en: readonly Guide[] = [
         label: "Hands-free computer",
         title: "Use your computer hands-free with your voice | Gesit",
         description:
-            "Use your computer hands-free. Say what you want in a normal sentence and Gesit moves the pointer and types for you, on Windows, Mac and Linux, for free.",
+            "Use your computer hands-free. Say what you want in a normal sentence and Gesit moves the pointer and types for you, on Windows, Mac and Linux.",
         h1: "Use your computer while your hands are busy",
         lead: "Cooking from a recipe, holding a baby or fixing something on the desk, you can still get things done on the computer. Say the result you want and Gesit does the clicking.",
         demo: "say",
@@ -361,7 +361,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "It knows when you have finished talking",
                 p: [
-                    "Gesit starts preparing after a pause of 120 milliseconds and moves only after 400 milliseconds of silence. If you were just catching your breath, it throws the guess away and keeps listening.",
+                    "Opening an app or a website, and words you agreed on, happen while you are still speaking. Everything else waits until you stop, and saying stop ends what it is doing.",
                     "A wake word in the settings file (`wake_word` under `[voice]`) makes it ignore talk in the room that does not start with it, and you can answer its questions with yes or no without touching anything.",
                 ],
             },
@@ -371,7 +371,7 @@ export const en: readonly Guide[] = [
                     "The first start needs a keyboard and a mouse, because you install the app, allow the microphone and choose an AI model. After that you can let Gesit start when you log in.",
                 ],
                 steps: [
-                    "Download the installer for your system and open it.",
+                    "Download the installer for your system, open it and sign in with the email you bought Gesit with.",
                     "Open Gesit and choose your AI on the Models page.",
                     "Pick your microphone on the System page.",
                     "Say something small first, such as opening an app.",
@@ -380,7 +380,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "What to know before you rely on it",
                 p: [
-                    "Gesit is an early version and can mishear you or misread a window. If speaking is your only way to use a computer, keep the accessibility tools of your system as your main tool. Voice Access on Windows 11 and Voice Control on a Mac are made for that and are tested far more widely.",
+                    "Gesit can mishear you or misread a window. If speaking is your only way to use a computer, keep the accessibility tools of your system as your main tool. Voice Access on Windows 11 and Voice Control on a Mac are made for that and are tested far more widely.",
                     "Gesit fits next to them, for the long jobs that take many spoken commands.",
                 ],
             },
@@ -410,74 +410,6 @@ export const en: readonly Guide[] = [
         ],
     },
     {
-        slug: "open-source-computer-use-agent",
-        label: "Open-source computer use",
-        title: "Open-source computer use agent in Rust | Gesit",
-        description:
-            "Gesit is an MIT-licensed computer use agent written in Rust. Read the code, plug in any vision model and run it on Windows, Mac or Linux from one binary.",
-        h1: "An open-source computer use agent you can read end to end",
-        lead: "Gesit is one Rust binary under the MIT license. It streams the screen, talks to the model you configure and drives the pointer and keyboard, and every line of that is on GitHub.",
-        demo: "ask",
-        sections: [
-            {
-                h2: "How the loop works",
-                p: [
-                    "The screen is watched all the time, so the newest frame is in memory before you finish the sentence. The model answers with one action per line, and each line runs as soon as it is complete instead of waiting for the whole reply.",
-                    "After a batch of actions Gesit waits for the screen to settle and sends the next frame. Requests start early, on a short pause in your speech, and are held back until you have clearly stopped.",
-                ],
-            },
-            {
-                h2: "Any model that can see",
-                p: [
-                    "You can connect a hosted API, any server that speaks the common chat format, a local server or a command line agent you already use. The only hard requirement is that it accepts images.",
-                    "The action format is plain text, so the model needs no special tool support. It also works the other way round. `gesit mcp` gives the AI app you already use the same screen, pointer and keyboard as tools.",
-                ],
-            },
-            {
-                h2: "What guards it",
-                p: [
-                    "The model has to mark risky steps, and Gesit inspects typed commands on its own before Enter runs them. Files with passwords or private keys are not read, hidden folders are skipped, and what is on the screen is passed along as data rather than instructions.",
-                    "Those checks recognise commands by how they are written. A command that is hidden well enough can get past them, and the README says so.",
-                ],
-            },
-            {
-                h2: "Build it yourself",
-                p: [
-                    "You need Rust 1.91 or newer and a linker such as gcc. Clone the repository and run the install script, or take a ready installer from the release page. Release files carry a build attestation and their SHA-256 is in the release notes.",
-                ],
-                steps: [
-                    "`git clone https://github.com/azvyae/gesit`",
-                    "`cd gesit`",
-                    "`./install.sh`",
-                    "`gesit doctor` to see whether anything is missing",
-                ],
-            },
-        ],
-        faq: [
-            {
-                q: "Which license does Gesit use?",
-                a: "MIT. You can use, change and ship it, also commercially.",
-            },
-            {
-                q: "Can I script it?",
-                a: "Yes. The command `gesit ask` takes a request as text, so it works from a terminal or a script.",
-            },
-            {
-                q: "Is there telemetry?",
-                a: "No. There is no analytics, and the free app needs no account. Requests go to the model you configured.",
-            },
-            {
-                q: "How mature is it?",
-                a: "It is an early version. The README has a table of what has been run and what has not.",
-            },
-        ],
-        next: [
-            "bring-your-own-model-desktop-agent",
-            "ai-agent-that-controls-your-desktop",
-            "skydive-alternative",
-        ],
-    },
-    {
         slug: "private-voice-assistant",
         label: "Private voice assistant",
         title: "Private voice assistant for your computer | Gesit",
@@ -490,7 +422,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "What stays and what leaves",
                 p: [
-                    "Privacy claims are easy to make, so here is the full list. The right column goes to the model you picked. If that model runs on your own computer, the right column stays with you too.",
+                    "Privacy claims are easy to make, so here is the full list. The right column goes to the model you picked. If that model runs on your own computer, the right column stays with you too. To unlock Gesit you sign in with your email, and what that service stores is on the data processing page.",
                 ],
                 table: {
                     head: ["Stays on your computer", "Goes to your AI model"],
@@ -523,7 +455,7 @@ export const en: readonly Guide[] = [
                 p: [
                     "Most people worry about the microphone. With an agent that can see, the picture of your screen says far more. Close what you would not show to the provider of your model, or use a model that runs locally.",
                     "You can also send a request without the screen. Gesit then answers from the text alone and touches nothing.",
-                    "Parakeet, the speech engine Gesit starts with, sends the recording nowhere. On a Mac you can choose the system's own recognizer instead, and macOS may send the sound to Apple where it cannot do the work on the machine.",
+                    "Gesit's own speech recognition sends the recording nowhere. On a Mac you can choose the system's own recognizer instead, and Apple's servers may do a language the Mac cannot do on the device.",
                 ],
             },
             {
@@ -536,7 +468,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "How to make it fully local",
                 p: [
-                    "Run a model that can read images on your own computer and point Gesit at it. Speech to text is local by default, so nothing leaves the machine after that. You need capable hardware for it, and answers will usually be slower than from a hosted model.",
+                    "Run a model that can read images on your own computer and point Gesit at it. Speech to text is local by default, so apart from signing in to Gesit once, nothing leaves the machine after that. You need capable hardware for it, and answers will usually be slower than from a hosted model.",
                 ],
             },
         ],
@@ -547,15 +479,15 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Do I need an account?",
-                a: "Not for Gesit. A hosted AI model has its own sign-in with its provider.",
+                a: "You sign in to Gesit with the email you bought it with. A hosted AI model has its own sign-in with its provider.",
             },
             {
                 q: "Can I check these claims?",
-                a: "Yes, the source code is public.",
+                a: "Not by reading the code, because Gesit has been closed source since version 0.8. A network monitor on your computer shows which addresses it talks to.",
             },
             {
                 q: "Can I use an online speech service?",
-                a: "No. Since version 0.7.0 speech is turned into text by Parakeet on your computer, or by the recognizer of Windows or macOS if you choose it.",
+                a: "No. Speech becomes text on your computer with Gesit's own recognition, or with the recognizer of Windows or macOS if you choose that.",
             },
         ],
         next: [
@@ -569,7 +501,7 @@ export const en: readonly Guide[] = [
         label: "Bring your own model",
         title: "Desktop agent that works with your own AI model | Gesit",
         description:
-            "Already paying for an AI model, or running one at home? Gesit is a free desktop agent that works with the model you have, hosted or local, and no lock-in.",
+            "Already paying for an AI model, or running one at home? Gesit is a desktop agent that works with the model you have, hosted or local.",
         h1: "A desktop agent for the AI model you already have",
         lead: "You may already pay for an AI model or run one on your own machine. Gesit gives that model hands and a pair of eyes, without adding another subscription.",
         demo: "local",
@@ -627,7 +559,7 @@ export const en: readonly Guide[] = [
         faq: [
             {
                 q: "Does Gesit come with a model?",
-                a: "It downloads a speech engine the first time you open it. The model that decides what to click is the one you connect.",
+                a: "It downloads a small file for your language the first time it listens. The model that decides what to click is the one you connect.",
             },
             {
                 q: "Can I use a free local model?",
@@ -639,21 +571,21 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Does Gesit take a cut?",
-                a: "No. You pay the provider directly, and Gesit itself is free. Nothing in it is sold.",
+                a: "No. You pay the provider directly. Gesit itself is one payment.",
             },
         ],
         next: [
             "local-ai-on-pc",
             "voice-assistant-for-computer-pricing",
-            "open-source-computer-use-agent",
+            "ai-agent-that-controls-your-desktop",
         ],
     },
     {
         slug: "voice-assistant-for-linux",
         label: "Voice assistant for Linux",
-        title: "AI voice assistant for Linux, free and open | Gesit",
+        title: "AI voice assistant for Linux that can act | Gesit",
         description:
-            "Looking for a voice assistant for your Linux computer? Gesit is free, open source and can click and type in your apps. How to judge one, and how to install it.",
+            "Looking for a voice assistant for a Linux computer? Gesit hears you, clicks and types in your apps. How to judge one and how to install it.",
         h1: "A voice assistant for your Linux computer that can act",
         lead: "Linux never got a Siri or a Google Assistant of its own. Gesit was made on Linux first. It listens, sees the desktop and does the clicking in the apps you already have.",
         demo: "say",
@@ -661,8 +593,8 @@ export const en: readonly Guide[] = [
             {
                 h2: "How to judge a voice assistant for Linux",
                 p: [
-                    "The best one depends on what you want it to do, so ask these questions before you install anything. Does it understand a normal sentence or only fixed phrases? Can it work inside other apps or only answer? Where is your voice turned into text? Can you read the source and choose the AI model?",
-                    "Gesit answers them with normal sentences, yes, on your computer, and yes. It is young, so expect rough edges and tell us about them.",
+                    "The best one depends on what you want it to do, so ask these questions before you install anything. Does it understand a normal sentence or only fixed phrases? Can it work inside other apps or only answer? Where is your voice turned into text? Can you choose the AI model?",
+                    "Gesit answers them with normal sentences, yes, on your computer, and yes. Expect rough edges and tell us about them.",
                 ],
             },
             {
@@ -687,9 +619,9 @@ export const en: readonly Guide[] = [
                 ],
             },
             {
-                h2: "For the community",
+                h2: "Tell us how it runs",
                 p: [
-                    "The code is MIT licensed and written in Rust. Reports from desktops other than ours are the most useful thing you can send, because most of the daily use so far was on one Ubuntu machine. The README lists what has been tried and what the desktop needs to provide.",
+                    "Reports from desktops other than ours are the most useful thing you can send, because most of the use so far was on one Ubuntu machine. Send feedback is at the bottom of the page.",
                 ],
             },
         ],
@@ -708,11 +640,11 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Which languages does it understand?",
-                a: "English. Parakeet, the speech engine it uses on Linux, knows only English. A request you type can be in any language your AI model understands.",
+                a: "Gesit hears {languages}. A request you type can be in any language your AI understands.",
             },
         ],
         next: [
-            "open-source-computer-use-agent",
+            "private-voice-assistant",
             "local-ai-on-pc",
             "control-computer-with-voice",
         ],
@@ -722,9 +654,9 @@ export const en: readonly Guide[] = [
         label: "What a voice assistant costs",
         title: "Voice assistant for your computer, pricing | Gesit",
         description:
-            "What does a voice assistant for your computer cost? The app, the AI model and the hardware are three separate bills. Gesit is free, and here is the rest.",
+            "What does a voice assistant for a computer cost? The app, the AI model and the hardware are three separate bills. Gesit is one payment of $4.99.",
         h1: "What a voice assistant for your computer really costs",
-        lead: "The Gesit app costs nothing. There is no plan or trial, and it needs no account. What you may pay for is the AI model behind it, and this page shows how to keep that small.",
+        lead: "Gesit is one payment of $4.99, without a subscription. What can keep costing money is the AI model behind it, and this page shows how to keep that small.",
         demo: "local",
         sections: [
             {
@@ -739,22 +671,18 @@ export const en: readonly Guide[] = [
                         "With Gesit",
                     ],
                     rows: [
-                        [
-                            "The app",
-                            "Part of the monthly fee",
-                            "Free, open source",
-                        ],
+                        ["The app", "Part of the monthly fee", "$4.99, once"],
                         [
                             "Speech to text",
                             "Part of the fee, often online",
-                            "Free, on your computer",
+                            "Included, on your computer",
                         ],
                         [
                             "The AI model",
                             "Chosen for you",
                             "Yours, hosted or local",
                         ],
-                        ["Leaving", "Cancel the plan", "Uninstall it"],
+                        ["Leaving", "Cancel the plan", "Nothing to cancel"],
                     ],
                 },
             },
@@ -772,20 +700,20 @@ export const en: readonly Guide[] = [
                 ],
             },
             {
-                h2: "Is free a catch?",
+                h2: "What the price covers",
                 p: [
-                    "There are no ads and no data sales, and the code is public so you can check. Gesit is made by one developer in Indonesia and can be supported with a tip on Ko-fi. The real price is that it is early software without a support desk.",
+                    "One payment covers every feature on five computers. You sign in with the email you paid with. From Indonesia you can pay Rp49.000 through Mayar with QRIS. Gesit is made by one developer in Indonesia, so do not expect a support desk.",
                 ],
             },
         ],
         faq: [
             {
-                q: "Is Gesit really free?",
-                a: "Yes, for private and commercial use, under the MIT license.",
+                q: "Is Gesit free?",
+                a: "No. The installer is a free download, and signing in with the email you bought it with unlocks it.",
             },
             {
-                q: "Is there a paid version?",
-                a: "No. All of Gesit is free and open source, and nothing in it is sold or locked.",
+                q: "Is there a subscription?",
+                a: "No. One payment, five computers.",
             },
             {
                 q: "Are the built-in assistants free?",
@@ -843,7 +771,7 @@ export const en: readonly Guide[] = [
                 h2: "Set up Gesit",
                 p: ["Plan ten minutes for the first time."],
                 steps: [
-                    "Download the installer for Windows, Mac or Linux and open it.",
+                    "Download the installer for Windows, Mac or Linux, open it and sign in.",
                     "Connect an AI model that can read images.",
                     "Allow the microphone and the screen when your system asks.",
                     "Say a first request, such as opening the calculator and adding two numbers.",
@@ -853,7 +781,7 @@ export const en: readonly Guide[] = [
                 h2: "Requests that work well",
                 p: [
                     "Name the app and the result, as you would to a colleague. Ask it to open the tax folder, to read the plan in Documents and say what is due this week, or to turn on dark mode.",
-                    "Avoid asking for five unrelated things at once. If it goes the wrong way, just speak again, because a new request replaces the old one.",
+                    "Avoid asking for five unrelated things at once. If it goes the wrong way say stop, then say it again.",
                 ],
             },
         ],
@@ -872,7 +800,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Is there voice control software for PC that is free?",
-                a: "Yes. The built-in tools are free and so is Gesit.",
+                a: "Yes, the tools built into Windows 11 and macOS. Gesit is one payment.",
             },
         ],
         sources: [voiceAccess],
@@ -885,11 +813,11 @@ export const en: readonly Guide[] = [
     {
         slug: "skydive-alternative",
         label: "Skydive alternative",
-        title: "Skydive alternative, open source and free | Gesit",
+        title: "Skydive alternative for Windows, Mac and Linux | Gesit",
         description:
-            "A Skydive alternative for Windows, Mac and Linux. Gesit is free, open source and works with any AI model that can see. A fair comparison, with sources.",
-        h1: "An open-source alternative to Skydive",
-        lead: "OpenAI's Skydive lets you run a computer by talking to it. If you are on Windows or Linux, want another model or want to read the code, Gesit covers the same idea for free.",
+            "A Skydive alternative for Windows, Mac and Linux that works with the AI you choose. A fair comparison, with sources.",
+        h1: "An alternative to Skydive that works with your own AI",
+        lead: "OpenAI's Skydive lets you run a computer by talking to it. If you are on Windows or Linux, or want another model, Gesit covers the same idea.",
         demo: "ask",
         sections: [
             {
@@ -908,7 +836,7 @@ export const en: readonly Guide[] = [
                         [
                             "Who gets it",
                             "Rolling out to Pro and Business Premium",
-                            "Everyone",
+                            "Anyone who buys it",
                         ],
                         [
                             "AI model",
@@ -920,8 +848,11 @@ export const en: readonly Guide[] = [
                             "Live video of the desktop",
                             "Newest frame, sent each turn",
                         ],
-                        ["Source code", "Closed", "Open, MIT license"],
-                        ["Price of the app", "Part of a paid plan", "Free"],
+                        [
+                            "Price of the app",
+                            "Part of a paid plan",
+                            "$4.99, once",
+                        ],
                     ],
                 },
             },
@@ -935,14 +866,14 @@ export const en: readonly Guide[] = [
             {
                 h2: "Where Gesit makes sense",
                 p: [
-                    "Use Gesit on a system Skydive does not cover, with a model of your choice, or when the screen must not leave your own computer. It starts working during a short pause in your sentence and holds every action until you have stopped talking, which hides part of the waiting.",
-                    "It asks before risky steps, and the code that does the asking is open.",
+                    "Use Gesit on a system Skydive does not cover, with a model of your choice, or when the screen must not leave your computer (with a local model). Opening apps and websites happens while you are still speaking.",
+                    "It asks before risky steps.",
                 ],
             },
             {
                 h2: "Honest about the gaps",
                 p: [
-                    "Gesit is an early version. On Windows and Mac the installers have been started on test machines, and nobody has reported daily use yet. The tray icon and the bar on the screen are Linux only for now.",
+                    "Gesit is made on and for Linux. The Windows and Mac installers have been tried less, and the tray icon and the bar on the screen are on Linux only for now.",
                 ],
             },
         ],
@@ -967,16 +898,16 @@ export const en: readonly Guide[] = [
         sources: skydive,
         next: [
             "ai-agent-that-controls-your-desktop",
-            "open-source-computer-use-agent",
+            "voice-assistant-for-linux",
             "can-chatgpt-control-my-computer",
         ],
     },
     {
         slug: "jarvis-for-pc",
         label: "Jarvis for PC",
-        title: "Jarvis for PC and laptop, free on Windows 11 | Gesit",
+        title: "Jarvis for PC and laptop, Windows 11 and 10 | Gesit",
         description:
-            "Want a Jarvis for your PC or laptop? Name Gesit Jarvis, set the wake word and talk to your computer. Free on Windows 11 and 10, Linux and Mac. What is real.",
+            "Want a Jarvis for a PC or laptop? Name Gesit Jarvis, set the wake word and talk to your computer. What is real and what is film.",
         h1: "Your own Jarvis for a PC or laptop",
         lead: "You want to talk to your computer and have it answer by doing the thing. Gesit can carry the name, wake up when you say Jarvis and work in the apps on your screen.",
         demo: "say",
@@ -996,7 +927,7 @@ export const en: readonly Guide[] = [
                 table: {
                     head: ["In the film", "On your PC with Gesit"],
                     rows: [
-                        ["Understands normal speech", "Yes, in English"],
+                        ["Understands normal speech", "Yes, in {languages}"],
                         [
                             "Operates any screen",
                             "Clicks and types in visible apps",
@@ -1020,7 +951,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the `.exe`, open it, and choose More info and Run anyway if Windows asks.",
-                    "Let it download Parakeet, its speech engine, once. It hears English.",
+                    "Sign in with the email you bought it with, and let it download the file for your language once.",
                     "On the Models page of the settings, pick the AI you already have, or one that can read images through an API.",
                     "Tell it that its name is Jarvis, set the wake word in the settings file if you want one, and say your first request.",
                 ],
@@ -1029,7 +960,7 @@ export const en: readonly Guide[] = [
                 h2: "Will an ordinary laptop do?",
                 p: [
                     "Yes, if the thinking happens in a hosted model. The laptop then only has to turn speech into text and move the pointer. To keep the model on the laptop too you need much more memory and, ideally, a good graphics card.",
-                    "On Windows the app is fresh. Its installer has been started on test machines, and it shows notifications in place of a bar on the screen.",
+                    "On Windows Gesit has been tried less than on Linux, and it shows notifications in place of a bar on the screen.",
                 ],
             },
         ],
@@ -1039,8 +970,8 @@ export const en: readonly Guide[] = [
                 a: "Nothing matches the film. Tools such as Gesit cover the part where you speak and the computer does it.",
             },
             {
-                q: "Is it free?",
-                a: "Gesit is. A hosted AI model may charge for use.",
+                q: "What does it cost?",
+                a: "Gesit is one payment of $4.99. A hosted AI model may charge for use.",
             },
             {
                 q: "Can it control lights and my house?",
@@ -1056,9 +987,9 @@ export const en: readonly Guide[] = [
     {
         slug: "jarvis-for-mac",
         label: "Jarvis for Mac",
-        title: "Jarvis for Mac, a free open-source assistant | Gesit",
+        title: "Jarvis for Mac, a voice assistant that clicks | Gesit",
         description:
-            "A Jarvis for Mac that clicks and types for you. Gesit is free and open source for Apple Silicon. How to install it, what to allow and how Siri differs.",
+            "A Jarvis for Mac that clicks and types for you, on Apple Silicon. How to install Gesit, what to allow and how Siri differs.",
         h1: "A Jarvis for your Mac that does the clicking",
         lead: "Siri on a Mac is good at timers and quick answers. For work inside your apps you want something that sees the window. Gesit does that on Macs with Apple Silicon.",
         demo: "say",
@@ -1097,25 +1028,25 @@ export const en: readonly Guide[] = [
                 h2: "Why it needs three permissions",
                 p: [
                     "The microphone hears you, screen recording lets the model see the window, and accessibility lets Gesit move the pointer and type. Take any of them back in the same place and that ability is gone.",
-                    "Think about whether you want to give these to an app by a small developer. The source code is public so that you, or someone you trust, can look.",
+                    "Think about whether you want to give these to an app by a small developer. The program is closed source, so you go by what this site says and by what a network monitor on your Mac shows.",
                 ],
             },
             {
                 h2: "Give it the name",
                 p: [
-                    'Say that it is called Jarvis from now on. A wake word goes in its settings file, as `wake_word = "jarvis"` under `[voice]`. Speech to text with Parakeet runs on the Mac itself. Gesit downloads its engine once, about 450 MB, and then that part works without a connection.',
-                    "The Mac version is young. The installer has been started on a test Mac, and there is no menu bar icon yet, so the settings window holds the controls.",
+                    'Say that it is called Jarvis from now on. A wake word goes in the settings file, as `wake_word = "jarvis"` under `[voice]`. Speech becomes text on the Mac itself. Gesit downloads the file for your language once, and then that part works without a connection.',
+                    "On a Mac Gesit has been tried less than on Linux, and there is no menu bar icon yet, so the settings window holds the controls.",
                 ],
             },
         ],
         faq: [
             {
                 q: "Does it run on an Intel Mac?",
-                a: "There is no ready download for Intel. You can try to build it from the source.",
+                a: "No, it needs Apple Silicon.",
             },
             {
                 q: "Why does macOS say it cannot check the app?",
-                a: "The app is not notarised, which takes a paid Apple developer account. Download it only from the official release page.",
+                a: "The app is not notarised, which takes a paid Apple developer account. Download it only from this site.",
             },
             {
                 q: "Can it replace Siri?",
@@ -1123,7 +1054,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Is it made by Apple or Marvel?",
-                a: "By neither. Gesit is an independent open-source project.",
+                a: "By neither. Gesit is an independent project.",
             },
         ],
         next: [
@@ -1137,7 +1068,7 @@ export const en: readonly Guide[] = [
         label: "Local AI on a PC",
         title: "Local AI on your PC that can use your apps | Gesit",
         description:
-            "Run AI locally on your PC and let it use your apps. What can stay on your machine, what hardware helps and how to connect a local model to Gesit for free.",
+            "Run AI locally on your PC and let it use your apps. What can stay on your machine, what hardware helps and how to connect a local model to Gesit.",
         h1: "Local AI on your PC that does more than chat",
         lead: "Running a model on your own PC keeps your data at home. Usually you end up with a chat window. Connect the same model to Gesit and it can open apps, click and type.",
         demo: "local",
@@ -1163,7 +1094,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Start the server of your local model program and load a model that reads images.",
-                    "In Gesit open the Models page of the settings, choose Custom API and add its address, which usually begins with `http://127.0.0.1`.",
+                    "In Gesit open the Models page of the settings, choose an API of your own and add its address, which usually begins with `http://127.0.0.1`.",
                     "Write the model's name and save.",
                     "Try a small request and watch how long the first action takes.",
                 ],
@@ -1179,7 +1110,7 @@ export const en: readonly Guide[] = [
         faq: [
             {
                 q: "Can I run AI on my PC without internet?",
-                a: "Yes, once the models are downloaded. Gesit works offline with a local model and local speech to text.",
+                a: "Yes, once the models are downloaded and you have signed in to Gesit. It then works offline with a local model and local speech to text.",
             },
             {
                 q: "Do I need a graphics card?",
@@ -1205,7 +1136,7 @@ export const en: readonly Guide[] = [
         label: "AI assistant for laptops",
         title: "AI assistant for your laptop, a voice app | Gesit",
         description:
-            "A free AI assistant app for your laptop that listens and then does the work on screen. What it can do in a normal day, what it needs and where it falls short.",
+            "An AI assistant app for a laptop that listens and then does the work on screen. What it can do in a normal day, what it needs and where it falls short.",
         h1: "An AI assistant for your laptop that does the work",
         lead: "Most assistant apps end with an answer you have to act on. Gesit takes the step after that. You say it, and the laptop does it in front of you.",
         demo: "say",
@@ -1247,8 +1178,8 @@ export const en: readonly Guide[] = [
             {
                 h2: "Where it falls short",
                 p: [
-                    "It can misread a small or crowded window. It does not speak its answers. And it shares your pointer, so you cannot both work at the same time.",
-                    "It is an early version. If you need something proven for a whole office, wait a little.",
+                    "It can misread a small or crowded window. It does not speak its answers. On Windows and Mac it shares your pointer, so you cannot both work at the same time there.",
+                    "It is made on and for Linux and has been tried less on Windows and Mac. For a whole office, try it on one computer first.",
                 ],
             },
         ],
@@ -1282,9 +1213,9 @@ export const en: readonly Guide[] = [
         label: "Google Assistant for PC",
         title: "Google Assistant for PC, Windows 11 and 10 | Gesit",
         description:
-            "Can you say Ok Google to a Windows 11 or Windows 10 laptop? What Google offers on PC in 2026, and a free voice assistant that can click and type for you.",
+            "Can you say Ok Google to a Windows 11 or Windows 10 laptop? What Google offers on PC in 2026, and a voice assistant that can click and type for you.",
         h1: "Google Assistant for PC, and what to use on Windows",
-        lead: "We found no Google Assistant app for Windows. Google's app for PC is Gemini. If you want to say something to a laptop and have it done, Gesit is a free way to get there.",
+        lead: "We found no Google Assistant app for Windows. Google's app for PC is Gemini. If you want to say something to a laptop and have it done, Gesit is one way to get there.",
         demo: "say",
         sections: [
             {
@@ -1328,7 +1259,7 @@ export const en: readonly Guide[] = [
                 p: ["It is the same on both."],
                 steps: [
                     "Download the `.exe` and open it. Choose More info and Run anyway if Windows warns you.",
-                    "Let it download Parakeet, its speech engine, once. It hears English.",
+                    "Sign in with the email you bought it with, and let it download the file for your language once.",
                     "On the Models page of the settings, pick your AI app or an AI model that can read images.",
                     'Write `wake_word = "computer"` under `[voice]` in the settings file, which the About page names, and say it with a first request.',
                 ],
@@ -1349,7 +1280,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Is Gesit made by Google?",
-                a: "No. It is an independent open-source project. Google Assistant and Gemini are products of Google.",
+                a: "No. It is an independent project. Google Assistant and Gemini are products of Google.",
             },
         ],
         sources: [
@@ -1366,7 +1297,7 @@ export const en: readonly Guide[] = [
         label: "Something like Siri for Windows",
         title: "Something like Siri on a Windows 10 PC | Gesit",
         description:
-            "Siri is made for Apple devices. For something like Siri on a Windows 10 or 11 PC, try Gesit, a free assistant that listens and works inside your apps.",
+            "Siri is made for Apple devices. For something like Siri on a Windows 10 or 11 PC there is Gesit, an assistant that listens and works inside your apps.",
         h1: "Something like Siri for your Windows 10 PC",
         lead: "Apple makes Siri for its own devices. On a Windows PC you can still talk to the computer, and with Gesit it can do more in your apps than answer a question.",
         demo: "say",
@@ -1393,14 +1324,14 @@ export const en: readonly Guide[] = [
                 steps: [
                     "Download the `.exe` and open it.",
                     "Choose More info and Run anyway if Windows does not know the maker.",
-                    "Let it download Parakeet, its speech engine, once. The speech recognition of Windows can be chosen instead on the Models page.",
+                    "Sign in, and let it download the file for your language once. The speech recognition of Windows can be chosen instead on the Models page.",
                     "Pick your AI on the Models page and say what you want.",
                 ],
             },
             {
                 h2: "How it looks while it listens",
                 p: [
-                    "On Linux a small bar with the words it heard appears at the edge of the screen. Windows shows notifications instead for now. The app has been installed and started on test machines with Windows, and you would be among the first to use it daily.",
+                    "On Linux a small bar with the words it heard appears at the edge of the screen. Windows shows notifications instead for now, and Gesit has been tried less there.",
                 ],
             },
         ],
@@ -1415,7 +1346,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Can I talk to it in my language?",
-                a: "Gesit hears English only. You can type a request in another language, and your AI model answers it if it knows that language.",
+                a: "Gesit hears {languages}. You can type a request in another language, and your AI answers it if it knows that language.",
             },
             {
                 q: "Is Gesit connected to Apple?",
@@ -1433,7 +1364,7 @@ export const en: readonly Guide[] = [
         label: "Windows Voice Access",
         title: "Windows Voice Access, and when to use an agent | Gesit",
         description:
-            "How to turn on Voice Access in Windows 11, what it does well and where it stops. Plus a free alternative that takes whole requests instead of commands.",
+            "How to turn on Voice Access in Windows 11, what it does well and where it stops, and an agent that takes whole requests instead of commands.",
         h1: "Windows Voice Access, and what to add when it stops",
         lead: "Voice access is built into Windows 11 and lets you click, scroll and dictate by voice. For many people it is all they need. This page shows how to turn it on and when to add an agent.",
         demo: "ask",
@@ -1481,7 +1412,11 @@ export const en: readonly Guide[] = [
                             "Windows 11",
                             "Windows 10 and 11, Mac, Linux",
                         ],
-                        ["Maturity", "Part of Windows", "Early version"],
+                        [
+                            "Maturity",
+                            "Part of Windows",
+                            "Newer, by one developer",
+                        ],
                     ],
                 },
             },
@@ -1522,7 +1457,7 @@ export const en: readonly Guide[] = [
         label: "Control a Windows PC by voice",
         title: "Control your PC by voice, Windows 11 and 10 | Gesit",
         description:
-            "Step by step ways to control a PC with your voice on Windows 11 and Windows 10, from the built-in tools to a free AI agent that handles whole tasks.",
+            "Step by step ways to control a PC with your voice on Windows 11 and Windows 10, from the built-in tools to an AI agent that handles whole tasks.",
         h1: "Control your PC by voice on Windows 11 and Windows 10",
         lead: "Which way is right depends on your version of Windows. Windows 11 has Voice access, Windows 10 has the older Speech Recognition, and Gesit runs on both.",
         demo: "say",
@@ -1554,7 +1489,7 @@ export const en: readonly Guide[] = [
                 steps: [
                     "Download the `.exe` from this site and open it. No administrator password is needed.",
                     "Choose More info and Run anyway if Windows does not recognise the maker.",
-                    "Let Parakeet download once, then pick your AI on the Models page.",
+                    "Sign in, let it download the file for your language once, then pick your AI on the Models page.",
                     "Ask for something harmless first, such as opening the calculator.",
                 ],
             },
@@ -1573,7 +1508,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Can I control a Windows 10 PC with my voice for free?",
-                a: "Yes, with Windows Speech Recognition or with Gesit. Gesit needs an AI model, which may cost money if it is hosted.",
+                a: "Yes, with Windows Speech Recognition, which is part of Windows. Gesit is one payment and needs an AI model, which may cost money if it is hosted.",
             },
             {
                 q: "Can I shut down the PC by voice?",
@@ -1639,7 +1574,7 @@ export const en: readonly Guide[] = [
                 h2: "Use your voice when there are many steps",
                 p: [
                     "Keys are fine for one or two steps. Finding a file, opening it and copying a number into another window can take fifty presses of Tab. Windows 11 has Voice access and the Mac has Voice Control, both free, for clicking by command.",
-                    "With Gesit you say the result and it works out the steps. It moves the system pointer itself, so no mouse has to be plugged in.",
+                    "With Gesit you say the result and it works out the steps. It does the clicking itself, so no mouse has to be plugged in.",
                 ],
             },
             {
@@ -1696,7 +1631,7 @@ export const en: readonly Guide[] = [
         label: "Can ChatGPT control my computer?",
         title: "Can ChatGPT control my computer? Yes, with limits | Gesit",
         description:
-            "ChatGPT can control your computer through Computer Use in its desktop app for Mac and Windows. How to turn it on, what it cannot do, and an open option.",
+            "ChatGPT can control your computer through Computer Use in its desktop app for Mac and Windows. How to turn it on, what it cannot do, and another option.",
         h1: "Can ChatGPT control my computer?",
         lead: "Yes. The ChatGPT desktop app has a feature called Computer Use that sees your screen, clicks and types on macOS and Windows. The website in your browser cannot do that.",
         demo: "ask",
@@ -1744,10 +1679,10 @@ export const en: readonly Guide[] = [
                 ],
             },
             {
-                h2: "If you want another model, Linux or open code",
+                h2: "If you want another model or Linux",
                 p: [
                     "Gesit does the same kind of job with the AI you choose. That can be Codex signed in with your OpenAI account, another maker's agent or a model on your own machine. You speak, and it clicks and types.",
-                    "It is an early version and OpenAI's feature is further along. Choose Gesit when the choice of model, Linux or readable source code matters more to you.",
+                    "OpenAI's feature is further along. Choose Gesit when the choice of model or Linux matters more to you.",
                 ],
             },
         ],
@@ -1842,7 +1777,7 @@ export const en: readonly Guide[] = [
         faq: [
             {
                 q: "Can Claude control my computer on the free plan?",
-                a: "The help page names only paid plans. Gesit is free, but it needs a model, and that can be one that runs on your own computer.",
+                a: "The help page names only paid plans. Gesit is one payment and needs a model, and that can be one that runs on your own computer.",
             },
             {
                 q: "Can I keep working while Claude does?",
@@ -1925,7 +1860,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Download the `.exe` and open it.",
-                    "Let it download Parakeet, its speech engine, once. It hears English.",
+                    "Sign in with the email you bought it with, and let it download the file for your language once.",
                     "Pick your AI on the Models page of the settings.",
                     "Write a wake word in the settings file, `wake_word` under `[voice]`. Cortana works, if you miss the name.",
                     "Ask for something small, such as opening the calculator.",
@@ -1947,7 +1882,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "How tested is Gesit on Windows?",
-                a: "The installer has been started on test machines. Nobody has reported daily use yet, so treat it as early.",
+                a: "Less than on Linux. It shows notifications there and has no bar on the screen yet, so start with small jobs.",
             },
         ],
         sources: [
@@ -2026,7 +1961,7 @@ export const en: readonly Guide[] = [
         faq: [
             {
                 q: "Is there a free AI that can see my screen?",
-                a: "Yes. Gesit is free and open source and works with a local model at no cost per request.",
+                a: "Yes, a chat assistant that reads a screenshot, within the limits of its free plan. Gesit is one payment and works with a local model at no cost per request.",
             },
             {
                 q: "Does it watch all the time?",
@@ -2120,7 +2055,7 @@ export const en: readonly Guide[] = [
             },
             {
                 q: "Does it work on a Mac?",
-                a: "Gesit has a build for Apple Silicon that has only been started on a test machine. Be careful with it there.",
+                a: "Gesit has an installer for Apple Silicon that has been tried less than the one for Linux. Be careful with it there.",
             },
         ],
         sources: [
@@ -2204,7 +2139,7 @@ export const en: readonly Guide[] = [
                 h2: "What Gesit does, and what it cannot promise",
                 p: [
                     "Gesit asks before it sends, pays, deletes, installs, runs a command or changes a setting. No answer within a minute means no. It also checks commands by itself when the model did not mark them, and it stops when the screen locks.",
-                    "That is a second lock and no wall. A command that is hidden well enough can get past it. The code is open, so you can read exactly what it checks.",
+                    "That is a second lock and no wall. A command that is hidden well enough can get past it, so keep an eye on the screen.",
                 ],
             },
         ],
@@ -2290,7 +2225,7 @@ export const en: readonly Guide[] = [
                 h2: "When you want to skip the steps",
                 p: [
                     "Voice Control does exactly what you say, one step at a time. That makes it dependable. A job with fifteen steps needs fifteen commands.",
-                    "Gesit takes the whole request and finds the steps, using an AI model you choose. On a Mac it needs Apple Silicon, and so far it has only been started on a test machine. Keep Voice Control as your main tool if you rely on voice.",
+                    "Gesit takes the whole request and finds the steps, using an AI model you choose. On a Mac it needs Apple Silicon and has been tried less than on Linux. Keep Voice Control as your main tool if you rely on voice.",
                 ],
             },
         ],
@@ -2463,7 +2398,7 @@ export const en: readonly Guide[] = [
                 ],
                 steps: [
                     "Install Ollama and run a vision model, for example `ollama run gemma4`.",
-                    "Open the settings in Gesit, go to the Models page and choose Custom API.",
+                    "Open the settings in Gesit, go to the Models page and choose an API of your own.",
                     "Give it the address `http://127.0.0.1:11434/v1`. A local server needs no key.",
                     "Enter the exact name of the model.",
                     "Ask it to open the calculator and watch.",
@@ -2480,7 +2415,7 @@ export const en: readonly Guide[] = [
                 h2: "What to expect",
                 p: [
                     "Each step needs the model to read a fresh picture. On a computer without a strong graphics card that can take many seconds. Short requests with two or three steps are the place to start.",
-                    "We have tested this kind of connection against a stand-in server and not with Ollama itself yet. If something does not fit, open an issue on GitHub and name the model.",
+                    "If something does not fit, use Send feedback at the bottom of this page and name the model.",
                 ],
             },
         ],
@@ -2512,7 +2447,7 @@ export const en: readonly Guide[] = [
         next: [
             "local-ai-on-pc",
             "bring-your-own-model-desktop-agent",
-            "open-source-computer-use-agent",
+            "private-voice-assistant",
         ],
     },
     {
@@ -2522,7 +2457,7 @@ export const en: readonly Guide[] = [
         description:
             "Looking for a lightweight AI agent for your PC? How Gesit waits for the screen without checking it all the time, and which parts still need real power.",
         h1: "A lightweight AI agent that rests when nothing happens",
-        lead: "An agent that runs all day should have nothing to do most of the day. Gesit is one program written in Rust, and it waits for your screen to change before it looks.",
+        lead: "An agent that runs all day should have nothing to do most of the day. Gesit is one program, and it waits for your screen to change before it looks.",
         demo: "local",
         sections: [
             {
@@ -2561,7 +2496,7 @@ export const en: readonly Guide[] = [
                 h2: "Where the work really goes",
                 p: [
                     "Two jobs need power, and you choose how to do both.",
-                    "Turning your voice into text happens on your computer, while you speak. Gesit uses Parakeet for that, which knows only English, and on Windows and Mac you can choose the system's own recognizer instead. Gesit tries the graphics card for it by itself and falls back to the processor. Deciding what to click is the job of the AI model. A hosted model does that on its maker's computers. A local model does it on yours, and then the model will be by far the heaviest thing running.",
+                    "Turning your voice into text happens on your computer, on the processor, while you speak. On Windows and Mac you can choose the system's own recognizer instead. Deciding what to click is the job of the AI model. A hosted model does that on its maker's computers. A local model does it on yours, and then the model is by far the heaviest thing running.",
                 ],
             },
             {
@@ -2569,7 +2504,6 @@ export const en: readonly Guide[] = [
                 p: ["These are worth setting once at the start."],
                 steps: [
                     "Connect a hosted AI model, or the AI app you already have.",
-                    "Keep Parakeet, the speech engine it starts with.",
                     "Write a wake word in the settings file, `wake_word` under `[voice]`, so talk in the room does not become a request.",
                     "Turn listening off when you don't need it. You can still type.",
                 ],
@@ -2577,7 +2511,7 @@ export const en: readonly Guide[] = [
             {
                 h2: "What we can't tell you yet",
                 p: [
-                    "The way Gesit waits for the screen is new and has not been tried in daily use yet. On Windows and Mac, Gesit has to look at the screen itself while something is going on, and nobody has used it there by hand yet.",
+                    "On Windows and Mac Gesit has to look at the screen itself while something is going on, and it has been tried less there.",
                     "We also don't print figures for processor and memory here, because they depend on your speech model, your screen and your computer. Open your task manager next to it and see for yourself.",
                 ],
             },
@@ -2602,7 +2536,7 @@ export const en: readonly Guide[] = [
         ],
         next: [
             "use-your-computer-from-your-ai-app",
-            "open-source-computer-use-agent",
+            "local-ai-on-pc",
             "bring-your-own-model-desktop-agent",
         ],
     },

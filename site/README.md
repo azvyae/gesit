@@ -1,16 +1,16 @@
-# Gesit website
+# gesit-web
 
-The website of Gesit, an open-source desktop agent for Linux that listens, sees the screen and moves the pointer and keyboard. Served at <https://gesit.azvya.dev> (Indonesian) and <https://gesit.azvya.dev/en/> (English) by a Cloudflare Worker with static assets only.
+The website of Gesit, a voice agent for the desktop that sees the screen and works the pointer and keyboard. Served at <https://gesit.azvya.dev> (Indonesian) and <https://gesit.azvya.dev/en/> (English).
+
+Gesit itself is sold and closed source since version 0.8. The rest of this repository is the source of 0.7 and earlier, under the MIT license.
 
 ```sh
 bun install
-bun run build      # writes ./build in a few milliseconds
-bun run lint       # biome check; bun run format fixes
+bun run preview   # builds, then serves on http://localhost:4181
 bun test
-bun run preview    # build, then wrangler dev on :4181 (needs Node)
-bun run deploy     # build, then wrangler deploy (needs Node)
+bun run lint
 ```
 
-Text is in `src/copy/`, the page in `src/page.ts`, the look in `src/styles/site.css`. Read [AGENTS.md](AGENTS.md) before changing anything, [PRODUCT.md](PRODUCT.md) for what is true about Gesit and [DESIGN.md](DESIGN.md) for how it looks.
+A static site built by `scripts/build.ts` and served by a Cloudflare Worker, which also hands out the installers. How it is put together is in [AGENTS.md](AGENTS.md), what is true about Gesit in [PRODUCT.md](PRODUCT.md), and the look in [DESIGN.md](DESIGN.md).
 
-The fonts are Anybody and Atkinson Hyperlegible Next, both under the SIL Open Font License; the licences are next to them in `src/fonts/`.
+The font is Google Sans, under the SIL Open Font License; the licence is next to it in `src/fonts/`.

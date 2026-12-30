@@ -1,9 +1,11 @@
 /** The AI apps that can use Gesit: where to get each, how to connect one, and what stays with its maker. Names are plain text here; only the joke bar has logos. */
+import { demo } from "./demos";
 import { icon } from "./icons";
+import { line } from "./shapes";
 import { escapeHtml, inline } from "./shell";
-import { type Copy, further, guidePath, type Locale, repo } from "./site";
+import { type Copy, further, guidePath, type Locale } from "./site";
 
-/** Addresses of the makers' own install pages, the same ones the program offers (`../src/providers/harness.rs`). */
+/** Addresses of the makers' own install pages. */
 export const known = [
     {
         command: "claude",
@@ -49,11 +51,13 @@ const sponsors = [
 export const apps = (
     locale: Locale,
     c: Copy,
-) => `<section class="apps" id="apps">
-<div class="wrap">
-<div class="apps-head">
+) => `<section class="apps wrap" id="apps">
+<div class="feature">
+<div class="tell">
 <h2>${escapeHtml(c.apps_h2)}</h2>
 <p class="big">${inline(c.apps_p)}</p>
+</div>
+${demo("order", c)}
 </div>
 <ul class="apps-list">
 ${known
@@ -70,20 +74,19 @@ ${known
 <div class="apps-how">
 <div>
 <h3>${escapeHtml(c.apps_how_h3)}</h3>
-<ol class="steps">
+<ol class="stack steps">
 ${([1, 2, 3] as const).map((n) => `<li><b>${escapeHtml(c[`apps_${n}_t`])}</b><br>${inline(c[`apps_${n}_p`])}</li>`).join("\n")}
 </ol>
 </div>
 <div>
 <h3>${escapeHtml(c.apps_safe_h3)}</h3>
-<ul>
+<ul class="stack">
 ${([1, 2, 3] as const).map((n) => `<li>${inline(c[`apps_safe_${n}`])}</li>`).join("\n")}
 </ul>
 </div>
 </div>
-<p class="actions"><a class="plain" href="${guidePath(locale, further[locale].app)}">${escapeHtml(c.apps_link)}</a></p>
-<p class="note">${escapeHtml(c.apps_more)} <a href="${repo}#models">${escapeHtml(c.apps_more_link)}</a>.</p>
-</div>
+<p class="actions"><a class="plain" href="${guidePath(locale, further[locale].app)}">${escapeHtml(c.apps_link)}${line("arrow")}</a></p>
+<p class="note">${escapeHtml(c.apps_more)} <a href="${guidePath(locale, further[locale].models)}">${escapeHtml(c.apps_more_link)}</a>.</p>
 </section>`;
 
 /** The joke bar under the hero. src/js/joke.js lets the logos run past when they don't fit on one line. That nobody sponsors Gesit is in the terms. */

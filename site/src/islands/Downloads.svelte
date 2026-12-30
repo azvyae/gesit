@@ -34,16 +34,18 @@ onMount(() => {
     <svg class="logo" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={path} /></svg>
 {/snippet}
 
-{#if mine && file}
-    <a class="button" href={file.href}>{@render logo(mine.icon)}<span>{text.mine.replace("{os}", mine.name)}</span> <small>{file.label}</small></a>
-{:else}
-    <a class="button" href={all}>{#each systems as { icon }}{@render logo(icon)}{/each}<span>{text.any}</span></a>
-{/if}
-{#if platform === "phone"}<p class="small">{text.phone}</p>{/if}
 <Collapsible.Root bind:open>
-    <Collapsible.Trigger class="toggle">{text.other}</Collapsible.Trigger>
+    <div class="split">
+        {#if mine && file}
+            <a class="button ink large" href={file.href}>{@render logo(mine.icon)}<span>{text.mine.replace("{os}", mine.name)}</span> <small>{file.label}</small></a>
+        {:else}
+            <a class="button ink large" href={all}>{#each systems as { icon }}{@render logo(icon)}{/each}<span>{text.any}</span></a>
+        {/if}
+        <Collapsible.Trigger class="button ink large more" aria-label={text.other}><svg class="line down" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></Collapsible.Trigger>
+    </div>
+    {#if platform === "phone"}<p class="small">{text.phone}</p>{/if}
     <Collapsible.Content hiddenUntilFound>
-        <ul>
+        <ul class="stack">
             {#each systems as { files, icon, key, name } (key)}
                 <li>
                     {@render logo(icon)}<b>{name}</b>

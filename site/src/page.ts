@@ -1,7 +1,8 @@
-import { seconds } from "../video/src/script";
 import { apps, joke } from "./apps";
+import { offers } from "./buy";
 import { demo } from "./demos";
 import { icon, icons } from "./icons";
+import { face, flower, line } from "./shapes";
 import {
     type Assets,
     brand,
@@ -13,22 +14,23 @@ import {
     pointer,
     questionData,
     questions,
+    shot,
     top,
     words,
 } from "./shell";
 import {
+    buyPath,
     type Copy,
     copy,
+    currencyOf,
     further,
     guidePath,
     home,
-    kofi,
     type Locale,
-    media,
+    oldSource,
     origin,
+    payments,
     productHunt,
-    repo,
-    video,
 } from "./site";
 
 /** One square of the court. 5 and 6 become buttons once the script runs. */
@@ -41,10 +43,8 @@ const square = (
 <p>${inline(c[`how_${n}_p`])}</p>
 </li>`;
 
-/** The files of the latest release, under the names the release workflow gives them. */
+/** The files of the latest release, under the names the release uploads. `worker.ts` serves them. */
 const downloads = [
-    { files: ["gesit-windows-x64.exe"], key: "win", logo: "windows" },
-    { files: ["gesit-macos-arm64.dmg"], key: "mac", logo: "apple" },
     {
         files: [
             "gesit-linux-x64.deb",
@@ -54,9 +54,11 @@ const downloads = [
         key: "linux",
         logo: "linux",
     },
+    { files: ["gesit-windows-x64.exe"], key: "win", logo: "windows" },
+    { files: ["gesit-macos-arm64.dmg"], key: "mac", logo: "apple" },
 ] as const;
 
-const fileUrl = (file: string) => `${repo}/releases/latest/download/${file}`;
+const fileUrl = (file: string) => `/download/${file}`;
 const ending = (file: string) => `.${file.split(".").pop()}`;
 
 /** What the download button of the hero works with, in the page and in the browser. */
@@ -85,7 +87,7 @@ export type HeroDownloads = ReturnType<typeof heroDownloads>;
 const download = (
     c: Copy,
     { files, key, logo }: (typeof downloads)[number],
-) => `<article>
+) => `<article class="on-${key}">
 <h3>${icon(logo)}${escapeHtml(c[`dl_${key}_h3`])}</h3>
 <p class="req">${escapeHtml(c[`dl_${key}_req`])}</p>
 <ul class="files">
@@ -101,16 +103,15 @@ ${files
 </article>`;
 
 const readOn = (locale: Locale, slug: string, text: string) =>
-    `<p class="actions"><a class="plain" href="${guidePath(locale, slug)}">${escapeHtml(text)}</a></p>`;
+    `<p class="actions"><a class="plain" href="${guidePath(locale, slug)}">${escapeHtml(text)}${line("arrow")}</a></p>`;
 
 /** One of the five promises: what hurts, the way out, and a picture of it. */
 const feature = (
     c: Copy,
     n: 1 | 2 | 3 | 4 | 5,
-    kind: "chore" | "ask" | "local" | "browser" | "assist",
-    { extra = "", more = "" } = {},
-) => `<section class="feature f${n}" id="feature-${n}">
-<div class="wrap">
+    picture: string,
+    { block = "", extra = "", more = "" } = {},
+) => `<section class="feature f${n}${block ? ` block ${block}` : " wrap"}" id="feature-${n}">
 <div class="tell">
 <h2>${escapeHtml(c[`f${n}_h2`])}</h2>
 <p>${inline(c[`f${n}_p1`])}</p>
@@ -122,8 +123,34 @@ const feature = (
 </div>
 ${more}
 </div>
-${demo(kind, c)}
+<div class="see">
+${picture}
+</div>
 ${extra}
+</section>`;
+
+const terms = (
+    rows: readonly (readonly [string, string])[],
+) => `<dl class="stack">
+${rows.map(([term, text]) => `<div><dt>${escapeHtml(term)}</dt><dd>${inline(text)}</dd></div>`).join("\n")}
+</dl>`;
+
+/** The program as it is: its window, and the bar with the words it hears. */
+const pictures = (
+    c: Copy,
+    assets: Assets,
+) => `<section class="look block" id="look">
+<div class="look-head">
+<h2>${escapeHtml(c.look_h2)}</h2>
+<p class="big">${escapeHtml(c.look_p)}</p>
+</div>
+<div class="stage">
+<div class="window">
+${shot(assets, "app", c.look_alt, [920, 377])}
+</div>
+<div class="on-top">
+${shot(assets, "bar-hears", c.look_bar_alt, [1020, 100])}
+</div>
 </div>
 </section>`;
 
@@ -132,24 +159,31 @@ const purposes = (
     c: Copy,
 ) => `<section class="needs wrap" id="for">
 <h2>${escapeHtml(c.for_h2)}</h2>
-<dl>
-${([1, 2, 3] as const).map((n) => `<div><dt>${escapeHtml(c[`for_${n}_t`])}</dt><dd>${inline(c[`for_${n}_p`])}</dd></div>`).join("\n")}
-</dl>
+${terms([
+    [c.for_1_t, c.for_1_p],
+    [c.for_2_t, c.for_2_p],
+    [c.for_3_t, c.for_3_p],
+])}
 ${readOn(locale, further[locale].handsFree, c.for_link)}
 </section>`;
 
-const memory = (c: Copy) => `<section class="needs lined" id="memory">
-<div class="wrap">
+const memory = (
+    c: Copy,
+    assets: Assets,
+) => `<section class="memory block" id="memory">
 <h2>${escapeHtml(c.mem_h2)}</h2>
+<div class="shot">
+${shot(assets, "memory", c.mem_alt, [694, 388])}
+</div>
 <dl>
 ${([1, 2, 3] as const).map((n) => `<div><dt>${escapeHtml(c[`mem_${n}_t`])}</dt><dd>${inline(c[`mem_${n}_p`])}</dd></div>`).join("\n")}
 </dl>
-</div>
 </section>`;
 
 /** Two smaller promises side by side, each with its picture. */
-const pair = (c: Copy) => `<section class="more-to-see" id="short-and-long">
-<div class="wrap">
+const pair = (
+    c: Copy,
+) => `<section class="more-to-see wrap" id="short-and-long">
 <h2>${escapeHtml(c.pair_h2)}</h2>
 <div class="pair">
 ${(["fast", "write"] as const)
@@ -162,27 +196,28 @@ ${demo(kind, c)}
     )
     .join("\n")}
 </div>
-</div>
 </section>`;
 
-/** What Gesit costs: nothing. */
-const pricing = (c: Copy) => `<section class="pricing" id="pricing">
-<div class="wrap">
-<h2>${escapeHtml(c.pay_h2)}</h2>
-<p class="big">${inline(c.pay_p)}</p>
-<div class="plans">
+/** What Gesit costs in the money of this language. The other price is on the page where it is bought. */
+const pricing = (locale: Locale, c: Copy) => {
+    const mine = currencyOf[locale];
+    const other = mine === "idr" ? "usd" : "idr";
+    return `<section class="pricing block" id="pricing">
+${flower("behind")}
 <div>
-<h3>${escapeHtml(c.pay_free_t)}</h3>
-<p class="price">${escapeHtml(c.pay_free_price)}</p>
-<ul>
-${list([c.pay_free_1, c.pay_free_2, c.pay_free_3, c.pay_free_4])}
+<h2>${escapeHtml(c.pay_h2)}</h2>
+<p class="price">${payments[mine].price}</p>
+</div>
+<div>
+<p class="big">${inline(c.pay_p)}</p>
+<ul class="ticks">
+${list([c.pay_1, c.pay_2, c.pay_3, c.pay_4])}
 </ul>
-<p class="actions"><a class="button" href="#download">${escapeHtml(c.hero_cta_dl)}</a></p>
-</div>
-</div>
-<p class="note">${escapeHtml(c.pay_note)}</p>
+<p class="actions"><a class="button ink large" href="${buyPath[locale][mine]}">${escapeHtml(c.pay_btn)}</a>
+<a class="button quiet large" href="${buyPath[locale][other]}">${escapeHtml(c.pay_other.replace("{other}", c[`money_${other}`]))}</a></p>
 </div>
 </section>`;
+};
 
 export const renderHome = (
     locale: Locale,
@@ -191,18 +226,15 @@ export const renderHome = (
 ) => {
     const c = copy[locale];
     const files = heroDownloads(c);
-    const needs = [
-        [c.needs_1_t, c.needs_1_p],
-        [c.needs_2_t, c.needs_2_p],
-        [c.needs_3_t, c.needs_3_p],
-    ] as const;
-    const faq = ([1, 13, 7, 12, 2, 8, 3, 4, 5, 6] as const).map((n) => ({
-        a: c[`faq_${n}_a`],
-        q: c[`faq_${n}_q`],
-    }));
-    const clip = video[locale];
-    const film = `${media}/${clip.file}`;
-    const poster = assets[`img/poster-${locale}.webp`];
+    const { price } = payments[currencyOf[locale]];
+    const buy = buyPath[locale][currencyOf[locale]];
+    const asked = ([1, 10, 2, 13, 7, 12, 8, 3, 4, 5, 6, 9] as const).map(
+        (n) => ({
+            a: c[`faq_${n}_a`].replace("{price}", price),
+            q: c[`faq_${n}_q`],
+        }),
+    );
+    const faq = asked.toSpliced(4, 0, { a: c.tested_a, q: c.tested_q });
     const data = [
         {
             "@type": "SoftwareApplication",
@@ -210,21 +242,10 @@ export const renderHome = (
             author: { "@type": "Person", name: "Azvya Erstevan" },
             description: c.meta_description,
             downloadUrl: `${origin}${home[locale]}#download`,
-            license: "https://opensource.org/license/mit",
             name: "Gesit",
-            offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+            offers: offers(locale),
             operatingSystem: "Windows 10, Windows 11, macOS 13, Linux",
             url: `${origin}${home[locale]}`,
-        },
-        {
-            "@type": "VideoObject",
-            contentUrl: origin + film,
-            description: c.vid_p,
-            duration: `PT${Math.round(seconds(locale))}S`,
-            inLanguage: locale,
-            name: c.vid_h2,
-            thumbnailUrl: `${origin}${poster}`,
-            uploadDate: `${clip.uploaded}T00:00:00+07:00`,
         },
         questionData(faq),
     ];
@@ -236,79 +257,59 @@ ${head({ assets, data, description: c.meta_description, heading: c.hero_h1, loca
 <body>
 ${top(locale, c, "")}
 <main id="main">
-<section class="hero wrap">
-<div>
+<section class="hero block">
+${flower("behind")}
+<div class="say">
 <h1>${escapeHtml(c.hero_h1)}</h1>
 <p class="lead">${inline(c.hero_lead)}</p>
+<div class="ways">
 <div class="get-it" data-downloads="${escapeHtml(JSON.stringify(files))}">${writeDownloads(files)}</div>
-<p class="actions"><a class="plain" href="${repo}">${icon("github")}<span>${escapeHtml(c.hero_code)}</span></a>
-<a class="plain" href="#video">${escapeHtml(c.hero_cta_video)}</a></p>
-<p class="small">${escapeHtml(c.hero_note)}</p>
-<p class="ph"><a href="${productHunt}"><img src="/producthunt.svg" alt="${escapeHtml(c.ph_alt)}" width="250" height="54"></a></p>
+<a class="button quiet large" href="${buy}">${escapeHtml(c.hero_buy.replace("{price}", price))}</a>
 </div>
-${demo("order", c)}
+<p class="small">${escapeHtml(c.hero_note)}</p>
+</div>
+${demo("say", c)}
 </section>
 ${joke(c)}
-<section class="pain">
-<div class="wrap" data-pain>
+<section class="pain wrap" data-pain>
 <p>${words(c.pain_1)}</p>
 <p>${words(c.pain_2)}</p>
-</div>
 </section>
-<section class="film" id="video">
-<div class="wrap">
-<div class="film-head">
-<h2>${escapeHtml(c.vid_h2)}</h2>
-<p class="big">${inline(c.vid_p)}</p>
-</div>
-<div class="player" data-film data-on="${escapeHtml(c.vid_sound_on)}" data-off="${escapeHtml(c.vid_sound_off)}" data-play="${escapeHtml(c.vid_play)}" data-pause="${escapeHtml(c.vid_pause)}">
-<video controls playsinline preload="none" width="1920" height="1080" poster="${poster}">
-<source src="${film}" type="video/mp4">
-<track kind="captions" src="/captions-${locale}.vtt" srclang="${locale}" label="${locale === "id" ? "Bahasa Indonesia" : "English"}">
-<a href="${film}">${escapeHtml(c.vid_fallback)}</a>
-</video>
-</div>
-<p class="note">${escapeHtml(c.vid_note)}</p>
-</div>
-</section>
-${purposes(locale, c)}
+${pictures(c, assets)}
 <div id="features">
-${feature(c, 1, "chore")}
-${feature(c, 2, "ask", {
+${feature(c, 1, demo("chore", c))}
+${feature(c, 2, demo("ask", c), {
+    block: "sun",
     extra: `<figure class="real">
-<img src="${assets["img/bar.webp"]}" width="900" height="350" alt="${escapeHtml(c.ask_alt)}" loading="lazy">
+${shot(assets, "bar-asks", c.ask_alt, [1100, 138])}
 <figcaption>${escapeHtml(c.ask_caption)}</figcaption>
 </figure>
 <ul class="controls">
 ${list([c.ctl_1, c.ctl_2, c.ctl_3])}
 </ul>`,
 })}
-${feature(c, 3, "local")}
-${feature(c, 4, "browser", { more: readOn(locale, further[locale].browser, c.f4_link) })}
-${feature(c, 5, "assist", { more: readOn(locale, further[locale].assist, c.f5_link) })}
+${feature(c, 3, demo("local", c))}
+${feature(c, 4, demo("browser", c), { more: readOn(locale, further[locale].browser, c.f4_link) })}
+${feature(
+    c,
+    5,
+    `<div class="panel">
+${shot(assets, "assist", c.assist_alt, [440, 680])}
+</div>`,
+    {
+        block: "azure",
+        more: readOn(locale, further[locale].assist, c.f5_link),
+    },
+)}
 ${pair(c)}
-${memory(c)}
+${memory(c, assets)}
 </div>
 ${apps(locale, c)}
-${pricing(c)}
-<section class="use wrap" id="use">
-<h2>${escapeHtml(c.use_h2)}</h2>
-<ol>
-${([1, 2, 3] as const)
-    .map(
-        (n) => `<li>
-<h3>${escapeHtml(c[`use_${n}_t`])}</h3>
-<p>${inline(c[`use_${n}_p`])}</p>
-</li>`,
-    )
-    .join("\n")}
-</ol>
-<p class="big">${inline(c.use_tip)}</p>
-</section>
+${purposes(locale, c)}
 <section class="how wrap" id="how">
 <div class="how-head">
 <h2>${escapeHtml(c.how_h2)}</h2>
-<p class="said"><span class="orb" aria-hidden="true"></span><q>${words(c.how_request)}</q></p>
+<p class="said">${face("hears")}<q>${words(c.how_request)}</q></p>
 </div>
 <div class="court" data-court>
 <ol>
@@ -334,62 +335,68 @@ ${list([c.leave_1, c.leave_2, c.leave_3, c.leave_4, c.leave_5, c.leave_6])}
 </ul>
 <p>${inline(c.leave_note)}</p>
 </div>
+<div class="half licence">
+<h3>${escapeHtml(c.lic_h3)}</h3>
+<p>${escapeHtml(c.lic_p)}</p>
+</div>
 </div>
 </section>
-<section class="needs wrap" id="needs">
-<h2>${escapeHtml(c.needs_h2)}</h2>
-<dl>
-${needs.map(([term, text]) => `<div><dt>${escapeHtml(term)}</dt><dd>${inline(text)}</dd></div>`).join("\n")}
-</dl>
+<section class="use wrap" id="use">
+<h2>${escapeHtml(c.use_h2)}</h2>
+<ol>
+${([1, 2, 3, 4] as const)
+    .map(
+        (n) => `<li>
+<h3>${escapeHtml(c[`use_${n}_t`])}</h3>
+<p>${inline(c[`use_${n}_p`])}</p>
+</li>`,
+    )
+    .join("\n")}
+</ol>
+<p class="note">${inline(c.use_tip)}</p>
 </section>
-<section class="dl" id="download">
-<div class="wrap">
+${pricing(locale, c)}
+<section class="dl wrap" id="download">
+<div class="dl-head">
 <h2>${escapeHtml(c.dl_h2)}</h2>
 <p class="big">${inline(c.dl_p)}</p>
+</div>
 <div class="dl-grid">
 ${downloads.map((system) => download(c, system)).join("\n")}
 </div>
-<p class="sums">${inline(c.dl_sums)} <a class="plain" href="${repo}/releases/latest">${escapeHtml(c.dl_all)}</a></p>
-<p class="sums">${inline(c.dl_src_p)} <a class="plain" href="${repo}">${escapeHtml(c.dl_src_btn)}</a></p>
+<p class="sums">${inline(c.dl_sums)} <a href="/download/notes.txt">${escapeHtml(c.dl_all)}</a></p>
+</section>
+<section class="before wrap" id="needs">
+<div>
+<h2>${escapeHtml(c.needs_h2)}</h2>
+${terms([
+    [c.needs_1_t, c.needs_1_p],
+    [c.needs_2_t, c.needs_2_p],
+    [c.needs_3_t, c.needs_3_p],
+])}
+</div>
+<div id="status">
+<h2>${escapeHtml(c.state_h2)}</h2>
+${terms([
+    [c.state_1_t, c.state_1_p],
+    [c.state_2_t, c.state_2_p],
+    [c.state_3_t, c.state_3_p],
+])}
 </div>
 </section>
-<section class="status" id="status">
-<div class="wrap">
-<div class="status-head">
-<h2>${escapeHtml(c.status_h2)}</h2>
-<p class="big">${inline(c.status_p)}</p>
-</div>
-<div class="runs">
-<div class="ran">
-<h3>${escapeHtml(c.ran_h3)}</h3>
-<ul>
-${list([c.ran_1, c.ran_2, c.ran_3, c.ran_4, c.ran_5])}
-</ul>
-</div>
-<div class="not">
-<h3>${escapeHtml(c.not_h3)}</h3>
-<ul>
-${list([c.not_6, c.not_8, c.not_11, c.not_7, c.not_10, c.not_5, c.not_2, c.not_9, c.not_1, c.not_3, c.not_4])}
-</ul>
-</div>
-</div>
-</div>
-</section>
-<section class="faq" id="faq">
-<div class="wrap">
+<section class="faq wrap" id="faq">
 <h2>${escapeHtml(c.faq_h2)}</h2>
-<div class="answers-list">
-${questions(faq)}
-</div>
+<div class="stack">
+${questions(faq.map((one, n) => (n === faq.length - 1 ? { ...one, link: { text: c.foot_old, url: oldSource } } : one)))}
 </div>
 </section>
-<section class="get" id="open-source">
-<div class="dome">
-<h2>${escapeHtml(c.oss_h2)}</h2>
-<p class="lead">${inline(c.oss_p)}</p>
-<p class="actions"><a class="button kofi" href="${kofi}">${icon("kofi")}<span>${escapeHtml(c.oss_kofi)}</span></a>
-<a class="button" href="${repo}">${icon("github")}<span>${escapeHtml(c.oss_code)}</span></a></p>
-</div>
+<section class="end block">
+${flower("behind")}
+<h2>${escapeHtml(c.end_h2)}</h2>
+<p class="lead">${escapeHtml(c.end_p)}</p>
+<p class="actions"><a class="button ink large" href="${buy}">${escapeHtml(c.pay_btn)}</a>
+<a class="button quiet large" href="#download">${escapeHtml(c.hero_cta_dl)}</a></p>
+<p class="ph"><a href="${productHunt}"><img src="/producthunt.svg" alt="${escapeHtml(c.ph_alt)}" width="250" height="54" loading="lazy"></a></p>
 </section>
 </main>
 ${footer(locale, c)}
@@ -403,15 +410,15 @@ export const renderNotFound = (locale: Locale, assets: Assets) => {
     return `<!doctype html>
 <html lang="${locale}">
 <head>
-${head({ assets, description: c.nf_p, locale, title: `${c.nf_title} · Gesit` })}
+${head({ assets, description: c.nf_p, locale, title: `${c.nf_title} \u00b7 Gesit` })}
 </head>
 <body>
-<header class="top"><div class="float">${brand(locale)}</div></header>
+<header class="top">${brand(locale)}</header>
 <main class="lost wrap" id="main">
-<p class="lost-squares" aria-hidden="true"><span>4</span><span></span><span>4</span></p>
+<p class="lost-face" aria-hidden="true"><span>4</span>${face("asks")}<span>4</span></p>
 <h1>${escapeHtml(c.nf_title)}</h1>
 <p class="lead">${escapeHtml(c.nf_p)}</p>
-<p><a class="button" href="${home[locale]}">${escapeHtml(c.nf_link)}</a></p>
+<p><a class="button large" href="${home[locale]}">${escapeHtml(c.nf_link)}</a></p>
 </main>
 </body>
 </html>

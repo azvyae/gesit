@@ -1,11 +1,11 @@
 {
-    // Static files, and a small Worker that only answers /media/ from the R2 bucket. No secrets.
+    // Static files, and a small Worker that only answers /media/ and /download/ from the R2 bucket. No secrets.
     "$schema": "./node_modules/wrangler/config-schema.json",
     "assets": {
         "directory": "./build",
         "html_handling": "auto-trailing-slash",
         "not_found_handling": "404-page",
-        "run_worker_first": ["/media/*"]
+        "run_worker_first": ["/media/*", "/download/*"]
     },
     "compatibility_date": "2026-10-09",
     "main": "./src/worker.ts",
