@@ -1,4 +1,5 @@
 /** The page where Gesit is bought. Each language has it twice, once with each price first, so the switch works as a plain link. */
+import { film, filmData } from "./film";
 import { icon } from "./icons";
 import { face, line } from "./shapes";
 import {
@@ -88,7 +89,7 @@ export const renderBuy = (locale: Locale, shown: Currency, assets: Assets) => {
     return `<!doctype html>
 <html lang="${locale}">
 <head>
-${head({ assets, data: [data], description: c.buy_description, heading: c.buy_h1, instead: first, locale, paired, path, script: true, slug: first.slice(1), title: c.buy_title })}
+${head({ assets, data: [data, filmData(locale, assets)], description: c.buy_description, heading: c.buy_h1, instead: first, locale, paired, path, script: true, slug: first.slice(1), title: c.buy_title })}
 </head>
 <body class="buying">
 ${top(locale, c, home[locale], there)}
@@ -106,6 +107,7 @@ ${currencies
     .join("\n")}
 <p class="have"><a href="${couponPath[locale]}">${escapeHtml(c.coupon_link)}</a></p>
 </section>
+${film(locale, assets)}
 <section class="after wrap">
 <div>
 <h2>${escapeHtml(c.buy_next_h2)}</h2>

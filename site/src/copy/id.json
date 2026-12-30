@@ -385,5 +385,10 @@
     "coupon_e_no_code": "Kode ini udah nggak berlaku di sini. Minta kode baru, terus jangan ganti jaringan sampai kodenya kamu ketik.",
     "coupon_e_offline": "Layanan kami lagi nggak nyahut. Belum ada yang kepakai. Coba lagi beberapa menit lagi.",
     "coupon_e_offline_finish": "Layanan kami nggak nyahut, jadi kami nggak bisa mastiin kuponnya udah kepakai atau belum. Pencet tombolnya lagi, atau coba masuk ke Gesit pakai email ini.",
-    "coupon_e_unknown": "Ada yang salah di sisi kami. Coba lagi beberapa menit lagi."
+    "coupon_e_unknown": "Ada yang salah di sisi kami. Coba lagi beberapa menit lagi.",
+    "vid_h2": "Lihat dia kerja di desktop asli",
+    "vid_p": "Orangnya cuma ngomong. Gesit buka Unsplash, cari gambar, lalu nulis tiga ide di Google Docs.",
+    "vid_play": "Putar filmnya",
+    "vid_note": "Ini rekaman asli. Bagian nunggunya dipercepat, suaranya dibuat pakai ElevenLabs, dan di sini Gesit jalan lewat Claude Haiku.",
+    "vid_fallback": "Unduh filmnya"
 }

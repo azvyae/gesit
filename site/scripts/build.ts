@@ -34,6 +34,10 @@ const hashed = [
     ...["app", "assist", "bar-asks", "bar-hears", "memory", "signin"].flatMap(
         (name) => [`img/${name}-dark.webp`, `img/${name}-light.webp`],
     ),
+    ...locales.flatMap((locale) => [
+        `film/film-${locale}.vtt`,
+        `img/film-${locale}.webp`,
+    ]),
     "styles/site.css",
     "js/theme.js",
     "js/main.js",

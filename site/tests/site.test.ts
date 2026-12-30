@@ -12,6 +12,7 @@ import {
     copy,
     couponPath,
     currencyOf,
+    films,
     further,
     guidePath,
     home,
@@ -297,8 +298,8 @@ describe.each(pages)("%s", (address, locale) => {
             ),
         );
         for (const ref of refs) {
-            // Installers come from the bucket.
-            if (/^(https:|mailto:|\/download\/)/.test(ref)) continue;
+            // Installers and films come from the bucket.
+            if (/^(https:|mailto:|\/download\/|\/media\/)/.test(ref)) continue;
             const [path, id] = ref.split("#");
             const target = path ? await read(fileOf(path)) : html;
             expect(target.length, ref).toBeGreaterThan(0);
@@ -481,6 +482,69 @@ test("each sitemap lists every page of its own language", async () => {
         );
         for (const lang of ["id", "en", "x-default"])
             expect(xml).toContain(`hreflang="${lang}"`);
+    }
+});
+
+const withFilm = locales.flatMap((locale) =>
+    [home[locale], ...Object.values(buyPath[locale])].map(
+        (address) => [address, locale] as const,
+    ),
+);
+test.each(withFilm)(
+    "the film on %s waits for a press",
+    async (address, locale) => {
+        const html = await read(fileOf(address));
+        const part =
+            html.match(/<section class="film.+?<\/section>/s)?.[0] ?? "";
+        const player = part.match(/<video[^>]*>/)?.[0] ?? "";
+        expect(player).toContain(" controls ");
+        expect(player).toContain('preload="none"');
+        // These would be fetched with the page.
+        expect(player).not.toMatch(/poster|autoplay/);
+        expect(part).not.toMatch(/<track[^>]*\sdefault/);
+        expect(part).toMatch(/<img[^>]*loading="lazy"/);
+        expect(part).toContain(`src="/media/${films[locale].file}"`);
+        expect(part).toContain(`>${copy[locale].vid_note}</p>`);
+
+        const track = part.match(/<track[^>]*src="([^"]+)"[^>]*>/);
+        expect(track?.[0]).toContain(`srclang="${locale}"`);
+        expect(await read(track?.[1] ?? "")).toStartWith("WEBVTT");
+    },
+);
+
+test.each(withFilm)(
+    "the film on %s can be found by search",
+    async (address, locale) => {
+        const html = await read(fileOf(address));
+        const data = JSON.parse(
+            html.match(/ld\+json">(.+?)<\/script>/)?.[1] ?? "",
+        );
+        const found = data["@graph"].find(
+            (item: { "@type": string }) => item["@type"] === "VideoObject",
+        );
+        expect(found.contentUrl).toBe(`${origin}/media/${films[locale].file}`);
+        expect(found.duration).toMatch(/^PT\d+S$/);
+        expect(Number.isNaN(Date.parse(found.uploadDate))).toBe(false);
+        const picture = found.thumbnailUrl.replace(origin, "");
+        expect(await Bun.file(join(out, picture)).exists()).toBe(true);
+    },
+);
+
+test("the worker knows where the films are", async () => {
+    const bucket = {
+        get: async () => null,
+        head: async (key: string) => ({
+            httpEtag: key,
+            size: 1,
+            writeHttpMetadata() {},
+        }),
+    };
+    for (const { file } of Object.values(films)) {
+        const answer = await worker.fetch(
+            new Request(`${origin}/media/${file}`, { method: "HEAD" }),
+            { MEDIA: bucket },
+        );
+        expect(answer.headers.get("ETag")).toBe(file);
     }
 });
 

@@ -2132,6 +2132,56 @@ tbody > tr:last-child > :last-child {
     padding-top: 0;
 }
 
+/* The film. Its first picture lies under a player that is empty until somebody plays it. */
+.film {
+    display: grid;
+    gap: 32px;
+}
+.film-head {
+    align-items: end;
+    display: grid;
+    gap: 14px 64px;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+}
+.player {
+    background: var(--surface-high);
+    border-radius: var(--card);
+    display: grid;
+    overflow: hidden;
+    position: relative;
+}
+.player > * {
+    grid-area: 1 / 1;
+}
+.player img {
+    width: 100%;
+}
+.player video {
+    height: 100%;
+    inset: 0;
+    position: absolute;
+    width: 100%;
+}
+.player .button {
+    box-shadow: var(--lift);
+    place-self: center;
+    position: relative;
+}
+.player .button[hidden] {
+    display: none;
+}
+.player .line {
+    fill: currentcolor;
+}
+/* One play button in the middle is enough on a phone. */
+.player:has(.button:not([hidden]))
+    video::-webkit-media-controls-overlay-play-button {
+    display: none;
+}
+.film .note {
+    margin-top: 0;
+}
+
 /* Where Gesit is bought. */
 .opening {
     padding-block: clamp(40px, 5vw, 76px) clamp(36px, 4vw, 56px);
@@ -2516,6 +2566,7 @@ section.aid {
     .ending,
     .before,
     .after,
+    .film-head,
     .know,
     .offer,
     .redeem {

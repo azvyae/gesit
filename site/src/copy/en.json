@@ -385,5 +385,10 @@
     "coupon_e_no_code": "That code does not work here any more. Send yourself a new one, and stay on the same network until you have typed it.",
     "coupon_e_offline": "Our service did not answer, so nothing was used up. Try again in a few minutes.",
     "coupon_e_offline_finish": "Our service did not answer, so we cannot say whether the coupon was taken. Press the button again, or try signing in to Gesit with this email.",
-    "coupon_e_unknown": "Something went wrong on our side. Try again in a few minutes."
+    "coupon_e_unknown": "Something went wrong on our side. Try again in a few minutes.",
+    "vid_h2": "See it on a real desktop",
+    "vid_p": "Somebody only talks. Gesit opens Unsplash, looks for pictures, and writes three ideas in Google Docs.",
+    "vid_play": "Play the film",
+    "vid_note": "This is a real recording. The waiting is sped up, the voice was made with ElevenLabs, and Gesit worked through Claude Haiku here.",
+    "vid_fallback": "Download the film"
 }

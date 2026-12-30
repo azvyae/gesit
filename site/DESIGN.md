@@ -76,8 +76,8 @@ Only what floats has a shadow: windows, the bar, the menu, pictures of the progr
 - Content is at most 1240px wide with a gutter of 18 to 56px. Parts of the page are 84 to 148px apart.
 - The court lies on its side above 1080px and stands up below that, at most 640px wide.
 - Two columns fold to one at 1000px, where the menu folds too (1080px).
-- **Home order**: the promise with the download and the price, the joke bar, the pain in large type, the program as it is, five features, two smaller ones, what it remembers, the AI apps, what for, how it works, what stays and what leaves, how to start, the price, the download, what it needs and what to know before buying, questions, the close.
-- **Buy**: the headline, one price as large as the block allows, what to know before the button, the button, the switch, what you get; then what happens after paying, then what to know first.
+- **Home order**: the promise with the download and the price, the film, the joke bar, the pain in large type, the program as it is, five features, two smaller ones, what it remembers, the AI apps, what for, how it works, what stays and what leaves, how to start, the price, the download, what it needs and what to know before buying, questions, the close.
+- **Buy**: the headline, one price as large as the block allows, what to know before the button, the button, the switch, what you get; then the film, then what happens after paying, then what to know first.
 - **Coupon**: one mint block with the headline on the left and one card in the window's colour on the right. The card holds one step at a time. A field that is wrong and the sentence about it turn to the sun tone, there is no red.
 
 ## Components

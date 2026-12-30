@@ -76,6 +76,7 @@ Gesit is never promoted for games (owner, 2026-12-17). Gesit Cloud has ended and
 ## Evidence on Hand
 
 - Real pictures of the program in both looks, from Linux: its window, the bar while it hears and while it asks, Assist, Memory and the sign-in (`src/img/`).
+- A film in each language, a real recording on Linux with parts sped up, a voice made with ElevenLabs and Claude Haiku as the AI (owner, 30 December 2026).
 - There are no testimonials, users or stars. None may be invented.
 
 ## Product Principles

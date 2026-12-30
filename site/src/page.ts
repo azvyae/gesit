@@ -1,6 +1,7 @@
 import { apps, joke } from "./apps";
 import { offers } from "./buy";
 import { demo } from "./demos";
+import { film, filmData } from "./film";
 import { icon, icons } from "./icons";
 import { face, flower, line } from "./shapes";
 import {
@@ -247,6 +248,7 @@ export const renderHome = (
             operatingSystem: "Windows 10, Windows 11, macOS 13, Linux",
             url: `${origin}${home[locale]}`,
         },
+        filmData(locale, assets),
         questionData(faq),
     ];
     return `<!doctype html>
@@ -270,6 +272,7 @@ ${flower("behind")}
 </div>
 ${demo("say", c)}
 </section>
+${film(locale, assets)}
 ${joke(c)}
 <section class="pain wrap" data-pain>
 <p>${words(c.pain_1)}</p>

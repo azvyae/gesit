@@ -131,6 +131,18 @@ export const payments: Record<
     },
 };
 
+/**
+ * The demo film of each language, in the R2 bucket. Browsers keep a film for a year, so a new one gets a new name. Its
+ * first picture is `img/film-<language>.webp` and its subtitles are `film/film-<language>.vtt`.
+ */
+export const films: Record<
+    Locale,
+    { file: string; recorded: string; seconds: number }
+> = {
+    en: { file: "gesit-demo-en-6.mp4", recorded: "2026-12-30", seconds: 60 },
+    id: { file: "gesit-demo-id-6.mp4", recorded: "2026-12-30", seconds: 60 },
+};
+
 /** What a language shows first. */
 export const currencyOf: Record<Locale, Currency> = { en: "usd", id: "idr" };
 
