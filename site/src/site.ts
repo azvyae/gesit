@@ -10,6 +10,18 @@ export const productHunt = "https://www.producthunt.com/posts/gesit";
 export const productHuntBadge =
     "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1365343&theme=dark";
 
+/**
+ * Whether what Product Hunt answered is the badge and may be served from
+ * here: a drawing, with or without the XML line before it, that runs no
+ * script and links nowhere.
+ */
+export function isBadge(answer: string): boolean {
+    return (
+        /^\s*(<\?xml[^>]*\?>\s*)?<svg[\s>]/.test(answer) &&
+        !/<script|href=/i.test(answer)
+    );
+}
+
 /** The feedback form on PingPolls. */
 export const feedbackForm = "XyREJ9";
 
