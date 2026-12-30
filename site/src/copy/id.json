@@ -288,7 +288,7 @@
     "use_4_t": "Minta",
     "use_4_p": "Mulai dari yang kecil, misalnya minta buka kalkulator lalu tambah dua angka.",
     "lic_h3": "Yang diketahui layanan lisensi",
-    "lic_p": "Alamat emailmu, kode enam digit, angka acak buat komputermu, dan nama pendeknya, misalnya Linux laptop. Dia juga tahu nomor dan waktu pembayaranmu. Apa yang kamu bilang dan apa yang ada di layarmu nggak pernah dikirim ke sana.",
+    "lic_p": "Alamat emailmu, kode enam digit, angka yang diturunin dari ID komputermu, dan nama pendek komputernya, misalnya Linux laptop. ID aslinya nggak pernah keluar dari komputermu dan nggak bisa ditebak balik dari angka itu. Dia juga tahu nomor dan waktu pembayaranmu. Apa yang kamu bilang dan apa yang ada di layarmu nggak pernah dikirim ke sana.",
     "state_h2": "Yang perlu kamu tahu sebelum beli",
     "state_1_t": "Utama di Linux",
     "state_1_p": "Gesit dibuat di Linux dan buat Linux, dan dipakai di sana.",

@@ -61,9 +61,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "Yang disimpan layanan lisensi",
                     p: [
                         "Waktu kamu beli Gesit, toko (Mayar atau Ko-fi) yang ngurus pembayarannya. Dari situ, layanan lisensi Gesit nyimpen secara permanen alamat email yang kamu pakai buat bayar, nomor pembayarannya, dan waktu data itu disimpan.",
-                        "Waktu kamu masuk, layanan ini nyimpen angka acak buat komputermu dan nama pendeknya seperti Linux laptop, bareng alamat emailmu dan waktunya, sampai diganti komputer lain atau pembeliannya dicabut. Kodenya berlaku sepuluh menit. Buat nahan tebakan, alamat emailmu, alamat jaringanmu, dan kode itu juga disimpan dalam bentuk yang udah diacak selama sekitar sepuluh menit, dan catatan seberapa sering kamu minta kode disimpan sampai sekitar satu hari.",
+                        "Waktu kamu masuk, layanan ini nyimpen angka buat komputermu dan nama pendeknya seperti Linux laptop, bareng alamat emailmu dan waktunya, sampai diganti komputer lain atau pembeliannya dicabut. Angkanya diturunin satu arah dari ID komputermu. ID aslinya nggak pernah keluar dari komputermu, yang dikirim cuma angkanya. Kodenya berlaku sepuluh menit. Buat nahan tebakan, alamat emailmu, alamat jaringanmu, dan kode itu juga disimpan dalam bentuk yang udah diacak selama sekitar sepuluh menit, dan catatan seberapa sering kamu minta kode disimpan sampai sekitar satu hari.",
                         "Kalau layanan ini nggak nemu data pembelian buat alamat email yang kamu ketik waktu masuk, layanan ini bakal nanya ke Mayar apakah alamat itu pernah bayar di sana. Hal ini juga kejadian buat email yang nggak beli apa-apa, dan buat email yang beda dari yang dipakai di Ko-fi. Cuma alamat email aja yang dikirim, kode, data komputer, dan alamat jaringanmu nggak ikut dikirim.",
-                        "Kodenya dikirim lewat email oleh Resend. Setelah itu, lisensinya dicek di komputermu sendiri. Apa yang kamu ucapin, layarmu, dan file-mu nggak pernah dikirim ke layanan ini.",
+                        "Kodenya dikirim lewat email oleh Resend. Setelah itu, lisensinya dicek di komputermu sendiri dan layanan ini nggak ditanya lagi. Apa yang kamu ucapin, layarmu, dan file-mu nggak pernah dikirim ke layanan ini.",
                     ],
                 },
                 {
@@ -162,7 +162,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Di file pengaturan sampai kamu hapus",
                             ],
                             [
-                                "Alamat email, kode masuk, angka acak dan nama pendek komputer, nomor dan waktu pembayaran",
+                                "Alamat email, kode masuk, angka dan nama pendek komputer, nomor dan waktu pembayaran",
                                 "Layanan lisensi Gesit",
                                 "Ngebuka Gesit di komputer-komputermu",
                                 "Alamat email dan data pembayaran disimpan permanen, data komputer sampai diganti komputer lain atau pembeliannya dicabut, kode berlaku sepuluh menit.",
@@ -347,9 +347,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "What the licence service stores",
                     p: [
                         "When you buy Gesit, Mayar or Ko-fi handles the payment. From that payment, the licence service keeps the email address you paid with, the payment number and the time it was stored, permanently.",
-                        "When you sign in, the service keeps a random number for the computer and a short name for it, such as Linux laptop, along with your email address and the time. It keeps that record until another computer takes its place or the purchase is withdrawn. The sign-in code works for ten minutes. To prevent guessing, your email address, your network address and the code are also kept in scrambled form for about ten minutes, and the count of code requests is kept for up to about a day.",
+                        "When you sign in, the service keeps a number for the computer and a short name for it, such as Linux laptop, along with your email address and the time. The number is worked out one way from the computer's own ID. That ID never leaves the computer, only the number does. It keeps that record until another computer takes its place or the purchase is withdrawn. The sign-in code works for ten minutes. To prevent guessing, your email address, your network address and the code are also kept in scrambled form for about ten minutes, and the count of code requests is kept for up to about a day.",
                         "If the service has no record of a purchase for the email address you enter to sign in, it asks Mayar whether that address paid there. This also happens for an address that bought nothing, and for one that differs from the address used on Ko-fi. Only the email address is sent; the code, the computer and your network address are never sent to Mayar.",
-                        "The code is mailed by Resend. The licence is then checked on your own computer. What you say, your screen and your files never go to this service.",
+                        "The code is mailed by Resend. After that, the licence is checked on your own computer and the service is not asked again. What you say, your screen and your files never go to this service.",
                     ],
                 },
                 {
@@ -448,7 +448,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "In the settings files until you delete them",
                             ],
                             [
-                                "Email address, sign-in code, random number and short name of the computer, payment number and time of payment",
+                                "Email address, sign-in code, number and short name of the computer, payment number and time of payment",
                                 "The licence service of Gesit",
                                 "Unlocking Gesit on your computers",
                                 "Email address and payment permanently. Computer record until another takes its place or the purchase is withdrawn. Code for ten minutes.",

@@ -54,7 +54,7 @@ The site succeeds when a visitor can say after one page what Gesit does, what it
 ## What leaves the computer
 
 - To the user's AI: the text of a request, a picture of the screen, what Gesit remembers that fits, the memory notes of the AI app when Gesit reads them, installed applications, folder names in the home folder, text files a request needs. With Assist, the recent talk on a click.
-- To the licence service (`api.gesit.azvya.dev`, on Cloudflare): the email, the payment's number and time, the code, a random number and a short name of each computer such as "Linux laptop", and scrambled forms of the email and network address against guessing. It is **more than** an email, a code and a number, so never write "nothing else". Resend mails the code. For an address with no known purchase it asks Mayar whether that address paid, also when it bought nothing.
+- To the licence service (`api.gesit.azvya.dev`, on Cloudflare): the email, the payment's number and time, the code, a number and a short name of each computer such as "Linux laptop" (the number is a one-way hash of the computer's own ID; the ID never leaves the computer, the number does), and scrambled forms of the email and network address against guessing. It is **more than** an email, a code and a number, so never write "nothing else". Resend mails the code. For an address with no known purchase it asks Mayar whether that address paid, also when it bought nothing. After signing in, the licence is checked on the computer and nothing calls home.
 - For updates, only when asked: this site for Gesit, the npm registry and Google for the AI apps.
 
 ## Positioning

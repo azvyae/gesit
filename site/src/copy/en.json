@@ -288,7 +288,7 @@
     "use_4_t": "Ask",
     "use_4_p": "Start small, such as opening the calculator and adding two numbers.",
     "lic_h3": "What the licence service learns",
-    "lic_p": "Your email address, the six-digit code, a random number for your computer and a short name for it, such as Linux laptop. It also knows the number and the time of your payment. What you say and what is on your screen never go there.",
+    "lic_p": "Your email address, the six-digit code, a number worked out from your computer's own ID and a short name for the computer, such as Linux laptop. The ID itself never leaves your computer and cannot be read back from that number. The service also knows your payment's own number and its time. What you say and what is on your screen never go there.",
     "state_h2": "What to know before you buy",
     "state_1_t": "Linux first",
     "state_1_p": "Gesit is made on and for Linux and is used there.",
