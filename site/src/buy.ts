@@ -16,6 +16,7 @@ import {
     type Copy,
     type Currency,
     copy,
+    couponPath,
     currencyOf,
     email,
     home,
@@ -103,6 +104,7 @@ ${currencies
     .toSorted((one) => (one === shown ? -1 : 1))
     .map((currency) => offer(locale, c, currency, shown))
     .join("\n")}
+<p class="have"><a href="${couponPath[locale]}">${escapeHtml(c.coupon_link)}</a></p>
 </section>
 <section class="after wrap">
 <div>

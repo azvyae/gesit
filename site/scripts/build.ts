@@ -2,6 +2,7 @@
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { currencies, renderBuy } from "../src/buy";
+import { renderCoupon } from "../src/coupon";
 import { renderGuide } from "../src/guide";
 import { guides } from "../src/guides";
 import { legalKeys, legalPath } from "../src/legal";
@@ -10,6 +11,7 @@ import { type HeroDownloads, renderHome, renderNotFound } from "../src/page";
 import type { Assets } from "../src/shell";
 import {
     buyPath,
+    couponPath,
     currencyOf,
     guidePath,
     home,
@@ -19,6 +21,7 @@ import {
     moved,
     origin,
     productHuntBadge,
+    service,
 } from "../src/site";
 import { svelte, writer } from "./svelte";
 
@@ -69,7 +72,7 @@ const headers = `/*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'none'; script-src 'self' https://pingpolls.com; frame-src https://pingpolls.com; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://pingpolls.com; connect-src ${service}; frame-src https://pingpolls.com; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), geolocation=(), microphone=(self "https://pingpolls.com"), payment=()
 
@@ -145,6 +148,10 @@ export const build = async (out = join(root, "build")) => {
             writeDownloads,
         );
         pages[`${folder}404.html`] = renderNotFound(locale, assets);
+        pages[`${couponPath[locale].slice(1)}.html`] = renderCoupon(
+            locale,
+            assets,
+        );
         for (const currency of currencies)
             pages[`${buyPath[locale][currency].slice(1)}.html`] = renderBuy(
                 locale,

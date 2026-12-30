@@ -1,6 +1,6 @@
 # gesit-web · AGENTS.md
 
-The public website of Gesit at gesit.azvya.dev: a home page per language, a page where Gesit is bought, guide pages that exist in one language each, and privacy, data processing and terms pages in both. No accounts, cookies, analytics or database. Gesit is sold, once, and is closed source since 0.8. What is true about Gesit is in `PRODUCT.md`, the look in `DESIGN.md`. The rest of this repository, one folder up, is the source of 0.7 and earlier and stays as history: **nothing of the program's newer source ever enters this repository.**
+The public website of Gesit at gesit.azvya.dev: a home page per language, a page where Gesit is bought, one where a coupon is redeemed, guide pages that exist in one language each, and privacy, data processing and terms pages in both. No accounts, cookies, analytics or database. Gesit is sold, once, and is closed source since 0.8. What is true about Gesit is in `PRODUCT.md`, the look in `DESIGN.md`. The rest of this repository, one folder up, is the source of 0.7 and earlier and stays as history: **nothing of the program's newer source ever enters this repository.**
 
 ## Commands
 
@@ -18,6 +18,8 @@ The public website of Gesit at gesit.azvya.dev: a home page per language, a page
 | `src/shell.ts`                      | What pages share: head, menu, footer, structured data                                                                                                                                        |
 | `src/page.ts`, `src/guide.ts`       | The home and 404 pages; the guide page                                                                                                                                                       |
 | `src/buy.ts`, `src/js/buy.js`       | The buy page. Each language has it twice, once per currency, so the switch is a plain link; the script changes the price in place                                                            |
+| `src/coupon.ts`, `src/js/coupon.js` | The coupon page (`/coupon`, `/kupon`): two forms and two ends in the markup, one shown at a time. `src/js/redeem.js` is the part without a page, which the tests run                         |
+| `tests/stand-in.ts`                 | Stands in for the licence service: `bun tests/stand-in.ts`, then `GESIT_SERVICE=http://localhost:4183 bun run preview`. Its head lists the coupons and emails that get each answer           |
 | `src/shapes.ts`                     | The program's flower, its face in three moods, and the small line signs                                                                                                                      |
 | `src/js/theme.js`, `src/js/look.js` | Light or dark: the first runs before the page is drawn and is a file of its own, the second is the button                                                                                    |
 | `src/demos.ts`, `src/js/demos.js`   | The nine drawn animations: markup of the last frame, and the GSAP timelines that play it                                                                                                     |
@@ -63,6 +65,7 @@ In the X film (`src/quick.tsx`) every cut and every spoken line starts on a beat
 - **Facts come from the owner**, since the program's source is private, and are kept in `PRODUCT.md`: update it and the copy together. The download file names in `src/page.ts` must be ones `src/worker.ts` serves (a test compares them).
 - The systems are Windows, Mac and Linux. Never write the name of a desktop environment or display system on the site (a test checks).
 - What is asked of a visitor is one payment, on `/buy` or `/beli`. Nothing asks for a donation, and no page calls Gesit free or open source (a test checks). The source of 0.7 and earlier may be linked, as history. The download is free and signing in unlocks it: say both together.
+- Coupons are not advertised: one quiet line on each buy page leads to `/coupon` or `/kupon`, which stay out of search, and no page says where coupons are found, how many there are or how many are left (tests check). The page has a sentence for every answer of the licence service, for silence too, and never guesses whether a coupon was taken.
 - The buy page says, before the button, that a purchase is final and what to check first. It never promises how fast a payment arrives.
 - Say "made on and for Linux, tried less on Windows and Mac". Never that Windows or Mac is verified.
 - What the privacy and data pages say must stay true of the program and of this site. Change them in the same commit as the behaviour, with `legalDate`.
@@ -73,7 +76,7 @@ In the X film (`src/quick.tsx`) every cut and every spoken line starts on a beat
 - One guide per intent. Searches that want the same answer share a page; do not copy a page to catch another wording.
 - Every animation is labelled as an illustration, can be paused, and its markup is the last frame. A picture of the program itself is always a real one.
 - Both looks are finished before a page is: colours only as the variables of `site.css`, in the stylesheet, never in a script.
-- The Content-Security-Policy allows same-origin files, plus PingPolls' script and frame for the feedback form: no inline script, style or style attribute, nothing from a CDN. JSON-LD is data and is allowed.
+- The Content-Security-Policy allows same-origin files, plus PingPolls' script and frame for the feedback form, plus requests to the licence service (`service` in `src/site.ts`) for the coupon page: no inline script, style or style attribute, nothing from a CDN. JSON-LD is data and is allowed.
 - The font is subset to basic Latin and a few signs. A new character needs a new subset (`fonttools subset`, the list is in `DESIGN.md`).
 - Nothing moves under `prefers-reduced-motion`, and everything reads without JavaScript.
 - Biome: 4 spaces, double quotes. No suppression comments.

@@ -61,8 +61,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "Yang disimpan layanan lisensi",
                     p: [
                         "Waktu kamu beli Gesit, toko (Mayar atau Ko-fi) yang ngurus pembayarannya. Dari situ, layanan lisensi Gesit nyimpen secara permanen alamat email yang kamu pakai buat bayar, nomor pembayarannya, dan waktu data itu disimpan.",
-                        "Waktu kamu masuk, layanan ini nyimpen angka buat komputermu dan nama pendeknya seperti Linux laptop, bareng alamat emailmu dan waktunya, sampai diganti komputer lain atau pembeliannya dicabut. Angkanya diturunin satu arah dari ID komputermu. ID aslinya nggak pernah keluar dari komputermu, yang dikirim cuma angkanya. Kodenya berlaku sepuluh menit. Buat nahan tebakan, alamat emailmu, alamat jaringanmu, dan kode itu juga disimpan dalam bentuk yang udah diacak selama sekitar sepuluh menit, dan catatan seberapa sering kamu minta kode disimpan sampai sekitar satu hari.",
-                        "Kalau layanan ini nggak nemu data pembelian buat alamat email yang kamu ketik waktu masuk, layanan ini bakal nanya ke Mayar apakah alamat itu pernah bayar di sana. Hal ini juga kejadian buat email yang nggak beli apa-apa, dan buat email yang beda dari yang dipakai di Ko-fi. Cuma alamat email aja yang dikirim, kode, data komputer, dan alamat jaringanmu nggak ikut dikirim.",
+                        "Waktu kamu nukar kupon, layanan ini nyimpen alamat emailmu, kupon yang kamu pakai, dan waktunya secara permanen, sama kayak buat pembelian. Kode yang kami kirim buat itu diurus kayak kode masuk. Satu email cuma bisa nukar satu kupon, jadi kalau kamu minta datamu dihapus, alamat emailmu dalam bentuk yang udah diacak tetap disimpan selamanya, bareng kupon dan waktunya.",
+                        "Waktu kamu masuk, layanan ini nyimpen angka buat komputermu dan nama pendeknya seperti Linux laptop, bareng alamat emailmu dan waktunya, sampai diganti komputer lain, atau pembelian atau kuponnya dicabut. Angkanya diturunin satu arah dari ID komputermu. ID aslinya nggak pernah keluar dari komputermu, yang dikirim cuma angkanya. Kodenya berlaku sepuluh menit. Buat nahan tebakan, alamat emailmu, alamat jaringanmu, dan kode itu juga disimpan dalam bentuk yang udah diacak selama sekitar sepuluh menit, dan catatan seberapa sering kamu minta kode disimpan sampai sekitar satu hari.",
+                        "Kalau layanan ini nggak nemu Gesit buat alamat email yang kamu ketik waktu masuk, layanan ini bakal nanya ke Mayar apakah alamat itu pernah bayar di sana. Hal ini juga kejadian buat email yang nggak beli apa-apa, dan buat email yang beda dari yang dipakai di Ko-fi. Cuma alamat email aja yang dikirim, kode, data komputer, dan alamat jaringanmu nggak ikut dikirim.",
                         "Kodenya dikirim lewat email oleh Resend. Setelah itu, lisensinya dicek di komputermu sendiri dan layanan ini nggak ditanya lagi. Apa yang kamu ucapin, layarmu, dan file-mu nggak pernah dikirim ke layanan ini.",
                     ],
                 },
@@ -75,7 +76,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Situs ini",
                     p: [
-                        "Situs ini nggak pakai cookie, iklan, atau alat analitik. Kalau kamu milih tampilan terang atau gelap, pilihan itu disimpan di browsermu sendiri.",
+                        "Situs ini nggak pakai cookie, iklan, atau alat analitik. Kalau kamu milih tampilan terang atau gelap, pilihan itu disimpan di browsermu sendiri. Kalau kamu nukar kupon di sini, browser kamu ngirim kupon, email kamu, sama kodenya ke layanan lisensi kami.",
                         "Halamannya dikirim lewat Cloudflare. Kayak semua layanan hosting, Cloudflare memproses alamat IP, jenis browser, dan halaman yang diminta buat nganterin halaman dan nahan serangan.",
                         "Installer-nya diunduh dari situs ini lewat Cloudflare. Tombol pembayaran mengarah ke Mayar dan Ko-fi, dan di sana berlaku kebijakan privasi mereka.",
                         "Formulir masukan dijalanin oleh PingPolls dan baru dimuat waktu kamu mencet tombolnya. Setelah itu PingPolls nerima alamat IP dan jawabanmu, dan jawabannya bisa diolah pakai AI. Mikrofon cuma dipakai kalau kamu milih jawab pakai suara dan browser kamu izinin.",
@@ -108,7 +109,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data di aplikasi Gesit",
                     p: [
-                        "Semua pengolahan di tabel ini terjadi karena kamu yang minta. Cuma baris terakhir yang sampai ke server pembuat Gesit.",
+                        "Semua pengolahan di tabel ini terjadi karena kamu yang minta. Cuma dua baris terakhir yang sampai ke server pembuat Gesit.",
                     ],
                     table: {
                         head: ["", "Diolah di", "Buat apa", "Disimpan"],
@@ -165,7 +166,13 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Alamat email, kode masuk, angka dan nama pendek komputer, nomor dan waktu pembayaran",
                                 "Layanan lisensi Gesit",
                                 "Ngebuka Gesit di komputer-komputermu",
-                                "Alamat email dan data pembayaran disimpan permanen, data komputer sampai diganti komputer lain atau pembeliannya dicabut, kode berlaku sepuluh menit.",
+                                "Alamat email dan data pembayaran disimpan permanen, data komputer sampai diganti komputer lain, atau pembelian atau kuponnya dicabut, kode berlaku sepuluh menit.",
+                            ],
+                            [
+                                "Alamat emailmu, kupon yang kamu tukar, dan waktunya",
+                                "Layanan lisensi Gesit",
+                                "Ngasih kamu Gesit, sekali buat satu email",
+                                "Selamanya. Sesudah dihapus, tinggal email dalam bentuk yang udah diacak, kupon, dan waktunya",
                             ],
                         ],
                     },
@@ -187,17 +194,17 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         rows: [
                             [
                                 "Cloudflare",
-                                "Waktu kamu buka situs ini, unduh Gesit, masuk, atau cek versi baru",
+                                "Waktu kamu buka situs ini, unduh Gesit, nukar kupon, masuk, atau cek versi baru",
                                 "Nyajiin halaman dan installer, ngejalanin layanan lisensi",
                             ],
                             [
                                 "Resend",
-                                "Waktu kamu minta kode masuk",
+                                "Waktu kamu minta kode buat masuk atau nukar kupon",
                                 "Ngirim kode lewat email",
                             ],
                             [
                                 "Mayar",
-                                "Waktu kamu bayar pakai rupiah, dan waktu kamu masuk pakai alamat email yang belum tercatat pernah beli di layanan ini.",
+                                "Waktu kamu bayar pakai rupiah, dan waktu kamu masuk pakai alamat email yang belum tercatat punya Gesit di layanan ini.",
                                 "Ngurus pembayaran, dan ngasih tahu apakah alamat email itu pernah bayar di sana.",
                             ],
                             [
@@ -262,6 +269,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "Yang kamu beli",
                     p: [
                         "Satu pembayaran ngasih kamu hak buat makai Gesit di lima komputer, dibuka dengan masuk pakai email yang dipakai waktu beli. Nggak ada langganan.",
+                        "Kupon yang udah ditukar ngasih hak yang sama kayak pembayaran, lewat email yang dipakai buat nukar, sekali buat tiap email, selama kuponnya belum nyampe batasnya.",
                         "Mulai versi 0.8, Gesit jadi closed source. Kode sumber versi 0.7 dan sebelumnya tetap di bawah lisensi MIT, dan lisensi itu tetap berlaku buat versi tersebut.",
                     ],
                 },
@@ -347,8 +355,9 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "What the licence service stores",
                     p: [
                         "When you buy Gesit, Mayar or Ko-fi handles the payment. From that payment, the licence service keeps the email address you paid with, the payment number and the time it was stored, permanently.",
-                        "When you sign in, the service keeps a number for the computer and a short name for it, such as Linux laptop, along with your email address and the time. The number is worked out one way from the computer's own ID. That ID never leaves the computer, only the number does. It keeps that record until another computer takes its place or the purchase is withdrawn. The sign-in code works for ten minutes. To prevent guessing, your email address, your network address and the code are also kept in scrambled form for about ten minutes, and the count of code requests is kept for up to about a day.",
-                        "If the service has no record of a purchase for the email address you enter to sign in, it asks Mayar whether that address paid there. This also happens for an address that bought nothing, and for one that differs from the address used on Ko-fi. Only the email address is sent; the code, the computer and your network address are never sent to Mayar.",
+                        "When you redeem a coupon, the service keeps your email address, which coupon it was and the time, permanently, as it does for a purchase. The code we mail you for it is handled like a sign-in code. Each email address can redeem one coupon, so if you ask us to delete your data, a scrambled form of the address stays for good, with the coupon and the time.",
+                        "When you sign in, the service keeps a number for the computer and a short name for it, such as Linux laptop, along with your email address and the time. The number is worked out one way from the computer's own ID. That ID never leaves the computer, only the number does. It keeps that record until another computer takes its place, or the purchase or coupon is withdrawn. The sign-in code works for ten minutes. To prevent guessing, your email address, your network address and the code are also kept in scrambled form for about ten minutes, and the count of code requests is kept for up to about a day.",
+                        "If the service has no record that the email address you enter to sign in has Gesit, it asks Mayar whether that address paid there. This also happens for an address that bought nothing, and for one that differs from the address used on Ko-fi. Only the email address is sent; the code, the computer and your network address are never sent to Mayar.",
                         "The code is mailed by Resend. After that, the licence is checked on your own computer and the service is not asked again. What you say, your screen and your files never go to this service.",
                     ],
                 },
@@ -361,7 +370,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "This website",
                     p: [
-                        "This site uses no cookies, ads or analytics. If you choose the light or the dark look, that choice is kept in your own browser.",
+                        "This site uses no cookies, ads or analytics. If you choose the light or the dark look, that choice is kept in your own browser. If you redeem a coupon here, your browser sends the coupon, your email address and the code to our licence service.",
                         "Its pages are delivered by Cloudflare. Like any hosting service, Cloudflare processes the IP address, the kind of browser and the page asked for, to deliver the page and to hold off attacks.",
                         "The installers are downloaded from this site through Cloudflare. The payment buttons lead to Mayar and Ko-fi, where their own privacy policies apply.",
                         "The feedback form is run by PingPolls and loads only when you press its button. From then on PingPolls receives your IP address and your answers, which may be processed with AI. The microphone is used only if you choose to answer by voice and your browser allows it.",
@@ -394,7 +403,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                 {
                     h2: "Data in the Gesit app",
                     p: [
-                        "Everything in this table is processed because you asked for it. Only the last row reaches a server of Gesit's maker.",
+                        "Everything in this table is processed because you asked for it. Only the last two rows reach a server of Gesit's maker.",
                     ],
                     table: {
                         head: ["", "Processed on", "What for", "Kept"],
@@ -451,7 +460,13 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                                 "Email address, sign-in code, number and short name of the computer, payment number and time of payment",
                                 "The licence service of Gesit",
                                 "Unlocking Gesit on your computers",
-                                "Email address and payment permanently. Computer record until another takes its place or the purchase is withdrawn. Code for ten minutes.",
+                                "Email address and payment permanently. Computer record until another takes its place, or the purchase or coupon is withdrawn. Code for ten minutes.",
+                            ],
+                            [
+                                "Your email address, the coupon you redeemed and the time",
+                                "The licence service of Gesit",
+                                "Giving you Gesit, once for each email address",
+                                "For good. After a deletion, a scrambled form of the address, the coupon and the time",
                             ],
                         ],
                     },
@@ -473,17 +488,17 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                         rows: [
                             [
                                 "Cloudflare",
-                                "When you open this site, download Gesit, sign in or check for a new version",
+                                "When you open this site, download Gesit, redeem a coupon, sign in or check for a new version",
                                 "Delivers pages and installers, and runs the licence service",
                             ],
                             [
                                 "Resend",
-                                "When you ask for a sign-in code",
+                                "When you ask for a code to sign in or to redeem a coupon",
                                 "Mails the code",
                             ],
                             [
                                 "Mayar",
-                                "When you pay in rupiah, and when you sign in with an email address that has no known purchase in the service.",
+                                "When you pay in rupiah, and when you sign in with an email address the service does not know to have Gesit.",
                                 "Handles the payment, and says whether that email address paid there.",
                             ],
                             [
@@ -548,6 +563,7 @@ export const legal: Record<Locale, Record<LegalKey, Legal>> = {
                     h2: "What you buy",
                     p: [
                         "One payment gives you the right to use Gesit on five computers, unlocked by signing in with the email you paid with. There is no subscription.",
+                        "A redeemed coupon gives the same right as a payment, through the email it was redeemed with, once for each email address and as long as the coupon has not reached its limit.",
                         "Gesit is closed source from version 0.8 on. The source of version 0.7 and earlier stays under the MIT license, and that license applies to it.",
                     ],
                 },

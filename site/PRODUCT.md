@@ -29,6 +29,7 @@ The site succeeds when a visitor can say after one page what Gesit does, what it
 
 - One payment, no subscription, five computers. **Rp49.000** through Mayar or **$4.99** through Ko-fi. The amounts differ on purpose, because Ko-fi has no easy way to pay from Indonesia. Do not convert one into the other.
 - Mayar takes QRIS, bank transfer, e-wallets and mini markets, no card, and asks for name, email and mobile number. Ko-fi takes a card or PayPal.
+- A coupon gives the same licence as a payment, for good. It is redeemed on `/coupon` or `/kupon` with an email, which a mailed six-digit code proves before anything is taken; the person then signs in to Gesit with that email. One coupon counts for each email, for good. A coupon has a limit. An email that already has Gesit does not use one up. The licence service keeps the email and which coupon it was; after a deletion a scrambled form of the email stays, with the coupon and the time. The code works for ten minutes and five tries, on the network it was asked from, and the mail is in English.
 - The installers are free to download. Signing in inside Gesit with the email it was bought with unlocks it: a six-digit code comes by mail and works for ten minutes. Without it Gesit does not work.
 - Purchases are final, no refunds, except where the law gives that right (owner, 30 December 2026).
 - Never say how fast a payment is seen. Safe words: if no code arrives, wait a few minutes and ask for a new one.

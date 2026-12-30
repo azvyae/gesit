@@ -142,3 +142,13 @@ export const buyPath: Record<Locale, Record<Currency, string>> = {
     en: { idr: "/buy/rupiah", usd: "/buy" },
     id: { idr: "/beli", usd: "/beli/dolar" },
 };
+
+/** The licence service. `GESIT_SERVICE` points a local build at the stand-in (`tests/stand-in.ts`). */
+export const service =
+    process.env.GESIT_SERVICE ?? "https://api.gesit.azvya.dev";
+
+/** Where a coupon is redeemed. `?c=<coupon>` or `#<coupon>` fills it in. Out of search on purpose. */
+export const couponPath: Record<Locale, string> = {
+    en: "/coupon",
+    id: "/kupon",
+};

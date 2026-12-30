@@ -12,6 +12,7 @@ import { flower } from "../src/shapes";
 import {
     buyPath,
     copy,
+    couponPath,
     currencyOf,
     type Locale,
     locales,
@@ -55,6 +56,7 @@ for (const locale of locales) {
     const cards: [string | undefined, string][] = [
         [undefined, copy[locale].hero_h1],
         [buyPath[locale][currencyOf[locale]].slice(1), copy[locale].buy_h1],
+        [couponPath[locale].slice(1), copy[locale].coupon_h1],
         ...guides[locale].map(({ h1, slug }): [string, string] => [slug, h1]),
         ...legalKeys.map((key): [string, string] => {
             const { h1, slug } = legal[locale][key];

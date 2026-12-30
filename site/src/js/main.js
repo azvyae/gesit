@@ -3,6 +3,7 @@ import "./look.js";
 import "./court.js";
 import "./demos.js";
 import "./buy.js";
+import "./coupon.js";
 import "./downloads.js";
 import "./feedback.js";
 import "./joke.js";

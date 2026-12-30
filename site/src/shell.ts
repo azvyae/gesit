@@ -78,6 +78,8 @@ interface Head {
     heading?: string;
     /** The page search should list in place of this one. */
     instead?: string;
+    /** The page has an address and a share image and still stays out of search. */
+    quiet?: boolean;
     /** Structured data for search engines. */
     data?: readonly object[];
     script?: boolean;
@@ -98,6 +100,7 @@ export const head = ({
     locale,
     paired,
     path,
+    quiet = false,
     script = false,
     slug,
     title,
@@ -130,7 +133,7 @@ ${alternates}<meta property="og:type" content="${path === home[locale] ? "websit
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(description)}">
 <meta name="twitter:image" content="${image}">
-<meta name="twitter:image:alt" content="${escapeHtml(heading)}">`
+<meta name="twitter:image:alt" content="${escapeHtml(heading)}">${quiet ? '\n<meta name="robots" content="noindex">' : ""}`
         : `<meta name="robots" content="noindex">`;
     return `<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
