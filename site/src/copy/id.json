@@ -390,5 +390,10 @@
     "vid_p": "Orangnya cuma ngomong. Gesit buka Unsplash buat nyari foto, nulis tiga ide di Google Docs, lalu mainin 2048 sesuai arah yang disebut.",
     "vid_play": "Putar filmnya",
     "vid_note": "Ini rekaman asli. Bagian nunggunya dipercepat, suaranya dibuat pakai ElevenLabs, dan di sini Gesit jalan lewat Claude Haiku.",
-    "vid_fallback": "Unduh filmnya"
+    "vid_fallback": "Unduh filmnya",
+    "closed_bar": "Gesit lagi nggak dijual. Kalau kamu udah punya, tetap bisa dipakai.",
+    "closed_note": "Gesit lagi nggak dijual, jadi unduhannya cuma kebuka buat yang udah punya.",
+    "closed_title": "Gesit lagi nggak dijual",
+    "closed_h1": "Gesit lagi nggak dijual.",
+    "closed_lead": "Pembayaran dan kupon lagi ditutup. Kalau kamu udah punya Gesit, masuk pakai email yang sama kayak sebelumnya dan semuanya tetap jalan."
 }

@@ -22,6 +22,7 @@ import {
     type Locale,
     origin,
     payments,
+    selling,
 } from "./site";
 
 export const section = ({
@@ -97,8 +98,7 @@ ${questions(guide.faq)}
 <div class="offer-again">
 <h2>${escapeHtml(c.g_cta_h2)}</h2>
 <p>${inline(c.g_cta_p)}</p>
-<p class="actions"><a class="button ink" href="${home[locale]}#download">${escapeHtml(c.hero_cta_dl)}</a>
-<a class="button quiet" href="${buyPath[locale][currencyOf[locale]]}">${escapeHtml(c.hero_buy.replace("{price}", payments[currencyOf[locale]].price))}</a></p>
+<p class="actions"><a class="button ink" href="${home[locale]}#download">${escapeHtml(c.hero_cta_dl)}</a>${selling ? `\n<a class="button quiet" href="${buyPath[locale][currencyOf[locale]]}">${escapeHtml(c.hero_buy.replace("{price}", payments[currencyOf[locale]].price))}</a>` : ""}</p>
 </div>
 <div class="onward">
 <h3>${escapeHtml(c.g_next)}</h3>

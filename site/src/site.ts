@@ -109,6 +109,13 @@ export const moved: Readonly<Record<string, string>> = {
 export type Currency = "idr" | "usd";
 
 /**
+ * Whether Gesit can be bought. Closed on 2026-12-31: no page shows a price or a way to pay, and the buy and coupon pages
+ * say so. Before this is true again, the shops have to be open too: publish the Ko-fi product, reopen the Mayar one
+ * (`POST /hl/v2/products/<id>/open`) and, if wanted, the coupons (`POST /admin/coupon` of gesit-api).
+ */
+export const selling: boolean = false;
+
+/**
  * The two ways to pay for the same thing. The amounts differ on purpose: Ko-fi has no easy way to pay from Indonesia.
  * Every price and payment address on the site comes from here. An empty address makes the page say that this way is not
  * open yet.

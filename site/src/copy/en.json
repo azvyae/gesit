@@ -390,5 +390,10 @@
     "vid_p": "Somebody only talks. Gesit opens Unsplash and finds pictures, writes three ideas in Google Docs, and makes the moves called out in 2048.",
     "vid_play": "Play the film",
     "vid_note": "This is a real recording. The waiting is sped up, the voice was made with ElevenLabs, and Gesit worked through Claude Haiku here.",
-    "vid_fallback": "Download the film"
+    "vid_fallback": "Download the film",
+    "closed_bar": "Gesit is not for sale right now. If you already have it, it keeps working.",
+    "closed_note": "Gesit is not for sale right now, so the download only opens up for people who already have it.",
+    "closed_title": "Gesit is not for sale right now",
+    "closed_h1": "Gesit is not for sale right now.",
+    "closed_lead": "Payments and coupons are closed. If you already have Gesit, sign in with the same email as before and it keeps working."
 }

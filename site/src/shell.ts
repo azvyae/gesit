@@ -17,6 +17,7 @@ import {
     ogImage,
     oldSource,
     origin,
+    selling,
 } from "./site";
 
 /** Built file names by source path, e.g. `styles/site.css` to `/assets/site.1a2b3c4d.css`. */
@@ -158,12 +159,13 @@ export const brand = (locale: Locale) =>
 const look = (c: Copy) =>
     `<button type="button" class="round" data-look-button data-dark="${escapeHtml(c.theme_dark)}" data-light="${escapeHtml(c.theme_light)}" aria-label="${escapeHtml(c.theme_dark)}">${line("moon")}${line("sun")}</button>`;
 
-/** The bar at the top. `at` is where the home page's sections are, `there` this page in the other language. */
+/** The bar at the top. `at` is where the home page's sections are, `there` this page in the other language, `told` leaves out the line that sales are closed. */
 export const top = (
     locale: Locale,
     c: Copy,
     at: string,
     there: string = home[locale === "id" ? "en" : "id"],
+    told: boolean = selling,
 ) => {
     const other: Locale = locale === "id" ? "en" : "id";
     const buy = buyPath[locale][currencyOf[locale]];
@@ -185,15 +187,14 @@ ${links}
 <div class="side">
 ${look(c)}
 <a class="round lang" href="${there}" hreflang="${other}" lang="${other}" aria-label="${escapeHtml(c.nav_lang)}">${other.toUpperCase()}</a>
-<a class="button ink" href="${buy}">${escapeHtml(c.nav_buy)}</a>
-<details class="menu">
+${selling ? `<a class="button ink" href="${buy}">${escapeHtml(c.nav_buy)}</a>\n` : ""}<details class="menu">
 <summary>${escapeHtml(c.nav_menu)}</summary>
 <nav aria-label="${escapeHtml(c.nav_menu)}">
 ${links}
 </nav>
 </details>
 </div>
-</header>`;
+</header>${told ? "" : `\n<p class="closed">${escapeHtml(c.closed_bar)}</p>`}`;
 };
 
 export const guideLink = (locale: Locale, guide: Guide) =>
@@ -227,7 +228,9 @@ ${column(c.foot_product, [
     [c.nav_features, `${at}#features`],
     [c.nav_apps, `${at}#apps`],
     [c.nav_use, `${at}#use`],
-    [c.nav_pay, buyPath[locale][currencyOf[locale]]],
+    ...(selling
+        ? [[c.nav_pay, buyPath[locale][currencyOf[locale]]] as const]
+        : []),
     [c.nav_dl, `${at}#download`],
     [c.foot_releases, "/download/notes.txt"],
 ])}

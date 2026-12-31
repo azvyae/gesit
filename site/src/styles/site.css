@@ -2184,6 +2184,14 @@ tbody > tr:last-child > :last-child {
     margin-top: 0;
 }
 
+/* The line on every page while Gesit is not for sale. */
+.closed {
+    background: var(--mint-soft);
+    font-weight: 600;
+    padding: 12px 20px;
+    text-align: center;
+}
+
 /* Where Gesit is bought. */
 .opening {
     padding-block: clamp(40px, 5vw, 76px) clamp(36px, 4vw, 56px);
