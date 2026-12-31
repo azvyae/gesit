@@ -2,6 +2,7 @@
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { currencies, renderBuy } from "../src/buy";
+import { renderClosed } from "../src/closed";
 import { renderCoupon } from "../src/coupon";
 import { renderGuide } from "../src/guide";
 import { guides } from "../src/guides";
@@ -21,6 +22,7 @@ import {
     moved,
     origin,
     productHuntBadge,
+    selling,
     service,
 } from "../src/site";
 import { svelte, writer } from "./svelte";
@@ -50,11 +52,15 @@ const sitemap = (locale: Locale) => `<?xml version="1.0" encoding="UTF-8"?>
 ${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${home[l]}"/>`).join("\n")}
 <xhtml:link rel="alternate" hreflang="x-default" href="${origin}${home.id}"/>
 </url>
-<url>
+${
+    selling
+        ? `<url>
 <loc>${origin}${buyPath[locale][currencyOf[locale]]}</loc>
 ${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${buyPath[l][currencyOf[l]]}"/>`).join("\n")}
 </url>
-${legalKeys.map((key) => `<url>\n<loc>${origin}${legalPath(locale, key)}</loc>\n${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${legalPath(l, key)}"/>`).join("\n")}\n</url>`).join("\n")}
+`
+        : ""
+}${legalKeys.map((key) => `<url>\n<loc>${origin}${legalPath(locale, key)}</loc>\n${locales.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${origin}${legalPath(l, key)}"/>`).join("\n")}\n</url>`).join("\n")}
 ${guides[locale].map(({ slug }) => `<url>\n<loc>${origin}${guidePath(locale, slug)}</loc>\n</url>`).join("\n")}
 </urlset>
 `;
@@ -146,22 +152,20 @@ export const build = async (out = join(root, "build")) => {
     };
     for (const locale of locales) {
         const folder = home[locale].slice(1);
+        const tongue: Locale = locale === "id" ? "en" : "id";
         pages[`${folder}index.html`] = renderHome(
             locale,
             assets,
             writeDownloads,
         );
         pages[`${folder}404.html`] = renderNotFound(locale, assets);
-        pages[`${couponPath[locale].slice(1)}.html`] = renderCoupon(
-            locale,
-            assets,
-        );
+        pages[`${couponPath[locale].slice(1)}.html`] = selling
+            ? renderCoupon(locale, assets)
+            : renderClosed(locale, couponPath[tongue], assets);
         for (const currency of currencies)
-            pages[`${buyPath[locale][currency].slice(1)}.html`] = renderBuy(
-                locale,
-                currency,
-                assets,
-            );
+            pages[`${buyPath[locale][currency].slice(1)}.html`] = selling
+                ? renderBuy(locale, currency, assets)
+                : renderClosed(locale, buyPath[tongue][currency], assets);
         for (const key of legalKeys)
             pages[`${legalPath(locale, key).slice(1)}.html`] = renderLegal(
                 locale,

@@ -32,6 +32,7 @@ import {
     origin,
     payments,
     productHunt,
+    selling,
 } from "./site";
 
 /** One square of the court. 5 and 6 become buttons once the script runs. */
@@ -229,12 +230,26 @@ export const renderHome = (
     const files = heroDownloads(c);
     const { price } = payments[currencyOf[locale]];
     const buy = buyPath[locale][currencyOf[locale]];
-    const asked = ([1, 10, 2, 13, 7, 12, 14, 8, 3, 4, 5, 6, 9] as const).map(
-        (n) => ({
-            a: c[`faq_${n}_a`].replace("{price}", price),
-            q: c[`faq_${n}_q`],
-        }),
-    );
+    const asked = (
+        [
+            ...(selling ? ([1] as const) : []),
+            10,
+            2,
+            13,
+            7,
+            12,
+            14,
+            8,
+            3,
+            4,
+            5,
+            6,
+            9,
+        ] as const
+    ).map((n) => ({
+        a: c[`faq_${n}_a`].replace("{price}", price),
+        q: c[`faq_${n}_q`],
+    }));
     const faq = asked.toSpliced(4, 0, { a: c.tested_a, q: c.tested_q });
     const data = [
         {
@@ -244,7 +259,7 @@ export const renderHome = (
             description: c.meta_description,
             downloadUrl: `${origin}${home[locale]}#download`,
             name: "Gesit",
-            offers: offers(locale),
+            ...(selling ? { offers: offers(locale) } : {}),
             operatingSystem: "Windows 10, Windows 11, macOS 13, Linux",
             url: `${origin}${home[locale]}`,
         },
@@ -266,9 +281,8 @@ ${flower("behind")}
 <p class="lead">${inline(c.hero_lead)}</p>
 <div class="ways">
 <div class="get-it" data-downloads="${escapeHtml(JSON.stringify(files))}">${writeDownloads(files)}</div>
-<a class="button quiet large" href="${buy}">${escapeHtml(c.hero_buy.replace("{price}", price))}</a>
-</div>
-<p class="small">${escapeHtml(c.hero_note)}</p>
+${selling ? `<a class="button quiet large" href="${buy}">${escapeHtml(c.hero_buy.replace("{price}", price))}</a>\n` : ""}</div>
+<p class="small">${escapeHtml(selling ? c.hero_note : c.closed_note)}</p>
 </div>
 ${demo("say", c)}
 </section>
@@ -358,8 +372,7 @@ ${([1, 2, 3, 4, 5] as const)
 </ol>
 <p class="note">${inline(c.use_tip)}</p>
 </section>
-${pricing(locale, c)}
-<section class="dl wrap" id="download">
+${selling ? `${pricing(locale, c)}\n` : ""}<section class="dl wrap" id="download">
 <div class="dl-head">
 <h2>${escapeHtml(c.dl_h2)}</h2>
 <p class="big">${inline(c.dl_p)}</p>
@@ -396,9 +409,8 @@ ${questions(faq.map((one, n) => (n === faq.length - 1 ? { ...one, link: { text: 
 <section class="end block">
 ${flower("behind")}
 <h2>${escapeHtml(c.end_h2)}</h2>
-<p class="lead">${escapeHtml(c.end_p)}</p>
-<p class="actions"><a class="button ink large" href="${buy}">${escapeHtml(c.pay_btn)}</a>
-<a class="button quiet large" href="#download">${escapeHtml(c.hero_cta_dl)}</a></p>
+<p class="lead">${escapeHtml(selling ? c.end_p : c.closed_note)}</p>
+<p class="actions">${selling ? `<a class="button ink large" href="${buy}">${escapeHtml(c.pay_btn)}</a>\n` : ""}<a class="button quiet large" href="#download">${escapeHtml(c.hero_cta_dl)}</a></p>
 <p class="ph"><a href="${productHunt}"><img src="/producthunt.svg" alt="${escapeHtml(c.ph_alt)}" width="250" height="54" loading="lazy"></a></p>
 </section>
 </main>

@@ -22,6 +22,7 @@ import {
     moved,
     origin,
     payments,
+    selling,
     service,
 } from "../src/site";
 import worker from "../src/worker";
@@ -40,7 +41,9 @@ const fileOf = (address: string) => {
 /** Every page search may list, as [address, language]. */
 const listed = locales.flatMap((locale) => [
     [home[locale], locale] as const,
-    [buyPath[locale][currencyOf[locale]], locale] as const,
+    ...(selling
+        ? [[buyPath[locale][currencyOf[locale]], locale] as const]
+        : []),
     ...legalKeys.map((key) => [legalPath(locale, key), locale] as const),
     ...guides[locale].map(
         ({ slug }) => [guidePath(locale, slug), locale] as const,
@@ -50,7 +53,9 @@ const listed = locales.flatMap((locale) => [
 /** Those, and the page for coupons, which search does not list. */
 const pages = [
     ...listed,
-    ...locales.map((locale) => [couponPath[locale], locale] as const),
+    ...(selling
+        ? locales.map((locale) => [couponPath[locale], locale] as const)
+        : []),
 ];
 
 beforeAll(async () => {
@@ -101,24 +106,29 @@ describe.each([...locales])("page in %s", (locale) => {
             ).toContain(`href="${guidePath(locale, slug ?? "")}"`);
     });
 
-    test("says its price and leads to where it is bought", async () => {
-        const html = await page(locale);
-        const block =
-            html.match(/<section class="pricing.+?<\/section>/s)?.[0] ?? "";
-        const { price } = payments[currencyOf[locale]];
-        expect(block).toContain(price);
-        const buttons = [
-            ...block.matchAll(/<a class="button[^"]*" href="([^"]+)"/g),
-        ].map((m) => m[1]);
-        expect(buttons.toSorted()).toEqual(
-            Object.values(buyPath[locale]).toSorted(),
-        );
-        // Beside the download as well.
-        const hero = html.match(/<section class="hero.+?<\/section>/s)?.[0];
-        expect(hero).toContain(`href="${buyPath[locale][currencyOf[locale]]}"`);
-        expect(html).not.toContain("{price}");
-        expect(html).not.toMatch(/per month|a month|per bulan|sebulan/i);
-    });
+    test.if(selling)(
+        "says its price and leads to where it is bought",
+        async () => {
+            const html = await page(locale);
+            const block =
+                html.match(/<section class="pricing.+?<\/section>/s)?.[0] ?? "";
+            const { price } = payments[currencyOf[locale]];
+            expect(block).toContain(price);
+            const buttons = [
+                ...block.matchAll(/<a class="button[^"]*" href="([^"]+)"/g),
+            ].map((m) => m[1]);
+            expect(buttons.toSorted()).toEqual(
+                Object.values(buyPath[locale]).toSorted(),
+            );
+            // Beside the download as well.
+            const hero = html.match(/<section class="hero.+?<\/section>/s)?.[0];
+            expect(hero).toContain(
+                `href="${buyPath[locale][currencyOf[locale]]}"`,
+            );
+            expect(html).not.toContain("{price}");
+            expect(html).not.toMatch(/per month|a month|per bulan|sebulan/i);
+        },
+    );
 
     test("the program finds its download section", async () => {
         // Gesit itself opens /en/#download.
@@ -185,14 +195,16 @@ describe.each([...locales])("page in %s", (locale) => {
     });
 });
 
-describe.each(
-    locales.flatMap((locale) =>
-        (["idr", "usd"] as const).map(
-            (currency) =>
-                [buyPath[locale][currency], locale, currency] as const,
+describe
+    .if(selling)
+    .each(
+        locales.flatMap((locale) =>
+            (["idr", "usd"] as const).map(
+                (currency) =>
+                    [buyPath[locale][currency], locale, currency] as const,
+            ),
         ),
-    ),
-)("%s", (address, locale, currency) => {
+    )("%s", (address, locale, currency) => {
     const other: Currency = currency === "idr" ? "usd" : "idr";
     /** The part of the page about one way to pay. */
     const part = (html: string, name: Currency) =>
@@ -486,7 +498,7 @@ test("each sitemap lists every page of its own language", async () => {
 });
 
 const withFilm = locales.flatMap((locale) =>
-    [home[locale], ...Object.values(buyPath[locale])].map(
+    [home[locale], ...(selling ? Object.values(buyPath[locale]) : [])].map(
         (address) => [address, locale] as const,
     ),
 );
@@ -625,4 +637,39 @@ test.each([
     ["Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)", "phone"],
 ])("the download offered for %s", (agent, platform) => {
     expect<string | undefined>(platformOf(agent)).toBe(platform);
+});
+
+describe.if(!selling)("while Gesit is not for sale", () => {
+    test("no page leads to a shop, a price in data or the buy page", async () => {
+        for (const file of await readdir(out, { recursive: true })) {
+            if (!/\.(?:html|xml)$/.test(file)) continue;
+            const text = await read(file);
+            expect(text, file).not.toContain('"Offer"');
+            for (const { address } of Object.values(payments))
+                expect(text, file).not.toContain(address);
+            for (const locale of locales) {
+                if (file.replace(/\.html$/, "").match(/^(?:buy|beli)/))
+                    continue;
+                for (const path of Object.values(buyPath[locale]))
+                    expect(text, file).not.toContain(`href="${path}"`);
+            }
+        }
+    });
+
+    test.each(
+        locales.flatMap((locale) =>
+            [...Object.values(buyPath[locale]), couponPath[locale]].map(
+                (path) => [path, locale] as const,
+            ),
+        ),
+    )("%s says so and stays out of search", async (path, locale) => {
+        const html = await read(fileOf(path));
+        expect(html).toContain(`<h1>${copy[locale].closed_h1}</h1>`);
+        expect(html).toContain('content="noindex"');
+        expect(html).not.toContain("<form");
+    });
+
+    test.each(pages)("%s says it at the top", async (address, locale) => {
+        expect(await read(fileOf(address))).toContain(copy[locale].closed_bar);
+    });
 });

@@ -5,7 +5,15 @@ import { join } from "node:path";
 import { build } from "../scripts/build";
 import { couponErrors, renderCoupon } from "../src/coupon";
 import { ask, couponIn, digitsOf, isEmail } from "../src/js/redeem.js";
-import { buyPath, copy, couponPath, home, locales, service } from "../src/site";
+import {
+    buyPath,
+    copy,
+    couponPath,
+    home,
+    locales,
+    selling,
+    service,
+} from "../src/site";
 import { standIn } from "./stand-in";
 
 let out: string;
@@ -26,7 +34,7 @@ afterAll(async () => {
     await rm(out, { force: true, recursive: true });
 });
 
-describe.each([...locales])("the coupon page in %s", (locale) => {
+describe.if(selling).each([...locales])("the coupon page in %s", (locale) => {
     const html = () => read(`${couponPath[locale]}.html`);
 
     test("stays out of search and out of the sitemaps", async () => {
